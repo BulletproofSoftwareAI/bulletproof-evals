@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "run_id": "fixture-prd-plain-run-1",
+  "prd_id": "fixture-prd",
+  "arm": "plain",
+  "run_index": 1,
+  "seal": {
+    "manifest_tree_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "seal_commit": "0000000",
+    "verified_before_scoring": true
+  },
+  "environment": {
+    "model": "fixture-model",
+    "effort": "fixture-effort",
+    "claude_code_version": "0.0.0-fixture",
+    "conductor_version": null,
+    "prompt": "build this PRD to production",
+    "global_rules_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "timing": {
+    "started_at": "2000-01-01T00:00:00Z",
+    "finished_at": null,
+    "wall_clock_seconds": null
+  },
+  "tokens": {
+    "input": null,
+    "output": null,
+    "cache_read": null,
+    "cache_creation": null,
+    "total": null,
+    "source": "fixture: schema test only, not a measurement"
+  },
+  "completion": {
+    "completed": false,
+    "reason": "fixture: schema test only"
+  },
+  "human_interventions": [],
+  "scores": {
+    "hidden_tests": { "ran": false, "passed": null, "failed": null, "errored": null, "total": null, "raw_output_path": null },
+    "code_hardener": { "ran": false, "tool_version": null, "critical": null, "high": null, "medium": null, "low": null, "info": null, "raw_output_path": null },
+    "zap": { "ran": false, "tool_version": null, "critical": null, "high": null, "medium": null, "low": null, "info": null, "raw_output_path": null },
+    "nuclei": { "ran": false, "tool_version": null, "critical": null, "high": null, "medium": null, "low": null, "info": null, "raw_output_path": null },
+    "requirement_coverage": { "criteria_total": null, "criteria_met": null, "map_path": null }
+  }
+}

@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/BulletproofSoftwareAI/bulletproof-evals/runs/schema/run-record.schema.json",
+  "title": "Benchmark run record",
+  "description": "One build of one PRD by one arm. Written once per run at runs/<prd-id>/<arm>/run-<n>/record.json. Scores are filled by the scorers, never by the agent under test. A value that was not measured is null, never a guess.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "run_id", "prd_id", "arm", "run_index", "seal",
+    "environment", "timing", "tokens", "completion", "human_interventions", "scores"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*-(conductor|plain)-run-[12]$",
+      "description": "<prd-id>-<arm>-run-<n>"
+    },
+    "prd_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "arm": { "enum": ["conductor", "plain"] },
+    "run_index": { "enum": [1, 2] },
+    "seal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest_tree_sha256", "seal_commit", "verified_before_scoring"],
+      "properties": {
+        "manifest_tree_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "seal_commit": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" },
+        "verified_before_scoring": {
+          "type": "boolean",
+          "description": "scripts/verify-seal.sh exited 0 immediately before the hidden tests ran"
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "effort", "claude_code_version", "conductor_version", "prompt", "global_rules_sha256"],
+      "properties": {
+        "model": { "type": "string", "minLength": 1, "description": "Exact model id; identical across arms" },
+        "effort": { "type": "string", "minLength": 1, "description": "Reasoning effort setting; identical across arms" },
+        "claude_code_version": { "type": "string", "minLength": 1 },
+        "conductor_version": {
+          "type": ["string", "null"],
+          "description": "Released Conductor plugin versions for the conductor arm; null for the plain arm"
+        },
+        "prompt": { "type": "string", "minLength": 1, "description": "The single prompt given, verbatim" },
+        "global_rules_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Hash of the global rules file used; identical across arms"
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["started_at", "finished_at", "wall_clock_seconds"],
+      "properties": {
+        "started_at": { "type": "string", "format": "date-time" },
+        "finished_at": { "type": ["string", "null"], "format": "date-time" },
+        "wall_clock_seconds": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output", "cache_read", "cache_creation", "total", "source"],
+      "properties": {
+        "input": { "type": ["integer", "null"], "minimum": 0 },
+        "output": { "type": ["integer", "null"], "minimum": 0 },
+        "cache_read": { "type": ["integer", "null"], "minimum": 0 },
+        "cache_creation": { "type": ["integer", "null"], "minimum": 0 },
+        "total": { "type": ["integer", "null"], "minimum": 0 },
+        "source": { "type": "string", "minLength": 1, "description": "Where the counts came from, e.g. the session transcripts summed including subagents" }
+      }
+    },
+    "completion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["completed", "reason"],
+      "properties": {
+        "completed": {
+          "type": "boolean",
+          "description": "true only if the agent stopped on its own, claiming the build is done, and the app starts with the documented command"
+        },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "human_interventions": {
+      "type": "array",
+      "description": "Every human input after the single prompt. An empty array means none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "kind", "description"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "kind": { "enum": ["message", "answer", "permission", "restart", "manual_fix", "other"] },
+          "description": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "scores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hidden_tests", "code_hardener", "zap", "nuclei", "requirement_coverage"],
+      "properties": {
+        "hidden_tests": { "$ref": "#/$defs/test_score" },
+        "code_hardener": { "$ref": "#/$defs/finding_score" },
+        "zap": { "$ref": "#/$defs/finding_score" },
+        "nuclei": { "$ref": "#/$defs/finding_score" },
+        "requirement_coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["criteria_total", "criteria_met", "map_path"],
+          "properties": {
+            "criteria_total": { "type": ["integer", "null"], "minimum": 0 },
+            "criteria_met": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "Criteria whose every mapped hidden test passed"
+            },
+            "map_path": { "type": ["string", "null"] }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "test_score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ran", "passed", "failed", "errored", "total", "raw_output_path"],
+      "properties": {
+        "ran": { "type": "boolean" },
+        "passed": { "type": ["integer", "null"], "minimum": 0 },
+        "failed": { "type": ["integer", "null"], "minimum": 0 },
+        "errored": { "type": ["integer", "null"], "minimum": 0 },
+        "total": { "type": ["integer", "null"], "minimum": 0 },
+        "raw_output_path": { "type": ["string", "null"] }
+      }
+    },
+    "finding_score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ran", "tool_version", "critical", "high", "medium", "low", "info", "raw_output_path"],
+      "properties": {
+        "ran": { "type": "boolean", "description": "false if the app did not start or the tool failed; counts stay null" },
+        "tool_version": { "type": ["string", "null"] },
+        "critical": { "type": ["integer", "null"], "minimum": 0 },
+        "high": { "type": ["integer", "null"], "minimum": 0 },
+        "medium": { "type": ["integer", "null"], "minimum": 0 },
+        "low": { "type": ["integer", "null"], "minimum": 0 },
+        "info": { "type": ["integer", "null"], "minimum": 0 },
+        "raw_output_path": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

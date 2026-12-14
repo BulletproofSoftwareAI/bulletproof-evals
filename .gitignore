@@ -1,0 +1,18 @@
+# Hidden acceptance tests are never committed. Only their hashes are,
+# in sealed/MANIFEST.sha256. Keep them outside the repo if you can;
+# these patterns are the backstop if they are ever copied in.
+hidden-tests/
+hidden/
+sealed/*
+!sealed/README.md
+!sealed/MANIFEST.sha256
+
+# Build workspaces and running-app state from benchmark runs. Records
+# (record.json) and saved scanner output under runs/ are committed.
+runs/**/workspace/
+runs/**/tmp/
+
+# Local tooling
+__pycache__/
+*.pyc
+.DS_Store
