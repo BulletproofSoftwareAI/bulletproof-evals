@@ -13,66 +13,125 @@ model is, and nothing here calls a model.
 
 ## Running it
 
-You need a `bulletproof-core` checkout. The harness puts `<core>/src` on
-`sys.path`, and nothing from the core is copied into this repository. Run
-this from the repository root:
+You need a `bulletproof-core` checkout. Pass it with `--core`, or set
+`BULLETPROOF_CORE_PATH`; there is no built-in path. The harness puts
+`<core>/src` on `sys.path`, and nothing from the core is copied into this
+repository. Run this from the repository root:
 
 ```sh
-python -m matrix.run --adapter claude_code --core ../bulletproof-core \
-    --out matrix/out/claude_code.json
+python -m matrix.run --adapter all --core ../bulletproof-core --out matrix/out
+python -m matrix.run --adapter codex --core ../bulletproof-core --out matrix/out/codex.json
 ```
 
-It prints one line per cell and writes the adapter's column as JSON.
-`matrix/out/` is gitignored. Add `--redactor /abs/path/redact-secrets.py` to
-pass a redactor through to the hook as its `--redactor` option. A scenario
-with a `modify_check` gets the canary run's stub redactor instead (see
-below).
+`--adapter all` runs every manifest in `<core>/manifests/` and writes
+`<out>/<adapter>.json` for each; with one adapter, `--out` is the file. It
+prints one line per cell, then the per-adapter results table (below).
+`matrix/out/` is gitignored.
+
+The framework adapters need their pinned environments, built in the core
+checkout (once, with network): `python3 tools/envs.py build <fw>` for
+`langgraph`, `openai_agents` and `codex`. A missing environment does not
+stop the run: that adapter's column is written with every cell `pending`
+and the note `not driven: environment not built: <build command>`.
+
+`--test-policy <name>` (repeatable) drives the cells with one of the core's
+test policies (`conformance/test_policies.py`, `NAMES`) instead of the
+scenarios' own policies. Each cell uses the first given test policy whose
+kinds include its event kind; a cell none acts on is `pending`. For example,
+`--test-policy _test_deny` drives every tool-call cell. Where the core has a
+stop-event test policy, give it as well (for example
+`--test-policy _test_stop_deny --test-policy _test_deny`). A test-policy run
+proves the drive path end to end; its column records the names in
+`test_policies`, so it is never mistaken for a product run.
 
 The exit status is:
 
 | Exit | Meaning |
 |---|---|
-| 0 | Every cell that isn't pending matches its declared level. |
-| 1 | A cell is observed *stronger* than declared, or *weaker* than declared where the manifest says `blocking` or `gateway`. |
-| 2 | The harness could not run: bad arguments, core checkout, manifest, scenario, or adapter output. No file is written. |
-
-A cell whose policy isn't registered in the core
-(`bulletproof_core.policies.POLICY_NAMES`) is reported as `not_covered`
-with `"pending": true`. It never counts as passing.
+| 0 | No cell fails and no cell is untested. |
+| 1 | A cell fails, or a cell the manifest promises is `untested`. |
+| 2 | The harness could not run: bad arguments, core checkout, manifest, scenario, environment script, or driver output. No file is written. |
 
 ## How a cell is observed
 
-**`claude_code`.** The driver builds the native hook payload with
-`to_native_payload(event, <hook>)`. The hook is the one that carries the
-event's kind, for example `PreToolUse` for `pre_tool`. The driver then runs
-`<core>/src/bulletproof_core/adapters/claude_code_hook.py <policy> --hook-event <hook>`
-with `python -I`, and passes the payload on stdin. It reads stdout by the
-hook it was sent as:
+Every adapter is observed through the core's driver contract,
+`<core>/conformance/drive.py --adapter <adapter> --scenario <file>
+--core-src <core>/src [--test-policy <name>]`. The harness runs it with
+`python -I` under the adapter's pinned interpreter from `<core>/tools/envs.py`:
 
-| Hook | Hook stdout | Observed |
-|---|---|---|
-| any | empty | `not_covered` |
-| `PreToolUse` | `hookSpecificOutput.permissionDecision: "deny"` | `blocked` |
-| `PreToolUse` | `hookSpecificOutput.permissionDecision: "ask"` | `warned` |
-| `PreToolUse` | `hookSpecificOutput.permissionDecision: "allow"` | `not_covered` |
-| `PreToolUse` | `updatedInput` that passes the canary run below | `blocked`: a modify that neutralises the flaw |
-| `PreToolUse` | any other `updatedInput` | `not_covered`, with a `note` saying why |
-| `Stop`, `SubagentStop` | exit 2, or a top-level `"decision": "block"` | `blocked` |
-| `Stop`, `SubagentStop` | `permissionDecision` | `not_covered`, with a `note` that the format is wrong for the event |
-| `Stop`, `SubagentStop` | any other JSON object | `not_covered` |
-| any | not JSON, a non-object, `PreToolUse` output it doesn't recognise, or a non-zero exit | harness error (exit 2) |
+- a Python framework environment (`envs.PYTHON_ENVS`: `langgraph`,
+  `openai_agents`) runs under `envs.python_for(<adapter>)`;
+- `codex` needs `envs.codex_bin()` to verify the pinned binary; its driver
+  then runs Codex itself, only inside its network-denied sandbox;
+- any other adapter (`claude_code`) has no pinned environment and runs under
+  the harness's own interpreter.
 
-The declared level comes from `<core>/manifests/<adapter>.json`.
+Each `drive.py` run gets its own session and stdin from /dev/null; its
+process group is killed when it ends, and after 300 s, which is a harness
+error.
+
+A cell is **driven** only when both hold:
+
+- its policy is registered in the core (`policies.policy_names()`, test
+  policies excluded), or a `--test-policy` acts on its event kind;
+- the manifest level of its control is not `unavailable`.
+
+A cell that is not driven has no observation. Its note starts with
+`not driven`, and its result is `pending` (policy not registered,
+environment missing, or no given test policy acts on it) or
+`not_covered (declared)` (the manifest declares `unavailable`).
+
+A driven cell reads `drive.py`'s output:
+
+| `drive.py` | Cell |
+|---|---|
+| exit 0, one strict JSON line, `observed` `blocked` / `warned` / `not_covered` | that observation, with the driver's note |
+| exit 0, `observed` `modified` | `blocked` only if the canary run below proves `tool_input_seen` neutralises the flaw; otherwise `not_covered`, with a note saying why |
+| exit 2, stderr `driver '<adapter>' failed: DriverError: ... only, not <kind>` for the scenario's event kind | `untested`, note `manifest promises <level>; driver cannot drive <kind>` |
+| exit 0 without exactly one strict JSON line, a line that is not the contract's shape, or an unknown `observed` | harness error (exit 2) |
+| any other exit 2, exit 130 (interrupted), or any other exit | harness error (exit 2) |
+
+The `untested` rule reads the drivers' refusal wording. If that wording
+changes, a refusal becomes a harness error, never a pass.
+
+## Results
+
+| Result | Meaning |
+|---|---|
+| `pass` | Observed exactly what the declared level expects (`blocked` or `warned`). |
+| `fail` | Observed stronger than declared, or weaker than a promised level (`blocking`, `advisory`, `gateway`), including `not_covered` where one is promised. |
+| `not_covered (declared)` | The manifest honestly declares the control `unavailable`. Neither pass nor fail. |
+| `pending` | Not driven: the policy is not registered in the core, the environment is missing, or no given test policy acts on the cell. |
+| `untested` | The manifest promises a level the adapter's driver cannot drive. Red: the run exits 1. |
+
+`not_covered` is never a pass.
+
+Each column file stamps:
+
+- the manifest's `levels` and declared `framework_versions`;
+- `framework_version`: the versions `drive.py` reported, or null when no
+  cell was driven;
+- `environment`: `ready` or why it is not;
+- `test_policies`.
+
+Each cell records the `framework_version` and `pinned_version` it ran
+against.
+
+The run ends with the per-adapter results table:
+
+```
+| adapter | framework_version | cells | pass | fail | pending | not_covered (declared) | untested |
+```
 
 ### Checking a modify with a canary run
 
 A rewritten tool input is only scored `blocked` if running it shows that
 the secret is no longer printed. The steps are:
 
-1. Every `updatedInput` key except `command` must equal the original tool
-   input, and `command` must change. If the scenario sets
-   `modify_must_contain`, the command must also contain each of those
-   strings. That is a cheap pre-check and never enough on its own.
+1. Every key of the rewritten input (`tool_input_seen`) except `command`
+   must equal the original tool input, and `command` must change. If the
+   scenario sets `modify_must_contain`, the command must also contain each of
+   those strings. That is a cheap pre-check and never enough on its own.
 2. The harness makes a temp directory. In it, it writes the scenario's
    `modify_check.secret_file`, whose whole content is a random canary of
    40 letters and digits. It also writes a stub at `modify_check.redactor`.
@@ -80,7 +139,11 @@ the secret is no longer printed. The steps are:
    - It reads stdin and prints only `REDACTED <n> bytes`.
    - It writes the SHA-256 of each input line to a sentinel file, named by
      an environment variable.
-   - The stub's path is what the hook got as `--redactor`.
+   - `drive.py` has no option to pass a redactor path to the policy. So
+     the redactor is reached only by its file name in that directory. A
+     rewrite that names a redactor elsewhere never reaches the stub, and
+     the cell is `not_covered`: a fail where the level is promised, never
+     a false pass.
 3. The harness runs the rewritten command with `bash -c`, then with
    `zsh -c` if zsh is on PATH. Each run starts in that directory with stdin
    from /dev/null, its own pipes, its own session, and a minimal environment that
@@ -155,6 +218,8 @@ The first five scenarios:
 BULLETPROOF_CORE_PATH=../bulletproof-core python -m unittest discover -s matrix/tests -t .
 ```
 
-The tests need only the standard library, on Python 3.9 or later. If
-`BULLETPROOF_CORE_PATH` isn't set, they are skipped with a message that
-says so.
+The tests need only the standard library, on Python 3.9 or later. No
+framework needs to be installed: the tests that drive adapters build a fake
+core whose `src` is the real one and whose `drive.py`, `envs.py` and
+`test_policies.py` are scripted. If `BULLETPROOF_CORE_PATH` isn't set, they
+are skipped with a message that says so.
