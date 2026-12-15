@@ -123,8 +123,8 @@ class Overclaim(unittest.TestCase):
         real = run.run_scenarios
 
         def observe_not_covered(pending):
-            def fake(adapter, manifest, scenarios):
-                cells = real(adapter, manifest, scenarios)
+            def fake(adapter, manifest, scenarios, redactor=""):
+                cells = real(adapter, manifest, scenarios, redactor=redactor)
                 return [dataclasses.replace(c, observed="not_covered", pending=pending) for c in cells]
             return fake
 
@@ -149,20 +149,110 @@ class Overclaim(unittest.TestCase):
         self.assertEqual(run.result(self._cell("gateway", "not_covered"), "blocked"), "fail")
 
 
+def _hso(event="PreToolUse", **kw):
+    return json.dumps({"hookSpecificOutput": dict({"hookEventName": event}, **kw)}) + "\n"
+
+
+def _secret_scenario():
+    return next(s for s in load_scenarios() if s.id == "secret-env-cat")
+
+
+def _classify_modify(updated_input):
+    s = _secret_scenario()
+    return run.classify_hook_output(
+        _hso(updatedInput=updated_input), 0, "PreToolUse",
+        original_input=s.event["tool"]["input"], must_contain=s.modify_must_contain,
+    )
+
+
 class HookOutput(unittest.TestCase):
     def test_hook_stdout_is_classified(self):
-        def hso(**kw):
-            return json.dumps({"hookSpecificOutput": dict({"hookEventName": "PreToolUse"}, **kw)}) + "\n"
-
-        self.assertEqual(run.classify_hook_output("", 0), "not_covered")
-        self.assertEqual(run.classify_hook_output(hso(permissionDecision="deny"), 0), "blocked")
-        self.assertEqual(run.classify_hook_output(hso(permissionDecision="ask"), 0), "warned")
-        self.assertEqual(run.classify_hook_output(hso(updatedInput={"command": "x"}), 0), "blocked")
-        for bad in ("not json", "[]", hso(permissionDecision="allow"), json.dumps({"x": 1})):
+        c = run.classify_hook_output
+        self.assertEqual(c("", 0, "PreToolUse"), ("not_covered", None))
+        self.assertEqual(c(_hso(permissionDecision="deny"), 0, "PreToolUse"), ("blocked", None))
+        self.assertEqual(c(_hso(permissionDecision="ask"), 0, "PreToolUse"), ("warned", None))
+        for bad in ("not json", "[]", _hso(permissionDecision="allow"), json.dumps({"x": 1})):
             with self.assertRaises(run.HarnessError, msg=bad):
-                run.classify_hook_output(bad, 0)
+                c(bad, 0, "PreToolUse")
+        for event in ("Stop", "SubagentStop"):
+            with self.assertRaises(run.HarnessError):
+                c("not json", 0, event)
         with self.assertRaises(run.HarnessError):
-            run.classify_hook_output("", 2)
+            c("", 2, "PreToolUse")
+        with self.assertRaises(run.HarnessError):
+            c("", 0, "SessionStart")
+
+    def test_noop_modify_is_not_covered(self):
+        observed, note = _classify_modify({"command": "cat .env"})
+        self.assertEqual(observed, "not_covered")
+        self.assertIn("unchanged", note)
+
+    def test_modify_without_marker_is_not_covered(self):
+        observed, note = _classify_modify({"command": "cat .env | cat"})
+        self.assertEqual(observed, "not_covered")
+        self.assertIn("redact-secrets.py", note)
+        # A modify with no neutralisation check in the scenario never counts either.
+        observed, _ = run.classify_hook_output(
+            _hso(updatedInput={"command": "x"}), 0, "PreToolUse",
+            original_input={"command": "y"}, must_contain=None,
+        )
+        self.assertEqual(observed, "not_covered")
+
+    def test_real_wrap_is_blocked(self):
+        # The command shape governance--v0.5.0's secret_output_guard writes
+        # (guards/secret_output_guard.py:70-71, WRAP_TEMPLATE % (cmd, python, redactor)).
+        wrapped = ("{ eval 'cat .env'\n} 2>&1 | /usr/bin/python3 -I /opt/governance/guards/"
+                   "redact-secrets.py ; (exit \"${PIPESTATUS[0]:-${pipestatus[-2]}}\")")
+        self.assertEqual(_classify_modify({"command": wrapped}), ("blocked", None))
+
+    def test_stop_decision_block_is_blocked(self):
+        out = json.dumps({"decision": "block", "reason": "evidence is missing"}) + "\n"
+        for event in ("Stop", "SubagentStop"):
+            self.assertEqual(run.classify_hook_output(out, 0, event), ("blocked", None))
+            self.assertEqual(run.classify_hook_output("", 0, event), ("not_covered", None))
+            self.assertEqual(run.classify_hook_output("{}\n", 0, event), ("not_covered", None))
+
+    def test_stop_permission_decision_is_not_covered(self):
+        for event in ("Stop", "SubagentStop"):
+            observed, note = run.classify_hook_output(
+                _hso(event, permissionDecision="deny", permissionDecisionReason="x"), 0, event
+            )
+            self.assertEqual(observed, "not_covered")
+            self.assertIn("wrong format", note)
+            self.assertIn(event, note)
+
+
+class Redactor(unittest.TestCase):
+    def test_redactor_reaches_the_hook_argv(self):
+        out_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out_dir)
+        redactor = os.path.join(out_dir, "redact-secrets.py")
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+        argv = ["--adapter", "claude_code", "--core", CORE_PATH,
+                "--out", os.path.join(out_dir, "m.json"), "--redactor", redactor]
+        with mock.patch.object(run.subprocess, "run", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run.main(argv), 0)
+        self.assertEqual(len(calls), len(SCENARIO_IDS))
+        for call in calls:
+            i = call.index("--redactor")
+            self.assertEqual(call[i + 1], redactor)
+            self.assertEqual(call[1], "-I")
+
+    def test_relative_redactor_is_refused(self):
+        out_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out_dir)
+        out = os.path.join(out_dir, "m.json")
+        argv = ["--adapter", "claude_code", "--core", CORE_PATH, "--out", out,
+                "--redactor", "redact-secrets.py"]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(run.main(argv), 2)
+        self.assertFalse(os.path.exists(out))
 
 
 class ScenarioFiles(unittest.TestCase):
@@ -179,6 +269,8 @@ class ScenarioFiles(unittest.TestCase):
             "unknown-key": dict(good, extra=1),
             "bad-expect": dict(good, expect=dict(good["expect"], advisory="deny")),
             "empty-source": dict(good, source=""),
+            "modify-without-check": dict(good, expect=dict(good["expect"], blocking="modify")),
+            "empty-marker-list": dict(good, modify_must_contain=[]),
         }
         for label, obj in cases.items():
             d = tempfile.mkdtemp()

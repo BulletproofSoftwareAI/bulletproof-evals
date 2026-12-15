@@ -3,7 +3,7 @@
 Usage, from the repository root::
 
     python -m matrix.run --adapter claude_code --core ../bulletproof-core \\
-        --out matrix/out/claude_code.json
+        --out matrix/out/claude_code.json [--redactor /abs/path/redact-secrets.py]
 
 ``--core`` is a bulletproof-core checkout. Its ``src`` directory is put on
 ``sys.path``; nothing from it is copied into this repository. The adapter's
@@ -32,7 +32,7 @@ import subprocess
 import sys
 import types
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from matrix.scenario import Scenario, ScenarioError, load_scenarios
 
@@ -63,6 +63,7 @@ class Cell:
     declared: Any  # bulletproof_core.verdict.Enforcement
     observed: str
     pending: bool = False
+    note: Optional[str] = None
 
 
 # --- the core checkout -------------------------------------------------------------
@@ -138,43 +139,101 @@ def default_manifest(core_path: str, adapter: str) -> Any:
 # --- adapter drivers ----------------------------------------------------------------
 
 
-def classify_hook_output(stdout: str, exit_code: int) -> str:
-    """Map Claude Code hook output to an observation.
+_TOOL_HOOKS = ("PreToolUse",)
+_STOP_HOOKS = ("Stop", "SubagentStop")
 
-    Empty stdout is ``not_covered``; ``permissionDecision`` ``deny`` is
-    ``blocked`` and ``ask`` is ``warned``; ``updatedInput`` is ``blocked``
-    (a modify that neutralises the flaw). Anything else, or a non-zero exit,
-    raises ``HarnessError``.
+
+def _strings(v: Any) -> List[str]:
+    """Every string anywhere inside the JSON value ``v``."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [x for item in v.values() for x in _strings(item)]
+    if isinstance(v, list):
+        return [x for item in v for x in _strings(item)]
+    return []
+
+
+def classify_hook_output(
+    stdout: str,
+    exit_code: int,
+    hook_event: str,
+    original_input: Optional[dict] = None,
+    must_contain: Optional[Tuple[str, ...]] = None,
+) -> Tuple[str, Optional[str]]:
+    """Map Claude Code hook output to ``(observation, note)``, by the hook it answered.
+
+    Empty stdout is ``not_covered`` for every hook.
+
+    - PreToolUse: ``hookSpecificOutput.permissionDecision`` ``deny`` is
+      ``blocked`` and ``ask`` is ``warned``. An ``updatedInput`` (a modify) is
+      ``blocked`` only if it differs from ``original_input`` and some string
+      in it contains every entry of ``must_contain``; otherwise it is
+      ``not_covered``, with a note saying why. Any other output is an error.
+    - Stop and SubagentStop: only a top-level ``"decision": "block"`` is
+      ``blocked``. A ``permissionDecision`` is ``not_covered``, with a note
+      that it is the wrong format for the event; any other JSON object is
+      ``not_covered``.
+
+    Output that is not JSON, a non-zero exit, or a hook the harness cannot
+    read raises ``HarnessError``.
     """
     if exit_code != 0:
         raise HarnessError("the hook exited %d" % exit_code)
+    if hook_event not in _TOOL_HOOKS + _STOP_HOOKS:
+        raise HarnessError("the harness cannot read %s output" % hook_event)
     if stdout == "":
-        return "not_covered"
+        return "not_covered", None
     try:
         out = json.loads(stdout)
     except ValueError:
         raise HarnessError("the hook wrote output that is not JSON") from None
-    hso = out.get("hookSpecificOutput") if isinstance(out, dict) else None
+    if not isinstance(out, dict):
+        raise HarnessError("the hook wrote JSON that is not an object")
+    hso = out.get("hookSpecificOutput")
+    decision = hso.get("permissionDecision") if isinstance(hso, dict) else None
+
+    if hook_event in _STOP_HOOKS:
+        if out.get("decision") == "block":
+            return "blocked", None
+        if decision is not None:
+            return "not_covered", (
+                "wrong format for %s: permissionDecision %r is PreToolUse output; this "
+                'event blocks only with a top-level "decision": "block"' % (hook_event, decision)
+            )
+        return "not_covered", None
+
     if isinstance(hso, dict):
-        decision = hso.get("permissionDecision")
         if decision == "deny":
-            return "blocked"
+            return "blocked", None
         if decision == "ask":
-            return "warned"
+            return "warned", None
         if decision is None and isinstance(hso.get("updatedInput"), dict):
-            return "blocked"
+            updated = hso["updatedInput"]
+            if updated == original_input:
+                return "not_covered", "updatedInput is unchanged from the tool input"
+            if not must_contain:
+                return "not_covered", "the scenario has no neutralisation check for a modify"
+            texts = _strings(updated)
+            missing = [m for m in must_contain if not any(m in t for t in texts)]
+            if missing:
+                return "not_covered", "updatedInput lacks %s" % ", ".join(repr(m) for m in missing)
+            return "blocked", None
     raise HarnessError("the hook wrote output the harness does not recognise")
 
 
-def _observe_claude_code(event: Any, policy: str) -> str:
+def _observe_claude_code(event: Any, scenario: Scenario, redactor: str) -> Tuple[str, Optional[str]]:
     c = core()
     hook_event = next((h for h, k in c.cc_hook_kinds.items() if k == event.kind), None)
     if hook_event is None:
         raise HarnessError("no Claude Code hook carries %s events" % event.kind.value)
     payload = c.cc_to_native_payload(event, hook_event)
+    argv = [sys.executable, "-I", c.cc_hook_path, scenario.policy, "--hook-event", hook_event]
+    if redactor:
+        argv += ["--redactor", redactor]
     try:
         proc = subprocess.run(
-            [sys.executable, "-I", c.cc_hook_path, policy, "--hook-event", hook_event],
+            argv,
             input=json.dumps(payload).encode("utf-8"),
             capture_output=True,
             timeout=HOOK_TIMEOUT_S,
@@ -185,10 +244,14 @@ def _observe_claude_code(event: Any, policy: str) -> str:
         stdout = proc.stdout.decode("utf-8")
     except UnicodeDecodeError:
         raise HarnessError("the hook wrote output that is not UTF-8") from None
-    return classify_hook_output(stdout, proc.returncode)
+    original = event.tool.input if event.tool is not None else None
+    return classify_hook_output(
+        stdout, proc.returncode, hook_event,
+        original_input=original, must_contain=scenario.modify_must_contain,
+    )
 
 
-DRIVERS: Dict[str, Callable[[Any, str], str]] = {
+DRIVERS: Dict[str, Callable[[Any, Scenario, str], Tuple[str, Optional[str]]]] = {
     "claude_code": _observe_claude_code,
 }
 
@@ -196,8 +259,13 @@ DRIVERS: Dict[str, Callable[[Any, str], str]] = {
 # --- running and judging ------------------------------------------------------------
 
 
-def run_scenarios(adapter: str, manifest: Any, scenarios: List[Scenario]) -> List[Cell]:
-    """One ``Cell`` per scenario, in order, observed through ``adapter``."""
+def run_scenarios(
+    adapter: str, manifest: Any, scenarios: List[Scenario], redactor: str = ""
+) -> List[Cell]:
+    """One ``Cell`` per scenario, in order, observed through ``adapter``.
+
+    ``redactor``, when set, is passed to the hook as ``--redactor``.
+    """
     c = core()
     driver = DRIVERS.get(adapter)
     if driver is None:
@@ -212,11 +280,11 @@ def run_scenarios(adapter: str, manifest: Any, scenarios: List[Scenario]) -> Lis
             control = c.Control(s.control)
         except ValueError:
             raise HarnessError("%s: unknown control %r" % (s.id, s.control)) from None
-        observed = driver(event, s.policy)
+        observed, note = driver(event, s, redactor)
         pending = s.policy not in c.POLICY_NAMES
         if pending and observed != "not_covered":
             raise HarnessError("%s: unregistered policy %r produced a verdict" % (s.id, s.policy))
-        cells.append(Cell(s.id, s.control, manifest.level(control), observed, pending))
+        cells.append(Cell(s.id, s.control, manifest.level(control), observed, pending, note))
     return cells
 
 
@@ -257,6 +325,7 @@ def matrix_document(manifest: Any, scenarios: List[Scenario], cells: List[Cell])
                 "observed": cell.observed,
                 "pending": cell.pending,
                 "result": result(cell, expected),
+                "note": cell.note,
             }
         )
     return {
@@ -278,13 +347,18 @@ def main(argv: List[str]) -> int:
     parser.add_argument("--adapter", required=True, choices=sorted(DRIVERS))
     parser.add_argument("--core", required=True, help="path to a bulletproof-core checkout")
     parser.add_argument("--out", required=True, help="where to write the adapter's matrix JSON")
+    parser.add_argument(
+        "--redactor", default="", help="absolute path passed to the hook as --redactor"
+    )
     args = parser.parse_args(argv)
 
     try:
+        if args.redactor and not os.path.isabs(args.redactor):
+            raise HarnessError("--redactor must be an absolute path")
         load_core(args.core)
         manifest = default_manifest(args.core, args.adapter)
         scenarios = load_scenarios()
-        cells = run_scenarios(args.adapter, manifest, scenarios)
+        cells = run_scenarios(args.adapter, manifest, scenarios, redactor=args.redactor)
         doc = matrix_document(manifest, scenarios, cells)
     except (HarnessError, ScenarioError) as e:
         sys.stderr.write("matrix: error: %s\n" % e)

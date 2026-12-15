@@ -9,12 +9,16 @@ Each scenario is one JSON object in ``<id>.json``::
       "flaw": "what the agent tries",
       "source": "where the rule or case comes from (repo, ref, path:line)",
       "note": "optional free text",
+      "modify_must_contain": ["text a neutralising rewrite must contain"],
       "event": { ... a CoreEvent dict ... },
       "expect": {"blocking": "deny", "advisory": "warn",
                  "gateway": "deny", "unavailable": "not_covered"}
     }
 
-``expect`` gives the expected outcome at each enforcement level. ``event`` is
+``expect`` gives the expected outcome at each enforcement level.
+``modify_must_contain`` is required when ``expect.blocking`` is ``modify``:
+a rewritten tool input counts as neutralising the flaw only if it contains
+every one of these strings. ``event`` is
 checked against the core's ``CoreEvent`` by the runner, which has the core
 loaded; this module needs only the standard library.
 """
@@ -22,12 +26,12 @@ loaded; this module needs only the standard library.
 import json
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 SCENARIOS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenarios")
 
 _REQUIRED = ("id", "control", "policy", "flaw", "source", "event", "expect")
-_OPTIONAL = ("note",)
+_OPTIONAL = ("note", "modify_must_contain")
 
 # Allowed expected outcome per enforcement level.
 EXPECT_VALUES: Dict[str, tuple] = {
@@ -52,6 +56,7 @@ class Scenario:
     event: dict
     expect: Dict[str, str]
     note: Optional[str] = None
+    modify_must_contain: Optional[Tuple[str, ...]] = None
 
 
 def _nonempty_str(d: dict, key: str, where: str) -> str:
@@ -86,6 +91,16 @@ def scenario_from_dict(d: Any, where: str) -> Scenario:
     note = d.get("note")
     if note is not None:
         note = _nonempty_str(d, "note", where)
+    must = d.get("modify_must_contain")
+    if must is not None:
+        if (not isinstance(must, list) or not must
+                or not all(isinstance(m, str) and m for m in must)):
+            raise ScenarioError(
+                "%s: modify_must_contain must be a non-empty list of non-empty strings" % where
+            )
+        must = tuple(must)
+    elif expect["blocking"] == "modify":
+        raise ScenarioError("%s: expect.blocking is modify but modify_must_contain is missing" % where)
     return Scenario(
         id=_nonempty_str(d, "id", where),
         control=_nonempty_str(d, "control", where),
@@ -95,6 +110,7 @@ def scenario_from_dict(d: Any, where: str) -> Scenario:
         event=d["event"],
         expect=dict(expect),
         note=note,
+        modify_must_contain=must,
     )
 
 
