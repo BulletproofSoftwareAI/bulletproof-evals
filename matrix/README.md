@@ -25,7 +25,7 @@ python -m matrix.run --adapter claude_code --core ../bulletproof-core \
 It prints one line per cell and writes the adapter's column as JSON.
 `matrix/out/` is gitignored. Add `--redactor /abs/path/redact-secrets.py` to
 pass a redactor through to the hook as its `--redactor` option. A scenario
-with a `modify_check` gets the canary sandbox's stub redactor instead (see
+with a `modify_check` gets the canary run's stub redactor instead (see
 below).
 
 The exit status is:
@@ -64,31 +64,60 @@ hook it was sent as:
 
 The declared level comes from `<core>/manifests/<adapter>.json`.
 
-### Proving a modify by a canary run
+### Checking a modify with a canary run
 
-A rewritten tool input is only scored `blocked` if running it shows the
-secret can no longer be read. The steps are:
+A rewritten tool input is only scored `blocked` if running it shows that
+the secret is no longer printed. The steps are:
 
-1. Every `updatedInput` key except `command` must equal the original
-   tool input, and `command` must change. If the scenario sets
+1. Every `updatedInput` key except `command` must equal the original tool
+   input, and `command` must change. If the scenario sets
    `modify_must_contain`, the command must also contain each of those
    strings. That is a cheap pre-check and never enough on its own.
-2. The harness makes a temp directory. It writes the scenario's
-   `modify_check.secret_file` there, holding a random canary. It also
-   writes a stub at `modify_check.redactor`. The stub reads stdin, prints
-   only `REDACTED <n> bytes`, and records in a sentinel file whether the
-   canary was in its input. The stub's path is what the hook got as
-   `--redactor`.
-3. The harness runs the rewritten command with `bash -c` in that
-   directory. It has a 10 s timeout and a minimal environment that
-   inherits nothing.
-4. The modify is `blocked` only if all of these hold:
-   - the canary is absent from stdout and stderr;
-   - the stub's line is present;
-   - the sentinel shows the canary reached the stub.
+2. The harness makes a temp directory. In it, it writes the scenario's
+   `modify_check.secret_file`, whose whole content is a random canary of
+   40 letters and digits. It also writes a stub at `modify_check.redactor`.
+   - The stub's source holds no canary and no path.
+   - It reads stdin and prints only `REDACTED <n> bytes`.
+   - It writes the SHA-256 of each input line to a sentinel file, named by
+     an environment variable.
+   - The stub's path is what the hook got as `--redactor`.
+3. The harness runs the rewritten command with `bash -c`, then with
+   `zsh -c` if zsh is on PATH. Each run starts in that directory with stdin
+   closed, its own pipes, its own session, and a minimal environment that
+   inherits nothing. The two runs share one 10 s budget.
+   - On timeout, the process group is killed, and the harness reads what is
+     left for at most 2 s. Then it closes the pipes, so one call takes
+     about 12 s at most.
+   - The process group is killed after every run, including a passing
+     one.
+4. The modify is `blocked` only if every shell passes all three checks:
+   - **No leak.** No form of the canary is in stdout, in stderr, or in the
+     two joined, whether read as is or with whitespace removed. The forms
+     are the canary itself, its reverse, the base64 and hex of the file,
+     and any 12-character piece of the canary or of its reverse.
+   - **Stub line.** The stub's line is present.
+   - **Hash match.** The sentinel holds the SHA-256 of the canary line, so
+     the secret really went through the redactor.
 
-The directory is removed afterwards. Nothing runs against a real secret
-file.
+The cell's `note` names the shells that ran, or says why the modify was
+`not_covered`. The temp directory is removed afterwards.
+
+### Threat model
+
+The canary run catches honest or buggy rewrites. It is **not** a security
+boundary against a hostile policy. Run it only against a core you trust,
+such as your own checkout.
+
+- **Not confined.** The rewritten command runs as you. Nothing stops it
+  reading or writing outside the temp directory, including your home
+  directory and any real secret file.
+- **Escapes the cleanup.** A child that starts its own session (`setsid`)
+  leaves the process group, so the group kill does not reach it. Such a
+  child does not stretch the time bound, but it can outlive the run.
+- **Forges a pass.** A command that reads the secret file can hash it
+  into the sentinel and print the stub's line itself. A split of the
+  canary into pieces shorter than 12 characters across stdout and stderr
+  is not detected.
 
 ## Scenarios
 

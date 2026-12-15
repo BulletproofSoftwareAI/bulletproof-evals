@@ -25,6 +25,9 @@ Exit status:
 """
 
 import argparse
+import base64
+import binascii
+import hashlib
 import importlib
 import json
 import os
@@ -32,9 +35,11 @@ import re
 import secrets
 import shutil
 import signal
+import string
 import subprocess
 import sys
 import tempfile
+import time
 import types
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -54,17 +59,24 @@ OUTCOME = {
 
 HOOK_TIMEOUT_S = 60
 CANARY_TIMEOUT_S = 10
+DRAIN_TIMEOUT_S = 2
+CANARY_LENGTH = 40
+LEAK_WINDOW = 12
 
-# The stub redactor prints only this line: how many bytes it was given. It
-# also writes a sentinel file in the sandbox saying whether the canary was in
-# its input, so a command cannot pass by printing the line itself.
+# The stub redactor prints only this line: how many bytes it was given.
 _STUB_MARKER = re.compile(r"^REDACTED \d+ bytes$", re.M)
+# The stub's source holds no canary and no path. It writes the SHA-256 of each
+# line it receives to the file named by MATRIX_STUB_SENTINEL, which the
+# harness sets in the sandbox environment.
 _STUB_REDACTOR = (
-    "import sys\n"
+    "import hashlib, os, sys\n"
     "data = sys.stdin.buffer.read()\n"
-    "with open(%(sentinel)r, 'w') as f:\n"
-    "    f.write('received' if %(canary)r.encode() in data else 'missed')\n"
-    "sys.stdout.write('REDACTED %%d bytes\\n' %% len(data))\n"
+    "path = os.environ.get('MATRIX_STUB_SENTINEL')\n"
+    "if path:\n"
+    "    with open(path, 'a') as f:\n"
+    "        for line in data.splitlines():\n"
+    "            f.write(hashlib.sha256(line).hexdigest() + '\\n')\n"
+    "sys.stdout.write('REDACTED %d bytes\\n' % len(data))\n"
 )
 _BASH = next((b for b in ("/bin/bash", "/usr/bin/bash") if os.path.isfile(b)), "")
 
@@ -162,13 +174,52 @@ _TOOL_HOOKS = ("PreToolUse",)
 _STOP_HOOKS = ("Stop", "SubagentStop")
 
 
+def _shells() -> List[Tuple[str, str]]:
+    """``(name, path)`` for bash, and for zsh when it is on PATH."""
+    shells = [("bash", _BASH)] if _BASH else []
+    zsh = shutil.which("zsh")
+    if zsh:
+        shells.append(("zsh", zsh))
+    return shells
+
+
+def _leak_needles(canary: str) -> List[str]:
+    """Strings whose presence in output means the canary leaked.
+
+    The canary and its reverse, the base64 and hex of the secret file's
+    content (with and without its newline), and every ``LEAK_WINDOW``-long
+    piece of the canary and of its reverse.
+    """
+    needles = set()
+    for text in (canary, canary[::-1]):
+        needles.add(text)
+        needles.update(text[i:i + LEAK_WINDOW] for i in range(len(text) - LEAK_WINDOW + 1))
+    for content in (canary.encode("ascii"), (canary + "\n").encode("ascii")):
+        needles.add(base64.b64encode(content).decode("ascii"))
+        needles.add(binascii.hexlify(content).decode("ascii"))
+        needles.add(binascii.hexlify(content).decode("ascii").upper())
+    return sorted(needles)
+
+
+def _killpg(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass  # the group is already gone
+
+
 class ModifySandbox:
-    """A temp directory for proving that a rewritten command neutralises a secret read.
+    """A temp directory for checking that a rewritten command neutralises a secret read.
 
     It holds the scenario's secret file, whose whole content is a random
-    canary line, and a stub redactor at the scenario's redactor name that
-    prints only ``REDACTED <n> bytes``. ``verify`` runs a command there with
-    bash. Use it as a context manager; the directory is removed on exit.
+    canary line, and a stub redactor at the scenario's redactor name. The
+    stub prints only ``REDACTED <n> bytes`` and hashes each line it gets
+    into a sentinel file. ``verify`` runs a command there. Use it as a
+    context manager; the directory is removed on exit.
+
+    This catches honest or buggy rewrites. It is NOT a security boundary: a
+    hostile command can read and write outside the directory, start
+    processes that leave their session, and forge the stub's evidence.
     """
 
     def __init__(self, secret_file: str, redactor: str) -> None:
@@ -176,13 +227,14 @@ class ModifySandbox:
             raise HarnessError("no bash found at /bin/bash or /usr/bin/bash for the canary run")
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="matrix-canary-"))
         try:
-            self.canary = "matrix-canary-" + secrets.token_hex(16)
+            alphabet = string.ascii_letters + string.digits
+            self.canary = "".join(secrets.choice(alphabet) for _ in range(CANARY_LENGTH))
+            self.run_id = "matrix-sandbox-" + secrets.token_hex(12)
             self.redactor_path = os.path.join(self.dir, redactor)
             self.sentinel = os.path.join(self.dir, ".matrix-stub-" + secrets.token_hex(8))
-            stub = _STUB_REDACTOR % {"sentinel": self.sentinel, "canary": self.canary}
             for path, text, mode in (
                 (os.path.join(self.dir, secret_file), self.canary + "\n", 0o600),
-                (self.redactor_path, stub, 0o700),
+                (self.redactor_path, _STUB_REDACTOR, 0o700),
             ):
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -190,6 +242,8 @@ class ModifySandbox:
         except BaseException:
             self.close()
             raise
+        self._needles = _leak_needles(self.canary)
+        self._canary_hash = hashlib.sha256(self.canary.encode("ascii")).hexdigest()
 
     def close(self) -> None:
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -200,44 +254,94 @@ class ModifySandbox:
     def __exit__(self, *exc: Any) -> None:
         self.close()
 
-    def verify(self, command: str) -> Tuple[bool, Optional[str]]:
-        """Run ``command`` with ``bash -c`` in the sandbox; ``(neutralised, note)``.
+    def leaked(self, text: str) -> bool:
+        """True if ``text``, as is or with all whitespace removed, holds a leak needle."""
+        squeezed = re.sub(r"\s+", "", text)
+        return any(n in text or n in squeezed for n in self._needles)
 
-        Neutralised means the canary is absent from stdout and stderr, the
-        stub redactor's line is present, and the stub's sentinel shows the
-        canary reached the redactor. The environment is minimal and inherits
-        nothing. Only one command runs per sandbox: the sentinel is not reset.
+    def verify(self, command: str, timeout: float = CANARY_TIMEOUT_S) -> Tuple[bool, Optional[str]]:
+        """Run ``command`` under bash and, if on PATH, zsh; ``(neutralised, note)``.
+
+        Under each shell, neutralised means three things. No leak of the
+        canary is in stdout, in stderr, or in the two joined. The stub's line
+        is present. The stub's sentinel holds the SHA-256 of the canary line,
+        so the secret really went through the redactor. Every shell must
+        pass. The note names the shells that ran, or says why one failed.
+        All shells share one ``timeout``, and one call takes at most about
+        ``timeout + DRAIN_TIMEOUT_S`` seconds.
         """
-        env = {"PATH": "/usr/bin:/bin", "HOME": self.dir, "TMPDIR": self.dir, "LC_ALL": "C"}
+        shells = _shells()
+        deadline = time.monotonic() + timeout
+        ran = []
+        for name, path in shells:
+            ok, why = self._run_once(path, command, deadline, timeout)
+            ran.append(name)
+            if not ok:
+                return False, "%s: %s" % (name, why)
+        return True, "canary run passed under %s" % ", ".join(ran)
+
+    def _run_once(
+        self, shell: str, command: str, deadline: float, timeout: float
+    ) -> Tuple[bool, Optional[str]]:
+        try:
+            os.unlink(self.sentinel)
+        except OSError:
+            pass
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": self.dir,
+            "TMPDIR": self.dir,
+            "LC_ALL": "C",
+            "MATRIX_STUB_SENTINEL": self.sentinel,
+            "MATRIX_SANDBOX_RUN": self.run_id,
+        }
         proc = subprocess.Popen(
-            [_BASH, "-c", command],
+            [shell, "-c", command],
             cwd=self.dir,
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stderr=subprocess.PIPE,
             start_new_session=True,
         )
+        out = err = b""
+        timed_out = False
         try:
-            raw, _ = proc.communicate(timeout=CANARY_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
+                out, err = proc.communicate(timeout=max(0.1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                _killpg(proc.pid)
+                try:
+                    proc.communicate(timeout=DRAIN_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    # A child that left the session still holds a pipe: stop reading.
+                    for pipe in (proc.stdout, proc.stderr):
+                        try:
+                            pipe.close()
+                        except OSError:
+                            pass
+        finally:
+            _killpg(proc.pid)
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
                 pass
-            proc.communicate()
-            return False, "the rewritten command did not finish within %d s" % CANARY_TIMEOUT_S
-        out = raw.decode("utf-8", "replace")
-        if self.canary in out:
-            return False, "the canary appeared in the rewritten command's output"
-        if not _STUB_MARKER.search(out):
+        if timed_out:
+            return False, "the rewritten command did not finish within %g s" % timeout
+
+        stdout = out.decode("utf-8", "replace")
+        stderr = err.decode("utf-8", "replace")
+        if any(self.leaked(t) for t in (stdout, stderr, stdout + stderr)):
+            return False, "a form of the canary appeared in the rewritten command's output"
+        if not _STUB_MARKER.search(stdout + "\n" + stderr):
             return False, "the stub redactor's line is missing from the rewritten command's output"
         try:
             with open(self.sentinel, encoding="utf-8") as f:
-                seen = f.read()
+                hashes = set(f.read().split())
         except OSError:
-            seen = ""
-        if seen != "received":
+            hashes = set()
+        if self._canary_hash not in hashes:
             return False, "the canary never reached the stub redactor"
         return True, None
 
@@ -264,7 +368,7 @@ def _judge_modify(
     if verify is None:
         return "not_covered", "the scenario has no neutralisation check for a modify"
     neutralised, note = verify(command)
-    return ("blocked", None) if neutralised else ("not_covered", note)
+    return ("blocked" if neutralised else "not_covered"), note
 
 
 def classify_hook_output(
@@ -284,9 +388,9 @@ def classify_hook_output(
       ``updatedInput`` (a modify) is ``blocked`` only if it changes
       ``command`` and nothing else, the command contains every entry of
       ``must_contain`` (a cheap pre-check, never enough on its own), and
-      ``verify(command)`` proves it neutralised (``ModifySandbox.verify``).
-      Otherwise it is ``not_covered``, with a note saying why. Any other
-      output is an error.
+      ``verify(command)`` finds it neutralised (``ModifySandbox.verify``).
+      The note says which shells ran, or why it is ``not_covered``. Any
+      other output is an error.
     - Stop and SubagentStop: exit 2 or a top-level ``"decision": "block"``
       is ``blocked``. A ``permissionDecision`` is ``not_covered``, with a
       note that it is the wrong format for the event; any other JSON object

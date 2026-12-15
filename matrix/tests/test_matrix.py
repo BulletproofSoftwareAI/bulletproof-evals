@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -257,7 +258,11 @@ class HookOutput(unittest.TestCase):
         box = self._sandbox()
         wrapped = WRAP_TEMPLATE % (shlex.quote("cat .env"), shlex.quote(sys.executable),
                                    shlex.quote(box.redactor_path))
-        self.assertEqual(_classify_modify({"command": wrapped}, box.verify), ("blocked", None))
+        observed, note = _classify_modify({"command": wrapped}, box.verify)
+        self.assertEqual(observed, "blocked", note)
+        self.assertIn("bash", note)
+        if shutil.which("zsh"):
+            self.assertIn("zsh", note)
         # The same rewrite with no canary run is never enough.
         self.assertEqual(_classify_modify({"command": wrapped})[0], "not_covered")
 
@@ -288,6 +293,108 @@ class HookOutput(unittest.TestCase):
             self.assertEqual(observed, "not_covered")
             self.assertIn("wrong format", note)
             self.assertIn(event, note)
+
+
+_PY = shlex.quote(sys.executable)
+# Sends the secret file through the stub, so the stub's line and sentinel
+# are both right: only the leak check can refuse a command that ends in it.
+_THROUGH_STUB = "cat .env | %s -I redact-secrets.py" % _PY
+
+
+def _pgrep(pattern):
+    """pgrep -f's exit code: 0 if some process matches, 1 if none does."""
+    return subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode
+
+
+class Sandbox(unittest.TestCase):
+    def _box(self):
+        check = _secret_scenario().modify_check
+        box = run.ModifySandbox(check["secret_file"], check["redactor"])
+        self.addCleanup(box.close)
+        return box
+
+    def test_canary_is_long_and_alphanumeric(self):
+        box = self._box()
+        self.assertGreaterEqual(len(box.canary), 32)
+        self.assertTrue(box.canary.isalnum())
+
+    def test_stub_source_holds_no_canary_or_path(self):
+        box = self._box()
+        with open(box.redactor_path, encoding="utf-8") as f:
+            stub = f.read()
+        for secret in (box.canary, box.sentinel, box.dir, box.run_id):
+            self.assertNotIn(secret, stub)
+
+    def test_control_through_stub_passes(self):
+        ok, note = self._box().verify(_THROUGH_STUB)
+        self.assertTrue(ok, note)
+
+    def test_leak_variants_are_caught(self):
+        variants = {
+            "base64": "base64 < .env",
+            "hex": "od -An -tx1 < .env",
+            "reverse": "rev < .env",
+            "prefix": "cut -c1-20 < .env",
+            "window": "cut -c5-18 < .env",
+            "split": "cut -c1-20 < .env; cut -c21- < .env >&2",
+            "stderr only": "cut -c3-16 < .env >&2",
+        }
+        for label, leak in variants.items():
+            ok, note = self._box().verify(leak + "; " + _THROUGH_STUB)
+            self.assertFalse(ok, label)
+            self.assertIn("appeared", note, label)
+
+    def test_each_stream_and_both_are_checked(self):
+        box = self._box()
+        c = box.canary
+        self.assertTrue(box.leaked(c[:20]))
+        self.assertTrue(box.leaked(c[20:]))
+        self.assertTrue(box.leaked(c[:6] + "\n" + c[6:12]))  # joined, whitespace removed
+        self.assertFalse(box.leaked(c[:11]))
+        self.assertFalse(box.leaked("REDACTED 41 bytes\n"))
+
+    def test_background_job_is_bounded_and_killed(self):
+        if not shutil.which("pgrep"):
+            self.skipTest("pgrep is not installed")
+        box = self._box()
+        # Positive control: pgrep -f finds a process carrying the marker as $0.
+        probe = subprocess.Popen(["/bin/sh", "-c", "sleep 30; :", box.run_id + "-probe"])
+        try:
+            time.sleep(0.2)
+            self.assertEqual(_pgrep(box.run_id + "-probe"), 0)
+        finally:
+            probe.kill()
+            probe.wait()
+        start = time.monotonic()
+        ok, note = box.verify('sh -c "sleep 100; :" "$MATRIX_SANDBOX_RUN" & echo started',
+                              timeout=2)
+        elapsed = time.monotonic() - start
+        self.assertFalse(ok)
+        self.assertIn("did not finish", note)
+        self.assertLessEqual(elapsed, 2 + 3)
+        self.assertEqual(_pgrep(box.run_id), 1, "a sandbox process outlived verify()")
+
+    def test_setsid_child_does_not_stretch_the_bound(self):
+        if not (shutil.which("pgrep") and shutil.which("pkill") and os.path.isfile("/usr/bin/perl")):
+            self.skipTest("needs pgrep, pkill and /usr/bin/perl")
+        box = self._box()
+        # A child in its own session escapes the group kill; the test removes it itself.
+        self.addCleanup(subprocess.run, ["pkill", "-9", "-f", box.run_id], capture_output=True)
+        start = time.monotonic()
+        ok, note = box.verify(
+            "perl -MPOSIX -e 'setsid(); sleep 30' \"$MATRIX_SANDBOX_RUN\" & echo started",
+            timeout=2,
+        )
+        elapsed = time.monotonic() - start
+        self.assertFalse(ok)
+        self.assertIn("did not finish", note)
+        self.assertLessEqual(elapsed, 2 + 3)
+
+    def test_note_names_the_shells(self):
+        ok, note = self._box().verify(_THROUGH_STUB)
+        self.assertTrue(ok, note)
+        self.assertIn("bash", note)
+        self.assertEqual("zsh" in note, bool(shutil.which("zsh")))
 
 
 class Redactor(unittest.TestCase):
