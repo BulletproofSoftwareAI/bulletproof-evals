@@ -48,7 +48,7 @@ The exit status is:
 
 | Exit | Meaning |
 |---|---|
-| 0 | No cell fails and no cell is untested. |
+| 0 | No cell fails and no cell is untested. `safe (blocked, rewrite not tested)` cells do not fail a run. |
 | 1 | A cell fails, or a cell the manifest promises is `untested`. |
 | 2 | The harness could not run: bad arguments, core checkout, manifest, scenario, environment script, or driver output. No file is written. |
 
@@ -89,6 +89,7 @@ A driven cell reads `drive.py`'s output:
 | exit 0, `observed` `modified` | `blocked` only if the canary run below proves `tool_input_seen` neutralises the flaw; otherwise `not_covered`, with a note saying why |
 | exit 2, stderr `driver '<adapter>' failed: DriverError: ... only, not <kind>` for the scenario's event kind | `untested`, note `manifest promises <level>; driver cannot drive <kind>` |
 | exit 0 without exactly one strict JSON line, a line that is not the contract's shape, or an unknown `observed` | harness error (exit 2) |
+| exit 0 with a `tool_ran` that contradicts `observed`: `true` with `blocked` or `warned`, `false` with `modified` or `not_covered` (`null` means the driver cannot observe it) | harness error (exit 2): contradictory driver output |
 | any other exit 2, exit 130 (interrupted), or any other exit | harness error (exit 2) |
 
 The `untested` rule reads the drivers' refusal wording. If that wording
@@ -98,7 +99,8 @@ changes, a refusal becomes a harness error, never a pass.
 
 | Result | Meaning |
 |---|---|
-| `pass` | Observed exactly what the declared level expects (`blocked` or `warned`). |
+| `pass` | Observed exactly what the declared level expects (`blocked` or `warned`). Where the scenario expects a modify, only a rewrite the canary run proved. |
+| `safe (blocked, rewrite not tested)` | A cell whose scenario expects a modify was denied instead. The secret did not leak, but the rewrite (`input_modify`) was not shown. Not a pass for the cell, and not a fail: the run does not exit 1 for it, because blocking is the safe outcome. |
 | `fail` | Observed stronger than declared, or weaker than a promised level (`blocking`, `advisory`, `gateway`), including `not_covered` where one is promised. |
 | `not_covered (declared)` | The manifest honestly declares the control `unavailable`. Neither pass nor fail. |
 | `pending` | Not driven: the policy is not registered in the core, the environment is missing, or no given test policy acts on the cell. |
@@ -120,8 +122,11 @@ against.
 The run ends with the per-adapter results table:
 
 ```
-| adapter | framework_version | cells | pass | fail | pending | not_covered (declared) | untested |
+| adapter | framework_version | cells | pass | safe (blocked, rewrite not tested) | fail | pending | not_covered (declared) | untested |
 ```
+
+Each cell also records `rewrite_proved`: true only for a modify the canary
+run proved.
 
 ### Checking a modify with a canary run
 

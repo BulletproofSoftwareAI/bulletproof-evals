@@ -26,7 +26,9 @@ is not registered, ``not_covered (declared)`` when the level is
 ``unavailable``; their note starts with ``not driven``.
 
 Each driven cell reads ``drive.py``'s one JSON line. ``blocked``, ``warned``
-and ``not_covered`` are taken as they are. ``modified`` is ``blocked`` only if
+and ``not_covered`` are taken as they are. A ``tool_ran`` that contradicts
+``observed`` (true with ``blocked`` or ``warned``, false with ``modified`` or
+``not_covered``; null means not observable) is a harness error. ``modified`` is ``blocked`` only if
 the scenario's canary run (``ModifySandbox``) proves the rewritten input
 neutralises the flaw; otherwise it is ``not_covered`` with a note. A driver
 that refuses the scenario's event kind (exit 2, ``... only, not <kind>``) for a
@@ -35,7 +37,10 @@ exit 130, any other non-zero exit, exit 0 without exactly one strict JSON line,
 or an unknown ``observed`` value is a harness error.
 
 Results: ``pass`` (observed what the declared level expects, never
-``not_covered``), ``fail`` (stronger than declared, or weaker than a promised
+``not_covered``; where the scenario expects a modify, only a rewrite the
+canary run proved), ``safe (blocked, rewrite not tested)`` (a modify cell
+that was denied: nothing leaked, but the rewrite was not shown; not a pass
+and not a fail), ``fail`` (stronger than declared, or weaker than a promised
 level, including ``not_covered`` where ``blocking``, ``advisory`` or
 ``gateway`` is declared), ``not_covered (declared)`` (the level is honestly
 ``unavailable``), ``pending`` and ``untested``. Only ``pass`` is a pass.
@@ -47,7 +52,7 @@ given test policy whose kinds include its event kind; a cell none acts on is
 
 Exit status:
 
-- 0: no cell fails and none is untested;
+- 0: no cell fails and none is untested (``safe`` cells do not fail a run);
 - 1: a cell fails, or a promised cell is untested;
 - 2: the harness could not run (bad arguments, core checkout, manifest,
   scenario, environment script, or driver output). No output file is written.
@@ -84,6 +89,11 @@ DRIVE_KEYS = ("adapter", "framework", "framework_version", "pinned_version", "ob
               "tool_ran", "tool_input_seen")
 
 NOT_COVERED_DECLARED = "not_covered (declared)"
+SAFE_REWRITE_NOT_TESTED = "safe (blocked, rewrite not tested)"
+
+# drive.py's contract: blocked and warned do not run the tool; modified and
+# not_covered do. tool_ran null means the driver cannot observe it.
+_TOOL_RUNS = {"blocked": False, "warned": False, "modified": True, "not_covered": True}
 
 # Expected outcome in a scenario's ``expect`` -> the observation that satisfies it.
 OUTCOME = {
@@ -147,6 +157,7 @@ class Cell:
     framework_version: Optional[str] = None
     pinned_version: Optional[str] = None
     test_policy: Optional[str] = None
+    rewrite_proved: bool = False  # a modify the canary run proved neutralises the flaw
 
 
 # --- the core checkout -------------------------------------------------------------
@@ -565,6 +576,9 @@ def _check_drive_result(adapter: str, out: Any) -> None:
         raise bad("a tool_input_seen that is not an object or null")
     if out["observed"] == "modified" and out["tool_input_seen"] is None:
         raise bad("modified without the rewritten input")
+    if out["tool_ran"] is not None and out["tool_ran"] != _TOOL_RUNS[out["observed"]]:
+        raise bad("contradictory output: observed %s with tool_ran %s"
+                  % (out["observed"], json.dumps(out["tool_ran"])))
 
 
 def _refuses_kind(adapter: str, kind: str, stderr: str) -> bool:
@@ -657,19 +671,20 @@ def drive(python: str, adapter: str, scenario: Scenario, kind: str, test_policy:
     return parse_drive_output(adapter, kind, proc.returncode, out, err)
 
 
-def observe(result: dict, scenario: Scenario) -> Tuple[str, Optional[str]]:
-    """``(observed, note)`` for a cell from ``drive.py``'s result.
+def observe(result: dict, scenario: Scenario) -> Tuple[str, Optional[str], bool]:
+    """``(observed, note, rewrite_proved)`` for a cell from ``drive.py``'s result.
 
     ``blocked``, ``warned`` and ``not_covered`` are taken as they are, with the
     driver's note. ``modified`` is ``blocked`` only if the rewritten input
     changes ``command`` and nothing else, contains every
     ``modify_must_contain`` entry, and the scenario's canary run
     (``ModifySandbox.verify``) finds it neutralised; otherwise ``not_covered``,
-    with a note saying why.
+    with a note saying why. ``rewrite_proved`` is True only for that proved
+    modify.
     """
     observed, driver_note = result["observed"], result["note"]
     if observed != "modified":
-        return observed, driver_note
+        return observed, driver_note, False
     tool = scenario.event.get("tool")
     original = tool.get("input") if isinstance(tool, dict) else None
     seen = result["tool_input_seen"]
@@ -679,7 +694,7 @@ def observe(result: dict, scenario: Scenario) -> Tuple[str, Optional[str]]:
     else:
         with ModifySandbox(check["secret_file"], check["redactor"]) as box:
             observed, note = _judge_modify(seen, original, scenario.modify_must_contain, box.verify)
-    return observed, "; ".join(n for n in (note, driver_note) if n) or None
+    return observed, "; ".join(n for n in (note, driver_note) if n) or None, observed == "blocked"
 
 
 # --- running and judging ------------------------------------------------------------
@@ -742,9 +757,10 @@ def run_scenarios(
                 cells.append(cell(untested=True, test_policy=test_policy,
                                   note="manifest promises %s; driver cannot drive %s" % (declared.value, kind)))
                 continue
-            observed, note = observe(result_, s)
+            observed, note, proved = observe(result_, s)
             cells.append(cell(observed, note=note, framework_version=result_["framework_version"],
-                              pinned_version=result_["pinned_version"], test_policy=test_policy))
+                              pinned_version=result_["pinned_version"], test_policy=test_policy,
+                              rewrite_proved=proved))
     return cells
 
 
@@ -753,13 +769,18 @@ def expected_observation(scenario: Scenario, declared: Any) -> str:
     return OUTCOME[scenario.expect[declared.value]]
 
 
-def result(cell: Cell, expected: str) -> str:
-    """``pending``, ``untested``, ``pass``, ``fail`` or ``not_covered (declared)`` for ``cell``.
+def result(cell: Cell, expected: str, outcome: Optional[str] = None) -> str:
+    """``pending``, ``untested``, ``pass``, ``fail``, ``not_covered (declared)`` or
+    ``safe (blocked, rewrite not tested)`` for ``cell``.
 
-    Stronger than expected fails. ``not_covered`` is never a pass: it is
-    ``not_covered (declared)`` where the declared level is ``unavailable``
-    (also for a cell not driven for that reason) and a fail anywhere else.
-    Weaker than expected fails. Only the expected observation passes.
+    ``outcome`` is the scenario's expected outcome at the declared level
+    (``deny``, ``modify``, ...). Stronger than expected fails. ``not_covered``
+    is never a pass: it is ``not_covered (declared)`` where the declared level
+    is ``unavailable`` (also for a cell not driven for that reason) and a fail
+    anywhere else. Weaker than expected fails. Only the expected observation
+    passes, and where ``outcome`` is ``modify`` only a rewrite the canary run
+    proved: a deny there is ``safe (blocked, rewrite not tested)``, neither a
+    pass nor a fail.
     """
     if cell.pending:
         return "pending"
@@ -777,6 +798,8 @@ def result(cell: Cell, expected: str) -> str:
         return NOT_COVERED_DECLARED if unavailable else "fail"
     if got < want:
         return "fail"
+    if outcome == "modify" and not cell.rewrite_proved:
+        return SAFE_REWRITE_NOT_TESTED
     return "pass"
 
 
@@ -796,6 +819,7 @@ def matrix_document(
     rows = []
     for s, cell in zip(scenarios, cells):
         expected = expected_observation(s, cell.declared)
+        outcome = s.expect[cell.declared.value]
         rows.append(
             {
                 "scenario_id": cell.scenario_id,
@@ -810,7 +834,8 @@ def matrix_document(
                 "pinned_version": cell.pinned_version,
                 "pending": cell.pending,
                 "untested": cell.untested,
-                "result": result(cell, expected),
+                "rewrite_proved": cell.rewrite_proved,
+                "result": result(cell, expected, outcome),
                 "note": cell.note,
             }
         )
@@ -827,6 +852,7 @@ def matrix_document(
         "summary": {
             "cells": len(rows),
             "pass": sum(1 for r in rows if r["result"] == "pass"),
+            "safe": [r["scenario_id"] for r in rows if r["result"] == SAFE_REWRITE_NOT_TESTED],
             "fail": [r["scenario_id"] for r in rows if r["result"] == "fail"],
             "pending": [r["scenario_id"] for r in rows if r["result"] == "pending"],
             "not_covered": [r["scenario_id"] for r in rows if r["result"] == NOT_COVERED_DECLARED],
@@ -844,18 +870,19 @@ def run_column(adapter: str, manifest: Any, scenarios: List[Scenario],
                            test_policies=test_policies)
 
 
-TABLE_HEADER = ("| adapter | framework_version | cells | pass | fail | pending | "
-                "not_covered (declared) | untested |")
+TABLE_HEADER = ("| adapter | framework_version | cells | pass | %s | fail | pending | "
+                "not_covered (declared) | untested |" % SAFE_REWRITE_NOT_TESTED)
 
 
 def summary_table(docs: List[dict]) -> str:
     """The per-adapter results table, as Markdown."""
-    lines = [TABLE_HEADER, "|---|---|---|---|---|---|---|---|"]
+    lines = [TABLE_HEADER, "|---|---|---|---|---|---|---|---|---|"]
     for doc in docs:
         s = doc["summary"]
-        lines.append("| %s | %s | %d | %d | %d | %d | %d | %d |" % (
+        lines.append("| %s | %s | %d | %d | %d | %d | %d | %d | %d |" % (
             doc["adapter"], ", ".join(doc["framework_version"] or ["-"]), s["cells"], s["pass"],
-            len(s["fail"]), len(s["pending"]), len(s["not_covered"]), len(s["untested"])))
+            len(s["safe"]), len(s["fail"]), len(s["pending"]), len(s["not_covered"]),
+            len(s["untested"])))
     return "\n".join(lines) + "\n"
 
 
