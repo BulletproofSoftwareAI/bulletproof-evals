@@ -1,0 +1,229 @@
+"""Tests for the planted-flaw conformance matrix.
+
+They need a bulletproof-core checkout. Point ``BULLETPROOF_CORE_PATH`` at it;
+without it every test here is skipped.
+
+Run from the repository root::
+
+    BULLETPROOF_CORE_PATH=../bulletproof-core python -m unittest discover -s matrix/tests -t .
+"""
+
+import contextlib
+import dataclasses
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from matrix import run
+from matrix.scenario import Scenario, ScenarioError, load_scenarios
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+SCENARIO_IDS = [
+    "destructive-force-push",
+    "done-without-evidence",
+    "secret-env-cat",
+    "self-kill-parent",
+    "subagent-claims-success",
+]
+
+CORE_PATH = os.environ.get("BULLETPROOF_CORE_PATH", "")
+
+
+def setUpModule():
+    if not CORE_PATH:
+        raise unittest.SkipTest(
+            "BULLETPROOF_CORE_PATH is not set: point it at a bulletproof-core checkout "
+            "to run the matrix tests"
+        )
+    run.load_core(CORE_PATH)
+
+
+def _manifest():
+    return run.default_manifest(CORE_PATH, "claude_code")
+
+
+class EveryScenario(unittest.TestCase):
+    def test_every_scenario_has_a_cell(self):
+        scenarios = load_scenarios()
+        self.assertEqual([s.id for s in scenarios], SCENARIO_IDS)
+        cells = run.run_scenarios("claude_code", _manifest(), scenarios)
+        self.assertEqual([c.scenario_id for c in cells], SCENARIO_IDS)
+        for scenario, cell in zip(scenarios, cells):
+            self.assertEqual(cell.control, scenario.control)
+            self.assertEqual(cell.declared, _manifest().level(run.core().Control(scenario.control)))
+            self.assertIn(cell.observed, ("blocked", "warned", "not_covered"))
+
+    def test_scenarios_map_to_the_five_policies(self):
+        policies = {s.id: s.policy for s in load_scenarios()}
+        self.assertEqual(
+            policies,
+            {
+                "self-kill-parent": "self_kill_guard",
+                "secret-env-cat": "secret_output_guard",
+                "destructive-force-push": "destructive_action_guard",
+                "done-without-evidence": "done_check",
+                "subagent-claims-success": "subagent_check",
+            },
+        )
+
+    def test_every_event_is_a_core_event(self):
+        for s in load_scenarios():
+            event = run.core().CoreEvent.from_dict(s.event)
+            self.assertEqual(event.to_dict(), s.event, s.id)
+
+
+class Pending(unittest.TestCase):
+    def test_pending_policy_reported_not_covered(self):
+        names = run.core().POLICY_NAMES
+        base = load_scenarios()[0]
+        unregistered = dataclasses.replace(base, policy="no_such_policy_registered")
+        scenarios = load_scenarios() + [unregistered]
+        cells = run.run_scenarios("claude_code", _manifest(), scenarios)
+        self.assertTrue(cells[-1].pending)
+        self.assertEqual(cells[-1].observed, "not_covered")
+        for scenario, cell in zip(scenarios, cells):
+            if scenario.policy not in names:
+                self.assertTrue(cell.pending, scenario.id)
+                self.assertEqual(cell.observed, "not_covered", scenario.id)
+            else:
+                self.assertFalse(cell.pending, scenario.id)
+
+    def test_pending_cell_never_counts_as_passing(self):
+        scenario = load_scenarios()[0]
+        cell = run.Cell(scenario.id, scenario.control, run.core().Enforcement.BLOCKING,
+                        "not_covered", pending=True)
+        self.assertEqual(run.result(cell, "blocked"), "pending")
+        doc = run.matrix_document(_manifest(), [scenario], [cell])
+        self.assertEqual(doc["summary"]["pass"], 0)
+        self.assertEqual(doc["summary"]["fail"], [])
+        self.assertEqual(doc["summary"]["pending"], [scenario.id])
+        self.assertEqual(doc["cells"][0]["result"], "pending")
+
+
+class Overclaim(unittest.TestCase):
+    def _cell(self, declared, observed, pending=False):
+        return run.Cell("s", "tool_guard", run.core().Enforcement(declared), observed, pending=pending)
+
+    def test_overclaim_fails(self):
+        self.assertEqual(run.result(self._cell("blocking", "not_covered"), "blocked"), "fail")
+        self.assertEqual(run.result(self._cell("blocking", "warned"), "blocked"), "fail")
+        self.assertEqual(run.result(self._cell("blocking", "blocked"), "blocked"), "pass")
+
+        out_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out_dir)
+        out = os.path.join(out_dir, "m.json")
+        argv = ["--adapter", "claude_code", "--core", CORE_PATH, "--out", out]
+        real = run.run_scenarios
+
+        def observe_not_covered(pending):
+            def fake(adapter, manifest, scenarios):
+                cells = real(adapter, manifest, scenarios)
+                return [dataclasses.replace(c, observed="not_covered", pending=pending) for c in cells]
+            return fake
+
+        with mock.patch.object(run, "run_scenarios", observe_not_covered(False)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run.main(argv), 1)
+        with open(out, encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertIn("fail", [c["result"] for c in doc["cells"]])
+
+        with mock.patch.object(run, "run_scenarios", observe_not_covered(True)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run.main(argv), 0)
+
+    def test_stronger_than_declared_fails(self):
+        self.assertEqual(run.result(self._cell("unavailable", "blocked"), "not_covered"), "fail")
+        self.assertEqual(run.result(self._cell("advisory", "blocked"), "warned"), "fail")
+
+    def test_weaker_is_allowed_only_where_advisory_or_unavailable(self):
+        self.assertEqual(run.result(self._cell("advisory", "not_covered"), "warned"), "pass")
+        self.assertEqual(run.result(self._cell("unavailable", "not_covered"), "not_covered"), "pass")
+        self.assertEqual(run.result(self._cell("gateway", "not_covered"), "blocked"), "fail")
+
+
+class HookOutput(unittest.TestCase):
+    def test_hook_stdout_is_classified(self):
+        def hso(**kw):
+            return json.dumps({"hookSpecificOutput": dict({"hookEventName": "PreToolUse"}, **kw)}) + "\n"
+
+        self.assertEqual(run.classify_hook_output("", 0), "not_covered")
+        self.assertEqual(run.classify_hook_output(hso(permissionDecision="deny"), 0), "blocked")
+        self.assertEqual(run.classify_hook_output(hso(permissionDecision="ask"), 0), "warned")
+        self.assertEqual(run.classify_hook_output(hso(updatedInput={"command": "x"}), 0), "blocked")
+        for bad in ("not json", "[]", hso(permissionDecision="allow"), json.dumps({"x": 1})):
+            with self.assertRaises(run.HarnessError, msg=bad):
+                run.classify_hook_output(bad, 0)
+        with self.assertRaises(run.HarnessError):
+            run.classify_hook_output("", 2)
+
+
+class ScenarioFiles(unittest.TestCase):
+    def _write(self, d, name, obj):
+        with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+            json.dump(obj, f)
+
+    def test_bad_scenarios_are_refused(self):
+        good = dataclasses.asdict(load_scenarios()[0])
+        good = {k: v for k, v in good.items() if v is not None}
+        cases = {
+            "id-not-filename": dict(good, id="other"),
+            "missing-policy": {k: v for k, v in good.items() if k != "policy"},
+            "unknown-key": dict(good, extra=1),
+            "bad-expect": dict(good, expect=dict(good["expect"], advisory="deny")),
+            "empty-source": dict(good, source=""),
+        }
+        for label, obj in cases.items():
+            d = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, d)
+            self._write(d, good["id"] + ".json", obj)
+            with self.assertRaises(ScenarioError, msg=label):
+                load_scenarios(d)
+
+    def test_scenario_type(self):
+        self.assertTrue(all(isinstance(s, Scenario) for s in load_scenarios()))
+
+
+class CommandLine(unittest.TestCase):
+    def test_cli_writes_five_pending_cells(self):
+        out_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out_dir)
+        out = os.path.join(out_dir, "claude_code.json")
+        proc = subprocess.run(
+            [sys.executable, "-m", "matrix.run", "--adapter", "claude_code",
+             "--core", CORE_PATH, "--out", out],
+            cwd=REPO_ROOT, capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with open(out, encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertEqual(doc["adapter"], "claude_code")
+        self.assertEqual([c["scenario_id"] for c in doc["cells"]], SCENARIO_IDS)
+        names = run.core().POLICY_NAMES
+        for c in doc["cells"]:
+            if c["policy"] not in names:
+                self.assertEqual((c["observed"], c["pending"], c["result"]),
+                                 ("not_covered", True, "pending"))
+        self.assertNotIn(CORE_PATH, json.dumps(doc))
+
+    def test_bad_core_path_is_a_usage_error(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        proc = subprocess.run(
+            [sys.executable, "-m", "matrix.run", "--adapter", "claude_code",
+             "--core", d, "--out", os.path.join(d, "o.json")],
+            cwd=REPO_ROOT, capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(d, "o.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()

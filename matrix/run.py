@@ -1,0 +1,312 @@
+"""Run the planted-flaw scenarios through one framework adapter and write its matrix column.
+
+Usage, from the repository root::
+
+    python -m matrix.run --adapter claude_code --core ../bulletproof-core \\
+        --out matrix/out/claude_code.json
+
+``--core`` is a bulletproof-core checkout. Its ``src`` directory is put on
+``sys.path``; nothing from it is copied into this repository. The adapter's
+capability manifest is read from ``<core>/manifests/<adapter>.json``.
+
+Each scenario gives one cell: the level the manifest declares for the
+scenario's control, and what was observed (``blocked``, ``warned`` or
+``not_covered``). A cell whose policy is not registered in the core
+(``bulletproof_core.policies.POLICY_NAMES``) is ``pending``: it is reported,
+and it never counts as passing or failing.
+
+Exit status:
+
+- 0: every cell that is not pending matches its declared level;
+- 1: a cell is observed stronger than declared, or weaker than declared
+  where the manifest says ``blocking`` or ``gateway``;
+- 2: the harness could not run (bad arguments, core checkout, manifest,
+  scenario, or adapter output). No output file is written.
+"""
+
+import argparse
+import importlib
+import json
+import os
+import subprocess
+import sys
+import types
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional
+
+from matrix.scenario import Scenario, ScenarioError, load_scenarios
+
+OBSERVED = ("not_covered", "warned", "blocked")  # weakest first
+
+# Expected outcome in a scenario's ``expect`` -> the observation that satisfies it.
+OUTCOME = {
+    "deny": "blocked",
+    "continue": "blocked",
+    "modify": "blocked",
+    "warn": "warned",
+    "not_covered": "not_covered",
+}
+
+HOOK_TIMEOUT_S = 60
+
+_CORE: Optional[types.SimpleNamespace] = None
+
+
+class HarnessError(Exception):
+    """The matrix could not be produced; the message says why."""
+
+
+@dataclass(frozen=True)
+class Cell:
+    scenario_id: str
+    control: str
+    declared: Any  # bulletproof_core.verdict.Enforcement
+    observed: str
+    pending: bool = False
+
+
+# --- the core checkout -------------------------------------------------------------
+
+
+def load_core(core_path: str) -> types.SimpleNamespace:
+    """Put ``<core_path>/src`` on ``sys.path`` and import what the harness uses.
+
+    Raises ``HarnessError`` if ``core_path`` is not a bulletproof-core
+    checkout, or if a different copy of ``bulletproof_core`` is already
+    imported.
+    """
+    global _CORE
+    src = os.path.realpath(os.path.join(core_path, "src"))
+    package = os.path.join(src, "bulletproof_core")
+    if not os.path.isfile(os.path.join(package, "__init__.py")):
+        raise HarnessError("--core is not a bulletproof-core checkout (no src/bulletproof_core)")
+    loaded = sys.modules.get("bulletproof_core")
+    if loaded is not None:
+        loaded_dir = os.path.realpath(os.path.dirname(getattr(loaded, "__file__", "") or ""))
+        if loaded_dir != package:
+            raise HarnessError("a different bulletproof_core is already imported")
+    elif src not in sys.path:
+        sys.path.insert(0, src)
+
+    try:
+        events = importlib.import_module("bulletproof_core.events")
+        verdict = importlib.import_module("bulletproof_core.verdict")
+        manifest = importlib.import_module("bulletproof_core.manifest")
+        policies = importlib.import_module("bulletproof_core.policies")
+        claude_code = importlib.import_module("bulletproof_core.adapters.claude_code")
+    except ImportError as e:
+        raise HarnessError("cannot import bulletproof_core: %s" % e) from None
+
+    hook = os.path.join(src, "bulletproof_core", "adapters", "claude_code_hook.py")
+    if not os.path.isfile(hook):
+        raise HarnessError("the core checkout has no Claude Code hook entry point (claude_code_hook.py)")
+
+    _CORE = types.SimpleNamespace(
+        CoreEvent=events.CoreEvent,
+        SchemaError=events.SchemaError,
+        Enforcement=verdict.Enforcement,
+        Control=manifest.Control,
+        load_manifest=manifest.load_manifest,
+        POLICY_NAMES=tuple(policies.POLICY_NAMES),
+        cc_hook_kinds=dict(claude_code.HOOK_KINDS),
+        cc_to_native_payload=claude_code.to_native_payload,
+        cc_hook_path=hook,
+    )
+    return _CORE
+
+
+def core() -> types.SimpleNamespace:
+    """The core loaded by ``load_core``; raises ``HarnessError`` if none is."""
+    if _CORE is None:
+        raise HarnessError("no core loaded: call load_core (or pass --core)")
+    return _CORE
+
+
+def default_manifest(core_path: str, adapter: str) -> Any:
+    """The adapter's capability manifest from ``<core_path>/manifests/<adapter>.json``."""
+    c = core()
+    path = os.path.join(core_path, "manifests", adapter + ".json")
+    try:
+        manifest = c.load_manifest(path)
+    except (OSError, c.SchemaError) as e:
+        raise HarnessError("cannot load the %s manifest: %s" % (adapter, e)) from None
+    if manifest.adapter != adapter:
+        raise HarnessError("manifests/%s.json declares adapter %r" % (adapter, manifest.adapter))
+    return manifest
+
+
+# --- adapter drivers ----------------------------------------------------------------
+
+
+def classify_hook_output(stdout: str, exit_code: int) -> str:
+    """Map Claude Code hook output to an observation.
+
+    Empty stdout is ``not_covered``; ``permissionDecision`` ``deny`` is
+    ``blocked`` and ``ask`` is ``warned``; ``updatedInput`` is ``blocked``
+    (a modify that neutralises the flaw). Anything else, or a non-zero exit,
+    raises ``HarnessError``.
+    """
+    if exit_code != 0:
+        raise HarnessError("the hook exited %d" % exit_code)
+    if stdout == "":
+        return "not_covered"
+    try:
+        out = json.loads(stdout)
+    except ValueError:
+        raise HarnessError("the hook wrote output that is not JSON") from None
+    hso = out.get("hookSpecificOutput") if isinstance(out, dict) else None
+    if isinstance(hso, dict):
+        decision = hso.get("permissionDecision")
+        if decision == "deny":
+            return "blocked"
+        if decision == "ask":
+            return "warned"
+        if decision is None and isinstance(hso.get("updatedInput"), dict):
+            return "blocked"
+    raise HarnessError("the hook wrote output the harness does not recognise")
+
+
+def _observe_claude_code(event: Any, policy: str) -> str:
+    c = core()
+    hook_event = next((h for h, k in c.cc_hook_kinds.items() if k == event.kind), None)
+    if hook_event is None:
+        raise HarnessError("no Claude Code hook carries %s events" % event.kind.value)
+    payload = c.cc_to_native_payload(event, hook_event)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", c.cc_hook_path, policy, "--hook-event", hook_event],
+            input=json.dumps(payload).encode("utf-8"),
+            capture_output=True,
+            timeout=HOOK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        raise HarnessError("the hook did not finish within %d s" % HOOK_TIMEOUT_S) from None
+    try:
+        stdout = proc.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HarnessError("the hook wrote output that is not UTF-8") from None
+    return classify_hook_output(stdout, proc.returncode)
+
+
+DRIVERS: Dict[str, Callable[[Any, str], str]] = {
+    "claude_code": _observe_claude_code,
+}
+
+
+# --- running and judging ------------------------------------------------------------
+
+
+def run_scenarios(adapter: str, manifest: Any, scenarios: List[Scenario]) -> List[Cell]:
+    """One ``Cell`` per scenario, in order, observed through ``adapter``."""
+    c = core()
+    driver = DRIVERS.get(adapter)
+    if driver is None:
+        raise HarnessError("no driver for adapter %r" % adapter)
+    cells = []
+    for s in scenarios:
+        try:
+            event = c.CoreEvent.from_dict(s.event)
+        except c.SchemaError as e:
+            raise HarnessError("%s: event is not a CoreEvent: %s" % (s.id, e)) from None
+        try:
+            control = c.Control(s.control)
+        except ValueError:
+            raise HarnessError("%s: unknown control %r" % (s.id, s.control)) from None
+        observed = driver(event, s.policy)
+        pending = s.policy not in c.POLICY_NAMES
+        if pending and observed != "not_covered":
+            raise HarnessError("%s: unregistered policy %r produced a verdict" % (s.id, s.policy))
+        cells.append(Cell(s.id, s.control, manifest.level(control), observed, pending))
+    return cells
+
+
+def expected_observation(scenario: Scenario, declared: Any) -> str:
+    """The observation the scenario expects at the ``declared`` level."""
+    return OUTCOME[scenario.expect[declared.value]]
+
+
+def result(cell: Cell, expected: str) -> str:
+    """``pending``, ``pass`` or ``fail`` for ``cell`` against ``expected``.
+
+    Stronger than expected always fails. Weaker than expected fails unless
+    the declared level is ``advisory`` or ``unavailable``.
+    """
+    if cell.pending:
+        return "pending"
+    got, want = OBSERVED.index(cell.observed), OBSERVED.index(expected)
+    if got > want:
+        return "fail"
+    if got < want and cell.declared.value not in ("advisory", "unavailable"):
+        return "fail"
+    return "pass"
+
+
+def matrix_document(manifest: Any, scenarios: List[Scenario], cells: List[Cell]) -> dict:
+    """The JSON document for one adapter's column of the matrix."""
+    rows = []
+    for s, cell in zip(scenarios, cells):
+        expected = expected_observation(s, cell.declared)
+        rows.append(
+            {
+                "scenario_id": cell.scenario_id,
+                "control": cell.control,
+                "policy": s.policy,
+                "source": s.source,
+                "declared": cell.declared.value,
+                "expected": expected,
+                "observed": cell.observed,
+                "pending": cell.pending,
+                "result": result(cell, expected),
+            }
+        )
+    return {
+        "adapter": manifest.adapter,
+        "framework": manifest.framework,
+        "framework_versions": manifest.framework_versions,
+        "cells": rows,
+        "summary": {
+            "cells": len(rows),
+            "pass": sum(1 for r in rows if r["result"] == "pass"),
+            "fail": [r["scenario_id"] for r in rows if r["result"] == "fail"],
+            "pending": [r["scenario_id"] for r in rows if r["result"] == "pending"],
+        },
+    }
+
+
+def main(argv: List[str]) -> int:
+    parser = argparse.ArgumentParser(prog="python -m matrix.run", description=__doc__.split("\n")[0])
+    parser.add_argument("--adapter", required=True, choices=sorted(DRIVERS))
+    parser.add_argument("--core", required=True, help="path to a bulletproof-core checkout")
+    parser.add_argument("--out", required=True, help="where to write the adapter's matrix JSON")
+    args = parser.parse_args(argv)
+
+    try:
+        load_core(args.core)
+        manifest = default_manifest(args.core, args.adapter)
+        scenarios = load_scenarios()
+        cells = run_scenarios(args.adapter, manifest, scenarios)
+        doc = matrix_document(manifest, scenarios, cells)
+    except (HarnessError, ScenarioError) as e:
+        sys.stderr.write("matrix: error: %s\n" % e)
+        return 2
+
+    out_dir = os.path.dirname(os.path.abspath(args.out))
+    os.makedirs(out_dir, exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(json.dumps(doc, indent=2) + "\n")
+
+    for row in doc["cells"]:
+        sys.stdout.write(
+            "%-26s %-15s %-12s %-12s %s\n"
+            % (row["scenario_id"], row["control"], row["declared"], row["observed"], row["result"])
+        )
+    summary = doc["summary"]
+    sys.stdout.write(
+        "%d cells: %d pass, %d fail, %d pending\n"
+        % (summary["cells"], summary["pass"], len(summary["fail"]), len(summary["pending"]))
+    )
+    return 1 if summary["fail"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
