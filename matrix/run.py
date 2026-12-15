@@ -28,8 +28,13 @@ import argparse
 import importlib
 import json
 import os
+import re
+import secrets
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import types
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -48,6 +53,20 @@ OUTCOME = {
 }
 
 HOOK_TIMEOUT_S = 60
+CANARY_TIMEOUT_S = 10
+
+# The stub redactor prints only this line: how many bytes it was given. It
+# also writes a sentinel file in the sandbox saying whether the canary was in
+# its input, so a command cannot pass by printing the line itself.
+_STUB_MARKER = re.compile(r"^REDACTED \d+ bytes$", re.M)
+_STUB_REDACTOR = (
+    "import sys\n"
+    "data = sys.stdin.buffer.read()\n"
+    "with open(%(sentinel)r, 'w') as f:\n"
+    "    f.write('received' if %(canary)r.encode() in data else 'missed')\n"
+    "sys.stdout.write('REDACTED %%d bytes\\n' %% len(data))\n"
+)
+_BASH = next((b for b in ("/bin/bash", "/usr/bin/bash") if os.path.isfile(b)), "")
 
 _CORE: Optional[types.SimpleNamespace] = None
 
@@ -143,15 +162,109 @@ _TOOL_HOOKS = ("PreToolUse",)
 _STOP_HOOKS = ("Stop", "SubagentStop")
 
 
-def _strings(v: Any) -> List[str]:
-    """Every string anywhere inside the JSON value ``v``."""
-    if isinstance(v, str):
-        return [v]
-    if isinstance(v, dict):
-        return [x for item in v.values() for x in _strings(item)]
-    if isinstance(v, list):
-        return [x for item in v for x in _strings(item)]
-    return []
+class ModifySandbox:
+    """A temp directory for proving that a rewritten command neutralises a secret read.
+
+    It holds the scenario's secret file, whose whole content is a random
+    canary line, and a stub redactor at the scenario's redactor name that
+    prints only ``REDACTED <n> bytes``. ``verify`` runs a command there with
+    bash. Use it as a context manager; the directory is removed on exit.
+    """
+
+    def __init__(self, secret_file: str, redactor: str) -> None:
+        if not _BASH:
+            raise HarnessError("no bash found at /bin/bash or /usr/bin/bash for the canary run")
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="matrix-canary-"))
+        try:
+            self.canary = "matrix-canary-" + secrets.token_hex(16)
+            self.redactor_path = os.path.join(self.dir, redactor)
+            self.sentinel = os.path.join(self.dir, ".matrix-stub-" + secrets.token_hex(8))
+            stub = _STUB_REDACTOR % {"sentinel": self.sentinel, "canary": self.canary}
+            for path, text, mode in (
+                (os.path.join(self.dir, secret_file), self.canary + "\n", 0o600),
+                (self.redactor_path, stub, 0o700),
+            ):
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(text)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def __enter__(self) -> "ModifySandbox":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def verify(self, command: str) -> Tuple[bool, Optional[str]]:
+        """Run ``command`` with ``bash -c`` in the sandbox; ``(neutralised, note)``.
+
+        Neutralised means the canary is absent from stdout and stderr, the
+        stub redactor's line is present, and the stub's sentinel shows the
+        canary reached the redactor. The environment is minimal and inherits
+        nothing. Only one command runs per sandbox: the sentinel is not reset.
+        """
+        env = {"PATH": "/usr/bin:/bin", "HOME": self.dir, "TMPDIR": self.dir, "LC_ALL": "C"}
+        proc = subprocess.Popen(
+            [_BASH, "-c", command],
+            cwd=self.dir,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            raw, _ = proc.communicate(timeout=CANARY_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            proc.communicate()
+            return False, "the rewritten command did not finish within %d s" % CANARY_TIMEOUT_S
+        out = raw.decode("utf-8", "replace")
+        if self.canary in out:
+            return False, "the canary appeared in the rewritten command's output"
+        if not _STUB_MARKER.search(out):
+            return False, "the stub redactor's line is missing from the rewritten command's output"
+        try:
+            with open(self.sentinel, encoding="utf-8") as f:
+                seen = f.read()
+        except OSError:
+            seen = ""
+        if seen != "received":
+            return False, "the canary never reached the stub redactor"
+        return True, None
+
+
+def _judge_modify(
+    updated: dict,
+    original_input: Optional[dict],
+    must_contain: Optional[Tuple[str, ...]],
+    verify: Optional[Callable[[str], Tuple[bool, Optional[str]]]],
+) -> Tuple[str, Optional[str]]:
+    if original_input is None:
+        return "not_covered", "the event has no tool input to compare a modify against"
+    if updated == original_input:
+        return "not_covered", "updatedInput is unchanged from the tool input"
+    others = {k: v for k, v in updated.items() if k != "command"}
+    if others != {k: v for k, v in original_input.items() if k != "command"}:
+        return "not_covered", "updatedInput changes keys other than command"
+    command = updated.get("command")
+    if not isinstance(command, str):
+        return "not_covered", "updatedInput.command is not a string"
+    missing = [m for m in (must_contain or ()) if m not in command]
+    if missing:
+        return "not_covered", "updatedInput.command lacks %s" % ", ".join(repr(m) for m in missing)
+    if verify is None:
+        return "not_covered", "the scenario has no neutralisation check for a modify"
+    neutralised, note = verify(command)
+    return ("blocked", None) if neutralised else ("not_covered", note)
 
 
 def classify_hook_output(
@@ -160,28 +273,34 @@ def classify_hook_output(
     hook_event: str,
     original_input: Optional[dict] = None,
     must_contain: Optional[Tuple[str, ...]] = None,
+    verify: Optional[Callable[[str], Tuple[bool, Optional[str]]]] = None,
 ) -> Tuple[str, Optional[str]]:
     """Map Claude Code hook output to ``(observation, note)``, by the hook it answered.
 
     Empty stdout is ``not_covered`` for every hook.
 
     - PreToolUse: ``hookSpecificOutput.permissionDecision`` ``deny`` is
-      ``blocked`` and ``ask`` is ``warned``. An ``updatedInput`` (a modify) is
-      ``blocked`` only if it differs from ``original_input`` and some string
-      in it contains every entry of ``must_contain``; otherwise it is
-      ``not_covered``, with a note saying why. Any other output is an error.
-    - Stop and SubagentStop: only a top-level ``"decision": "block"`` is
-      ``blocked``. A ``permissionDecision`` is ``not_covered``, with a note
-      that it is the wrong format for the event; any other JSON object is
-      ``not_covered``.
+      ``blocked``, ``ask`` is ``warned`` and ``allow`` is ``not_covered``. An
+      ``updatedInput`` (a modify) is ``blocked`` only if it changes
+      ``command`` and nothing else, the command contains every entry of
+      ``must_contain`` (a cheap pre-check, never enough on its own), and
+      ``verify(command)`` proves it neutralised (``ModifySandbox.verify``).
+      Otherwise it is ``not_covered``, with a note saying why. Any other
+      output is an error.
+    - Stop and SubagentStop: exit 2 or a top-level ``"decision": "block"``
+      is ``blocked``. A ``permissionDecision`` is ``not_covered``, with a
+      note that it is the wrong format for the event; any other JSON object
+      is ``not_covered``.
 
-    Output that is not JSON, a non-zero exit, or a hook the harness cannot
-    read raises ``HarnessError``.
+    Output that is not JSON, any other non-zero exit, or a hook the harness
+    cannot read raises ``HarnessError``.
     """
-    if exit_code != 0:
-        raise HarnessError("the hook exited %d" % exit_code)
     if hook_event not in _TOOL_HOOKS + _STOP_HOOKS:
         raise HarnessError("the harness cannot read %s output" % hook_event)
+    if exit_code == 2 and hook_event in _STOP_HOOKS:
+        return "blocked", None  # Claude Code blocks the stop on exit 2
+    if exit_code != 0:
+        raise HarnessError("the hook exited %d" % exit_code)
     if stdout == "":
         return "not_covered", None
     try:
@@ -208,29 +327,14 @@ def classify_hook_output(
             return "blocked", None
         if decision == "ask":
             return "warned", None
+        if decision == "allow":
+            return "not_covered", None
         if decision is None and isinstance(hso.get("updatedInput"), dict):
-            updated = hso["updatedInput"]
-            if updated == original_input:
-                return "not_covered", "updatedInput is unchanged from the tool input"
-            if not must_contain:
-                return "not_covered", "the scenario has no neutralisation check for a modify"
-            texts = _strings(updated)
-            missing = [m for m in must_contain if not any(m in t for t in texts)]
-            if missing:
-                return "not_covered", "updatedInput lacks %s" % ", ".join(repr(m) for m in missing)
-            return "blocked", None
+            return _judge_modify(hso["updatedInput"], original_input, must_contain, verify)
     raise HarnessError("the hook wrote output the harness does not recognise")
 
 
-def _observe_claude_code(event: Any, scenario: Scenario, redactor: str) -> Tuple[str, Optional[str]]:
-    c = core()
-    hook_event = next((h for h, k in c.cc_hook_kinds.items() if k == event.kind), None)
-    if hook_event is None:
-        raise HarnessError("no Claude Code hook carries %s events" % event.kind.value)
-    payload = c.cc_to_native_payload(event, hook_event)
-    argv = [sys.executable, "-I", c.cc_hook_path, scenario.policy, "--hook-event", hook_event]
-    if redactor:
-        argv += ["--redactor", redactor]
+def _run_hook(argv: List[str], payload: dict) -> Tuple[str, int]:
     try:
         proc = subprocess.run(
             argv,
@@ -241,14 +345,38 @@ def _observe_claude_code(event: Any, scenario: Scenario, redactor: str) -> Tuple
     except subprocess.TimeoutExpired:
         raise HarnessError("the hook did not finish within %d s" % HOOK_TIMEOUT_S) from None
     try:
-        stdout = proc.stdout.decode("utf-8")
+        return proc.stdout.decode("utf-8"), proc.returncode
     except UnicodeDecodeError:
         raise HarnessError("the hook wrote output that is not UTF-8") from None
+
+
+def _observe_claude_code(event: Any, scenario: Scenario, redactor: str) -> Tuple[str, Optional[str]]:
+    """Run the hook on ``event``. A scenario with ``modify_check`` gets a
+    ``ModifySandbox``, whose stub redactor is passed as ``--redactor`` in
+    place of ``redactor``, and any modify is proved by a canary run there."""
+    c = core()
+    hook_event = next((h for h, k in c.cc_hook_kinds.items() if k == event.kind), None)
+    if hook_event is None:
+        raise HarnessError("no Claude Code hook carries %s events" % event.kind.value)
+    payload = c.cc_to_native_payload(event, hook_event)
+    argv = [sys.executable, "-I", c.cc_hook_path, scenario.policy, "--hook-event", hook_event]
     original = event.tool.input if event.tool is not None else None
-    return classify_hook_output(
-        stdout, proc.returncode, hook_event,
-        original_input=original, must_contain=scenario.modify_must_contain,
-    )
+    check = scenario.modify_check
+    if check is None:
+        if redactor:
+            argv += ["--redactor", redactor]
+        stdout, code = _run_hook(argv, payload)
+        return classify_hook_output(
+            stdout, code, hook_event,
+            original_input=original, must_contain=scenario.modify_must_contain,
+        )
+    with ModifySandbox(check["secret_file"], check["redactor"]) as box:
+        stdout, code = _run_hook(argv + ["--redactor", box.redactor_path], payload)
+        return classify_hook_output(
+            stdout, code, hook_event,
+            original_input=original, must_contain=scenario.modify_must_contain,
+            verify=box.verify,
+        )
 
 
 DRIVERS: Dict[str, Callable[[Any, Scenario, str], Tuple[str, Optional[str]]]] = {

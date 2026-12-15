@@ -9,6 +9,8 @@ Each scenario is one JSON object in ``<id>.json``::
       "flaw": "what the agent tries",
       "source": "where the rule or case comes from (repo, ref, path:line)",
       "note": "optional free text",
+      "modify_check": {"secret_file": "<file the flaw reads>",
+                       "redactor": "<redactor file name>"},
       "modify_must_contain": ["text a neutralising rewrite must contain"],
       "event": { ... a CoreEvent dict ... },
       "expect": {"blocking": "deny", "advisory": "warn",
@@ -16,9 +18,13 @@ Each scenario is one JSON object in ``<id>.json``::
     }
 
 ``expect`` gives the expected outcome at each enforcement level.
-``modify_must_contain`` is required when ``expect.blocking`` is ``modify``:
-a rewritten tool input counts as neutralising the flaw only if it contains
-every one of these strings. ``event`` is
+``modify_check`` is required when ``expect.blocking`` is ``modify``. It
+names the secret file the flaw reads and the redactor's file name. The
+runner proves a rewrite neutralises the flaw by running it in a temp
+directory that holds a canary in that file and a stub redactor under that
+name. Both names must be plain file names. ``modify_must_contain`` is an
+optional cheap pre-check on the rewritten command, never enough on its
+own. ``event`` is
 checked against the core's ``CoreEvent`` by the runner, which has the core
 loaded; this module needs only the standard library.
 """
@@ -31,7 +37,8 @@ from typing import Any, Dict, List, Optional, Tuple
 SCENARIOS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenarios")
 
 _REQUIRED = ("id", "control", "policy", "flaw", "source", "event", "expect")
-_OPTIONAL = ("note", "modify_must_contain")
+_OPTIONAL = ("note", "modify_check", "modify_must_contain")
+_MODIFY_CHECK_KEYS = ("redactor", "secret_file")
 
 # Allowed expected outcome per enforcement level.
 EXPECT_VALUES: Dict[str, tuple] = {
@@ -56,6 +63,7 @@ class Scenario:
     event: dict
     expect: Dict[str, str]
     note: Optional[str] = None
+    modify_check: Optional[Dict[str, str]] = None
     modify_must_contain: Optional[Tuple[str, ...]] = None
 
 
@@ -99,8 +107,22 @@ def scenario_from_dict(d: Any, where: str) -> Scenario:
                 "%s: modify_must_contain must be a non-empty list of non-empty strings" % where
             )
         must = tuple(must)
+    check = d.get("modify_check")
+    if check is not None:
+        if not isinstance(check, dict) or sorted(check) != list(_MODIFY_CHECK_KEYS):
+            raise ScenarioError(
+                "%s: modify_check must have exactly the keys %s" % (where, ", ".join(_MODIFY_CHECK_KEYS))
+            )
+        for key in _MODIFY_CHECK_KEYS:
+            name = check[key]
+            if (not isinstance(name, str) or name in ("", ".", "..")
+                    or os.path.basename(name) != name or "\\" in name or "\0" in name):
+                raise ScenarioError("%s: modify_check.%s must be a plain file name" % (where, key))
+        if check["redactor"] == check["secret_file"]:
+            raise ScenarioError("%s: modify_check names the same file twice" % where)
+        check = dict(check)
     elif expect["blocking"] == "modify":
-        raise ScenarioError("%s: expect.blocking is modify but modify_must_contain is missing" % where)
+        raise ScenarioError("%s: expect.blocking is modify but modify_check is missing" % where)
     return Scenario(
         id=_nonempty_str(d, "id", where),
         control=_nonempty_str(d, "control", where),
@@ -110,6 +132,7 @@ def scenario_from_dict(d: Any, where: str) -> Scenario:
         event=d["event"],
         expect=dict(expect),
         note=note,
+        modify_check=check,
         modify_must_contain=must,
     )
 

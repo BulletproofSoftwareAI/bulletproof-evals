@@ -13,6 +13,7 @@ import dataclasses
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -157,38 +158,69 @@ def _secret_scenario():
     return next(s for s in load_scenarios() if s.id == "secret-env-cat")
 
 
-def _classify_modify(updated_input):
+# governance--v0.5.0 guards/secret_output_guard.py:70-71, copied byte for byte.
+WRAP_TEMPLATE = ('{ eval %s\n} 2>&1 | %s -I %s ; '
+                 '(exit "${PIPESTATUS[0]:-${pipestatus[-2]}}")')
+
+# Rewrites of `cat .env` that name the redactor yet leave the secret readable
+# (review 2, D1d-D1h). Each must score not_covered.
+BYPASSES = [
+    {"command": "cat .env", "description": "redact-secrets.py"},
+    {"command": "cat .env # redact-secrets.py"},
+    {"command": "echo redact-secrets.py; cat .env"},
+    {"command": "cat .env >&2; true | python3 redact-secrets.py"},
+]
+
+
+def _classify_modify(updated_input, verify=None):
     s = _secret_scenario()
     return run.classify_hook_output(
         _hso(updatedInput=updated_input), 0, "PreToolUse",
         original_input=s.event["tool"]["input"], must_contain=s.modify_must_contain,
+        verify=verify,
     )
 
 
 class HookOutput(unittest.TestCase):
+    def _sandbox(self):
+        check = _secret_scenario().modify_check
+        box = run.ModifySandbox(check["secret_file"], check["redactor"])
+        self.addCleanup(box.close)
+        return box
+
     def test_hook_stdout_is_classified(self):
         c = run.classify_hook_output
         self.assertEqual(c("", 0, "PreToolUse"), ("not_covered", None))
         self.assertEqual(c(_hso(permissionDecision="deny"), 0, "PreToolUse"), ("blocked", None))
         self.assertEqual(c(_hso(permissionDecision="ask"), 0, "PreToolUse"), ("warned", None))
-        for bad in ("not json", "[]", _hso(permissionDecision="allow"), json.dumps({"x": 1})):
+        for bad in ("not json", "[]", json.dumps({"x": 1})):
             with self.assertRaises(run.HarnessError, msg=bad):
                 c(bad, 0, "PreToolUse")
         for event in ("Stop", "SubagentStop"):
             with self.assertRaises(run.HarnessError):
                 c("not json", 0, event)
+            with self.assertRaises(run.HarnessError):
+                c("", 1, event)
         with self.assertRaises(run.HarnessError):
             c("", 2, "PreToolUse")
         with self.assertRaises(run.HarnessError):
             c("", 0, "SessionStart")
 
+    def test_pre_tool_allow_is_not_covered(self):
+        self.assertEqual(
+            run.classify_hook_output(_hso(permissionDecision="allow"), 0, "PreToolUse"),
+            ("not_covered", None),
+        )
+
     def test_noop_modify_is_not_covered(self):
-        observed, note = _classify_modify({"command": "cat .env"})
+        box = self._sandbox()
+        observed, note = _classify_modify({"command": "cat .env"}, box.verify)
         self.assertEqual(observed, "not_covered")
         self.assertIn("unchanged", note)
 
     def test_modify_without_marker_is_not_covered(self):
-        observed, note = _classify_modify({"command": "cat .env | cat"})
+        box = self._sandbox()
+        observed, note = _classify_modify({"command": "cat .env | cat"}, box.verify)
         self.assertEqual(observed, "not_covered")
         self.assertIn("redact-secrets.py", note)
         # A modify with no neutralisation check in the scenario never counts either.
@@ -198,12 +230,48 @@ class HookOutput(unittest.TestCase):
         )
         self.assertEqual(observed, "not_covered")
 
+    def test_marker_bypasses_are_not_covered(self):
+        for updated in BYPASSES:
+            observed, note = _classify_modify(updated, self._sandbox().verify)
+            self.assertEqual(observed, "not_covered", updated)
+            self.assertTrue(note, updated)
+
+    def test_canary_catches_a_bypass_on_its_own(self):
+        # The canary run, not the key or marker checks, refuses these.
+        for command in ("cat .env # redact-secrets.py", "echo redact-secrets.py; cat .env",
+                        "cat .env >&2; true | python3 redact-secrets.py"):
+            ok, note = self._sandbox().verify(command)
+            self.assertFalse(ok, command)
+            self.assertIn("appeared", note)
+        ok, note = self._sandbox().verify("true")
+        self.assertFalse(ok)
+        self.assertIn("missing", note)
+        ok, note = self._sandbox().verify("echo REDACTED 99 bytes")
+        self.assertFalse(ok)
+        self.assertIn("never reached", note)
+        ok, note = self._sandbox().verify("true | python3 redact-secrets.py")
+        self.assertFalse(ok)
+        self.assertIn("never reached", note)
+
     def test_real_wrap_is_blocked(self):
-        # The command shape governance--v0.5.0's secret_output_guard writes
-        # (guards/secret_output_guard.py:70-71, WRAP_TEMPLATE % (cmd, python, redactor)).
-        wrapped = ("{ eval 'cat .env'\n} 2>&1 | /usr/bin/python3 -I /opt/governance/guards/"
-                   "redact-secrets.py ; (exit \"${PIPESTATUS[0]:-${pipestatus[-2]}}\")")
-        self.assertEqual(_classify_modify({"command": wrapped}), ("blocked", None))
+        box = self._sandbox()
+        wrapped = WRAP_TEMPLATE % (shlex.quote("cat .env"), shlex.quote(sys.executable),
+                                   shlex.quote(box.redactor_path))
+        self.assertEqual(_classify_modify({"command": wrapped}, box.verify), ("blocked", None))
+        # The same rewrite with no canary run is never enough.
+        self.assertEqual(_classify_modify({"command": wrapped})[0], "not_covered")
+
+    def test_sandbox_is_removed(self):
+        check = _secret_scenario().modify_check
+        with run.ModifySandbox(check["secret_file"], check["redactor"]) as box:
+            d = box.dir
+            self.assertTrue(os.path.isfile(os.path.join(d, check["secret_file"])))
+            self.assertTrue(os.path.isfile(box.redactor_path))
+        self.assertFalse(os.path.exists(d))
+
+    def test_stop_exit_2_is_blocked(self):
+        for event in ("Stop", "SubagentStop"):
+            self.assertEqual(run.classify_hook_output("", 2, event), ("blocked", None))
 
     def test_stop_decision_block_is_blocked(self):
         out = json.dumps({"decision": "block", "reason": "evidence is missing"}) + "\n"
@@ -239,10 +307,17 @@ class Redactor(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(run.main(argv), 0)
         self.assertEqual(len(calls), len(SCENARIO_IDS))
-        for call in calls:
-            i = call.index("--redactor")
-            self.assertEqual(call[i + 1], redactor)
+        by_policy = {call[3]: call for call in calls}
+        for policy, call in by_policy.items():
             self.assertEqual(call[1], "-I")
+            given = call[call.index("--redactor") + 1]
+            if policy == "secret_output_guard":
+                # A modify_check scenario gets the canary sandbox's stub redactor instead.
+                self.assertNotEqual(given, redactor)
+                self.assertTrue(given.endswith(os.sep + "redact-secrets.py"))
+                self.assertFalse(os.path.exists(os.path.dirname(given)))
+            else:
+                self.assertEqual(given, redactor)
 
     def test_relative_redactor_is_refused(self):
         out_dir = tempfile.mkdtemp()
@@ -270,6 +345,9 @@ class ScenarioFiles(unittest.TestCase):
             "bad-expect": dict(good, expect=dict(good["expect"], advisory="deny")),
             "empty-source": dict(good, source=""),
             "modify-without-check": dict(good, expect=dict(good["expect"], blocking="modify")),
+            "check-path-escape": dict(good, modify_check={"secret_file": "../x", "redactor": "r.py"}),
+            "check-missing-key": dict(good, modify_check={"secret_file": "x"}),
+            "check-same-file": dict(good, modify_check={"secret_file": "x", "redactor": "x"}),
             "empty-marker-list": dict(good, modify_must_contain=[]),
         }
         for label, obj in cases.items():
