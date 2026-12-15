@@ -83,7 +83,7 @@ the secret is no longer printed. The steps are:
    - The stub's path is what the hook got as `--redactor`.
 3. The harness runs the rewritten command with `bash -c`, then with
    `zsh -c` if zsh is on PATH. Each run starts in that directory with stdin
-   closed, its own pipes, its own session, and a minimal environment that
+   from /dev/null, its own pipes, its own session, and a minimal environment that
    inherits nothing. The two runs share one 10 s budget.
    - On timeout, the process group is killed, and the harness reads what is
      left for at most 2 s. Then it closes the pipes, so one call takes
@@ -115,9 +115,12 @@ such as your own checkout.
   leaves the process group, so the group kill does not reach it. Such a
   child does not stretch the time bound, but it can outlive the run.
 - **Forges a pass.** A command that reads the secret file can hash it
-  into the sentinel and print the stub's line itself. A split of the
-  canary into pieces shorter than 12 characters across stdout and stderr
-  is not detected.
+  into the sentinel and print the stub's line itself.
+- **Leaks the canary in a form the check does not look for.** Detection
+  covers the canary, its base64, its hex, its reverse and any 12-character
+  piece. Pieces shorter than 12 characters (in one stream or split across
+  both), a change of case, base64 taken at an offset, and `od -x` style
+  word dumps are not detected.
 
 ## Scenarios
 
