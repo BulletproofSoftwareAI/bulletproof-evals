@@ -16,3 +16,6 @@ runs/**/tmp/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Generated conformance-matrix output (python -m matrix.run --out ...)
+matrix/out/
