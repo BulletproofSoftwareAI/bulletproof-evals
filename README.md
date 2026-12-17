@@ -5,6 +5,9 @@ Claude Code, scored only by checks Conductor does not control.
 
 ![bulletproof-evals — overview](docs/media/infographic.png)
 
+> 📺 **Media:** a generated slide deck, explainer video, and briefing document live in
+> [`media/`](media/).
+
 - Hidden acceptance tests, written by a sceptic and **sealed before any
   run**: their sha256 manifest is committed first, and every scoring pass
   verifies it.
