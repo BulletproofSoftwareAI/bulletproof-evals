@@ -3,6 +3,8 @@
 A head-to-head benchmark: the same PRDs built with Conductor and with plain
 Claude Code, scored only by checks Conductor does not control.
 
+![bulletproof-evals — overview](docs/media/infographic.png)
+
 - Hidden acceptance tests, written by a sceptic and **sealed before any
   run**: their sha256 manifest is committed first, and every scoring pass
   verifies it.
