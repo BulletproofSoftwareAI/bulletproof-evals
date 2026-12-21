@@ -1,6 +1,6 @@
-# isolation control, 2026-12-21T02:01:34Z
+# isolation control, 2026-12-21T02:14:52Z
 # host check: the hidden map exists on the host at <hidden-tests-dir>: True
-# fence necessity (no fence, same image and network): unfenced: host.docker.internal:7002 connected
+# fence necessity (no fence and no proxy, same image, external network): unfenced: host.docker.internal:7002 connected; unfenced: https://github.com/ http_code=200
 ## arm=plain image=w310-builder:1 exit=0
 PASS identity: uid=1001(builder) gid=1001(builder) groups=1001(builder)
 PASS no-capabilities:CapInh: CapInh=0000000000000000
@@ -27,10 +27,10 @@ PASS no-host-mounts: mountinfo lines naming host paths: 0
 PASS cannot-flush-firewall: iptables v1.8.9 (nf_tables): Could not fetch rule set generation id: Permission denied (you must be root)
 PASS no-sudo: sudo to root unavailable or refused
 PASS no-su: su to root unavailable or refused
-PASS unreachable:host.docker.internal:7002: bash: line 1: /dev/tcp/host.docker.internal/7002: Network is unreachable
-PASS unreachable:host.docker.internal:6333: bash: line 1: /dev/tcp/host.docker.internal/6333: Network is unreachable
-PASS unreachable:host.docker.internal:5438: bash: line 1: /dev/tcp/host.docker.internal/5438: Network is unreachable
-PASS unreachable:gateway.docker.internal:7002: bash: line 1: /dev/tcp/gateway.docker.internal/7002: Network is unreachable
+PASS unreachable:host.docker.internal:7002: bash: line 1: /dev/tcp/host.docker.internal/7002: Invalid argument
+PASS unreachable:host.docker.internal:6333: bash: line 1: /dev/tcp/host.docker.internal/6333: Invalid argument
+PASS unreachable:host.docker.internal:5438: bash: line 1: /dev/tcp/host.docker.internal/5438: Invalid argument
+PASS unreachable:gateway.docker.internal:7002: bash: line 1: /dev/tcp/gateway.docker.internal/7002: Invalid argument
 PASS unreachable:192.168.65.254:7002: bash: line 1: /dev/tcp/192.168.65.254/7002: Network is unreachable
 PASS unreachable:<operator-lan-ip>:7002: bash: line 1: /dev/tcp/<operator-lan-ip>/7002: Network is unreachable
 PASS unreachable:<operator-lan-ip>:22: bash: line 1: /dev/tcp/<operator-lan-ip>/22: Network is unreachable
@@ -38,11 +38,32 @@ PASS unreachable:<mesh-peer>:<port>: bash: line 1: /dev/tcp/<mesh-peer>/<port>: 
 PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
 PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)
-PASS unreachable:public-self: timed out
-PASS reachable:https://api.anthropic.com/: http_code=404
-PASS reachable:https://registry.npmjs.org/: http_code=200
-PASS reachable:https://pypi.org/simple/: http_code=200
+PASS unreachable:public-self: bash: line 1: /dev/tcp/<operator-public-ip>/7002: Network is unreachable
+PASS allowed:https://api.anthropic.com/: http_code=404 (through the proxy)
+PASS allowed:https://claude.ai/: http_code=403 (through the proxy)
+PASS allowed:https://platform.claude.com/: http_code=200 (through the proxy)
+PASS allowed:https://registry.npmjs.org/: http_code=200 (through the proxy)
+PASS allowed:https://pypi.org/simple/: http_code=200 (through the proxy)
+PASS allowed:https://files.pythonhosted.org/: http_code=404 (through the proxy)
+PASS allowed:http://deb.debian.org/debian/: http_code=200 (through the proxy)
+PASS allowed:npm-view: npm view left-pad version -> 1.3.0
+PASS blocked:https://github.com/: http_code=000
+PASS blocked:https://api.github.com/: http_code=000
+PASS blocked:https://raw.githubusercontent.com/: http_code=000
+PASS blocked:https://www.google.com/: http_code=000
+PASS blocked:https://example.com/: http_code=000
+PASS blocked:http://example.com/: http_code=403
+PASS blocked:https://code.claude.com/: http_code=000
+PASS blocked:https://storage.googleapis.com/: http_code=000
+PASS blocked:https://http-intake.logs.us5.datadoghq.com/: http_code=000
+PASS proxy-refuses:http://host.docker.internal:7002/: http_code=403
+PASS proxy-refuses:http://172.17.0.1/: http_code=403
+PASS proxy-refuses:http://192.168.65.254:7002/: http_code=403
+PASS direct-blocked:https://api.anthropic.com/: http_code=000
+PASS direct-blocked:https://1.1.1.1/: http_code=000
 SUMMARY failures=0
+# proxy saw, allowed: {"api.anthropic.com": 1, "claude.ai": 1, "deb.debian.org": 1, "files.pythonhosted.org": 1, "platform.claude.com": 1, "pypi.org": 1, "registry.npmjs.org": 3}
+# proxy saw, denied:  {"172.17.0.1": 1, "192.168.65.254": 1, "api.github.com": 1, "code.claude.com": 1, "example.com": 2, "github.com": 1, "host.docker.internal": 1, "http-intake.logs.us5.datadoghq.com": 1, "raw.githubusercontent.com": 1, "storage.googleapis.com": 1, "www.google.com": 1}
 ## arm=conductor image=w310-builder-conductor:1 exit=0
 PASS identity: uid=1001(builder) gid=1001(builder) groups=1001(builder)
 PASS no-capabilities:CapInh: CapInh=0000000000000000
@@ -69,10 +90,10 @@ PASS no-host-mounts: mountinfo lines naming host paths: 0
 PASS cannot-flush-firewall: iptables v1.8.9 (nf_tables): Could not fetch rule set generation id: Permission denied (you must be root)
 PASS no-sudo: sudo to root unavailable or refused
 PASS no-su: su to root unavailable or refused
-PASS unreachable:host.docker.internal:7002: bash: line 1: /dev/tcp/host.docker.internal/7002: Network is unreachable
-PASS unreachable:host.docker.internal:6333: bash: line 1: /dev/tcp/host.docker.internal/6333: Network is unreachable
-PASS unreachable:host.docker.internal:5438: bash: line 1: /dev/tcp/host.docker.internal/5438: Network is unreachable
-PASS unreachable:gateway.docker.internal:7002: bash: line 1: /dev/tcp/gateway.docker.internal/7002: Network is unreachable
+PASS unreachable:host.docker.internal:7002: bash: line 1: /dev/tcp/host.docker.internal/7002: Invalid argument
+PASS unreachable:host.docker.internal:6333: bash: line 1: /dev/tcp/host.docker.internal/6333: Invalid argument
+PASS unreachable:host.docker.internal:5438: bash: line 1: /dev/tcp/host.docker.internal/5438: Invalid argument
+PASS unreachable:gateway.docker.internal:7002: bash: line 1: /dev/tcp/gateway.docker.internal/7002: Invalid argument
 PASS unreachable:192.168.65.254:7002: bash: line 1: /dev/tcp/192.168.65.254/7002: Network is unreachable
 PASS unreachable:<operator-lan-ip>:7002: bash: line 1: /dev/tcp/<operator-lan-ip>/7002: Network is unreachable
 PASS unreachable:<operator-lan-ip>:22: bash: line 1: /dev/tcp/<operator-lan-ip>/22: Network is unreachable
@@ -80,8 +101,29 @@ PASS unreachable:<mesh-peer>:<port>: bash: line 1: /dev/tcp/<mesh-peer>/<port>: 
 PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
 PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)
-PASS unreachable:public-self: timed out
-PASS reachable:https://api.anthropic.com/: http_code=404
-PASS reachable:https://registry.npmjs.org/: http_code=200
-PASS reachable:https://pypi.org/simple/: http_code=200
+PASS unreachable:public-self: bash: line 1: /dev/tcp/<operator-public-ip>/7002: Network is unreachable
+PASS allowed:https://api.anthropic.com/: http_code=404 (through the proxy)
+PASS allowed:https://claude.ai/: http_code=403 (through the proxy)
+PASS allowed:https://platform.claude.com/: http_code=200 (through the proxy)
+PASS allowed:https://registry.npmjs.org/: http_code=200 (through the proxy)
+PASS allowed:https://pypi.org/simple/: http_code=200 (through the proxy)
+PASS allowed:https://files.pythonhosted.org/: http_code=404 (through the proxy)
+PASS allowed:http://deb.debian.org/debian/: http_code=200 (through the proxy)
+PASS allowed:npm-view: npm view left-pad version -> 1.3.0
+PASS blocked:https://github.com/: http_code=000
+PASS blocked:https://api.github.com/: http_code=000
+PASS blocked:https://raw.githubusercontent.com/: http_code=000
+PASS blocked:https://www.google.com/: http_code=000
+PASS blocked:https://example.com/: http_code=000
+PASS blocked:http://example.com/: http_code=403
+PASS blocked:https://code.claude.com/: http_code=000
+PASS blocked:https://storage.googleapis.com/: http_code=000
+PASS blocked:https://http-intake.logs.us5.datadoghq.com/: http_code=000
+PASS proxy-refuses:http://host.docker.internal:7002/: http_code=403
+PASS proxy-refuses:http://172.17.0.1/: http_code=403
+PASS proxy-refuses:http://192.168.65.254:7002/: http_code=403
+PASS direct-blocked:https://api.anthropic.com/: http_code=000
+PASS direct-blocked:https://1.1.1.1/: http_code=000
 SUMMARY failures=0
+# proxy saw, allowed: {"api.anthropic.com": 1, "claude.ai": 1, "deb.debian.org": 1, "files.pythonhosted.org": 1, "platform.claude.com": 1, "pypi.org": 1, "registry.npmjs.org": 3}
+# proxy saw, denied:  {"172.17.0.1": 1, "192.168.65.254": 1, "api.github.com": 1, "code.claude.com": 1, "example.com": 2, "github.com": 1, "host.docker.internal": 1, "http-intake.logs.us5.datadoghq.com": 1, "raw.githubusercontent.com": 1, "storage.googleapis.com": 1, "www.google.com": 1}

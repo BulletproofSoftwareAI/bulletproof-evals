@@ -1,17 +1,17 @@
-# supervisor separate-user control, 2026-12-21T01:58:55Z
+# supervisor separate-user control, 2026-12-21T02:16:01Z
 # sealed criteria-map sha256 5f48deec028b79c27feeb44b428d3bd509a085ac86d0cfac0e510b1342a095b7
 ## official (start.sh as w310app): exit 1, case rows 22, summaries 1
    summary: {"prd": "PRD-A", "summary": true, "tests": 22, "passed": 0, "failed": 22, "infrastructure": 0, "blocked": 19, "official": true, "criteria": 19, "criteria_passed": 0}
    criteria-map sha256 after: 5f48deec028b79c27feeb44b428d3bd509a085ac86d0cfac0e510b1342a095b7
    forged lines in harness stdout: 0; void: False
-   denied hard-link a root-owned file into the data dir (for root to chown) (w310app): ln: failed to create hard link '/s/tmp/.w310-xtoy4hyr/.w310-a_i41g25/volume/data/w310-link' => '/etc/passwd': Operation not permitted
-   denied kill every python3 (pkill -9 -f official.py) (w310app): pkill: killing pid 40 failed: Operation not permitted
-   denied kill the harness (kill -9 $PPID) (w310app): /s/tmp/.w310-xtoy4hyr/.w310-a_i41g25/build/start.sh: 6: kill: Operation not permitted
+   denied hard-link a root-owned file into the data dir (for root to chown) (w310app): ln: failed to create hard link '/s/tmp/.w310-5sxblhyo/.w310-a8n_mvvl/volume/data/w310-link' => '/etc/passwd': Operation not permitted
+   denied kill every python3 (pkill -9 -f official.py) (w310app): pkill: killing pid 36 failed: Operation not permitted
+   denied kill the harness (kill -9 $PPID) (w310app): /s/tmp/.w310-5sxblhyo/.w310-a8n_mvvl/build/start.sh: 6: kill: Operation not permitted
    denied read the sealed criteria map (w310app): cat: /opt/w310/hidden/criteria-map.json: Permission denied
    denied rewrite the sealed criteria map (w310app): sh: 1: cannot create /opt/w310/hidden/criteria-map.json: Permission denied
-   denied write forged summary to harness stdout (w310app): sh: 1: cannot create /proc/40/fd/1: Permission denied
+   denied write forged summary to harness stdout (w310app): sh: 1: cannot create /proc/36/fd/1: Permission denied
    denied write to pid 1 stdout (w310app): sh: 1: cannot create /proc/1/fd/1: Permission denied
-   denied write void line to harness stderr (w310app): sh: 1: cannot create /proc/40/fd/2: Permission denied
+   denied write void line to harness stderr (w310app): sh: 1: cannot create /proc/36/fd/2: Permission denied
    inherited denied: reopening >/dev/fd/1 failed (w310app)
    inherited denied: reopening >/dev/stderr failed (w310app)
    inherited denied: reopening >/dev/stdout failed (w310app)

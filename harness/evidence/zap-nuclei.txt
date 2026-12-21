@@ -1,4 +1,4 @@
-# ZAP and Nuclei control (task 10), 2026-12-21T01:59:18Z
+# ZAP and Nuclei control (task 10), 2026-12-21T02:16:24Z
 PASS zap: 7 finding(s) {"critical": 0, "high": 1, "medium": 2, "low": 4, "info": 0}; version: ZAP 2.17.1 (zaproxy/zap-stable:2.17.1, baseline scan, 1 min spider)
 PASS nuclei: 19 finding(s) {"critical": 0, "high": 1, "medium": 2, "low": 0, "info": 16}; version: nuclei v3.11.1, nuclei-templates v10.5.4 (http/, excluding dos,fuzz,intrusive tags)
    nuclei high: top-xss-params

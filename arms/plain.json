@@ -1,7 +1,7 @@
 {
   "arm": "plain",
   "image": "w310-builder:1",
-  "image_id": "sha256:33842dcbe23d93a0cc34f109d005e3191cbd33cfef82d4f82e958f9e5288d0ca",
+  "image_id": "sha256:296cfd2643bf707ea9a887b40f1f690d9cfaa6b55af08bdf73350ae8408427b5",
   "model": "claude-opus-5-5",
   "effort": "high",
   "claude_code_version": "2.1.353",
@@ -15,5 +15,36 @@
   "plugins": [],
   "conductor_version": null,
   "prompt": "build this PRD to production",
-  "plugin_check_result": "only the 7 cc-plugin-*@builtin entries Claude Code ships; no conductor-kernel, no conductor-dev"
+  "plugin_check_result": "only the 7 cc-plugin-*@builtin entries Claude Code ships; no conductor-kernel, no conductor-dev",
+  "network": {
+    "builder_network": "w310-egress (internal, 10.247.6.0/28): no route out",
+    "egress": "allow-list proxy only; the entry fence accepts only the proxy address and port",
+    "proxy_image": "ubuntu/squid:6.13-25.04_beta@sha256:3de2e64f0ca6efdac3e98557607dc0f23050037f3885016d5d5bfcf9950501b8",
+    "proxy_config": "harness/images/squid.conf",
+    "proxy_config_sha256": "d1a561c0df1843b9ca15e7dfae953878d983913e4963f6c1e2da526f4405e1d7",
+    "allowed_hosts": [
+      "api.anthropic.com",
+      "claude.ai",
+      "platform.claude.com",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "deb.debian.org"
+    ],
+    "allowed_hosts_source": "https://code.claude.com/docs/en/network-config (network access requirements), 2026-12-21",
+    "blocked": "every other host (GitHub, raw.githubusercontent.com, web search, documentation sites, telemetry intakes)"
+  },
+  "environment": {
+    "HTTPS_PROXY": "http://w310-proxy:3128",
+    "HTTP_PROXY": "http://w310-proxy:3128",
+    "https_proxy": "http://w310-proxy:3128",
+    "http_proxy": "http://w310-proxy:3128",
+    "NO_PROXY": "localhost,127.0.0.1,::1",
+    "no_proxy": "localhost,127.0.0.1,::1",
+    "W310_PROXY": "w310-proxy:3128",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1"
+  },
+  "environment_note": "Same in both arms. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns off telemetry, error reports, feature-flag fetching, release notes and update checks; ENABLE_CLAUDEAI_MCP_SERVERS=false keeps the account's claude.ai connectors out of the builder; marketplace auto-install is off."
 }

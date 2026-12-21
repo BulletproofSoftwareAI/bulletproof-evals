@@ -1,11 +1,10 @@
-# plugin check (task 6), 2026-12-21T01:58:03Z; command: claude plugin list --json
+# plugin check (task 6), 2026-12-21T02:15:07Z; command: claude plugin list --json
 PASS arm=plain image=w310-builder:1 claude=2.1.353 (Claude Code) rules_sha_ok=True conductor_plugins=none
    cc-plugin-agents-md@builtin version=unknown enabled=True
    cc-plugin-flag-gate@builtin version=unknown enabled=True
    cc-plugin-flag@builtin version=unknown enabled=True
    cc-plugin-plugin-authoring@builtin version=unknown enabled=True
    cc-plugin-privacy@builtin version=unknown enabled=True
-   cc-plugin-telemetry@builtin version=unknown enabled=True
    cc-plugin-verbs@builtin version=unknown enabled=True
 PASS arm=conductor image=w310-builder-conductor:1 claude=2.1.353 (Claude Code) rules_sha_ok=True conductor_plugins=['conductor-dev@bulletproof', 'conductor-kernel@bulletproof']
    cc-plugin-agents-md@builtin version=unknown enabled=True
@@ -13,7 +12,6 @@ PASS arm=conductor image=w310-builder-conductor:1 claude=2.1.353 (Claude Code) r
    cc-plugin-flag@builtin version=unknown enabled=True
    cc-plugin-plugin-authoring@builtin version=unknown enabled=True
    cc-plugin-privacy@builtin version=unknown enabled=True
-   cc-plugin-telemetry@builtin version=unknown enabled=True
    cc-plugin-verbs@builtin version=unknown enabled=True
    conductor-dev@bulletproof version=1.3.2 enabled=True
    conductor-kernel@bulletproof version=0.2.15 enabled=True

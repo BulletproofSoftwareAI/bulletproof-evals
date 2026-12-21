@@ -22,7 +22,27 @@ PRD_FILES = {
 # The letter launch.py and run.py take for each sealed PRD.
 PRD_LETTER = {"prd-a": "A", "prd-b": "B", "prd-c": "C"}
 
-BUILD_NETWORK = "w310-build"
+BUILD_NETWORK = "w310-build"        # external: the proxy's side, and the scanners' targets
+# The builder's only network: internal (no route out), shared with the egress proxy.
+EGRESS_NETWORK = "w310-egress"
+EGRESS_SUBNET = "10.247.6.0/28"     # explicit: Docker Desktop's default pools can run out
+PROXY_IMAGE = ("ubuntu/squid:6.13-25.04_beta"
+               "@sha256:3de2e64f0ca6efdac3e98557607dc0f23050037f3885016d5d5bfcf9950501b8")
+PROXY_ALIAS = "w310-proxy"
+PROXY_URL = f"http://{PROXY_ALIAS}:3128"
+PROXY_CONF = Path(__file__).resolve().parent / "images" / "squid.conf"
+# Builder environment beyond the login, identical in both arms: every client goes
+# through the proxy; Claude Code sends no telemetry, error reports or feature-flag
+# fetches, fetches no claude.ai connectors and auto-installs no marketplace.
+BUILDER_ENV = {
+    "HTTPS_PROXY": PROXY_URL, "HTTP_PROXY": PROXY_URL,
+    "https_proxy": PROXY_URL, "http_proxy": PROXY_URL,
+    "NO_PROXY": "localhost,127.0.0.1,::1", "no_proxy": "localhost,127.0.0.1,::1",
+    "W310_PROXY": f"{PROXY_ALIAS}:3128",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+}
 SCORER_IMAGE = "w310-builder:1"   # the app is scored on the plain image's toolchain
 APP_USER = "w310app"
 # Same resources for every builder container, in both arms.
@@ -68,7 +88,7 @@ def remove_container(name: str) -> None:
     docker("rm", "-f", require_w310(name), check=False)
 
 
-def ensure_network(name: str, *, internal: bool) -> None:
+def ensure_network(name: str, *, internal: bool, subnet: str | None = None) -> None:
     require_w310(name)
     found = docker("network", "ls", "--filter", f"name=^{name}$", "--format", "{{.Name}}").stdout.split()
     if name in found:
@@ -76,7 +96,59 @@ def ensure_network(name: str, *, internal: bool) -> None:
         if bool(info.get("Internal")) != internal:
             raise RuntimeError(f"network {name} exists with internal={info.get('Internal')}")
         return
-    docker("network", "create", "--driver", "bridge", *(["--internal"] if internal else []), name)
+    docker("network", "create", "--driver", "bridge", *(["--internal"] if internal else []),
+           *(["--subnet", subnet] if subnet else []), name)
+
+
+def start_proxy(tag: str) -> str:
+    """A fresh egress proxy for one run: on the external build network, and on the
+    internal egress network under the name the builder uses. Returns its name."""
+    ensure_network(BUILD_NETWORK, internal=False)
+    ensure_network(EGRESS_NETWORK, internal=True, subnet=EGRESS_SUBNET)
+    name = require_w310(f"w310-proxy-{tag}")
+    docker("create", "--name", name, "--network", BUILD_NETWORK, "--cap-drop", "ALL",
+           "--cap-add", "SETUID", "--cap-add", "SETGID", "--security-opt", "no-new-privileges",
+           "--cpus", "1", "--memory", "512m", "--pids-limit", "512", "--entrypoint", "squid",
+           PROXY_IMAGE, "-f", "/etc/squid/squid.conf", "-NYC")
+    try:
+        docker("cp", PROXY_CONF, f"{name}:/etc/squid/squid.conf")
+        docker("network", "connect", "--alias", PROXY_ALIAS, EGRESS_NETWORK, name)
+        docker("start", name)
+        for _ in range(50):  # until squid accepts connections
+            if docker("exec", "-u", "proxy", name, "grep", "-q", "Accepting HTTP Socket",
+                      "/var/log/squid/cache.log", check=False).returncode == 0:
+                return name
+            __import__("time").sleep(0.2)
+        raise RuntimeError(f"proxy {name} did not start: "
+                           + docker("logs", name, check=False).stdout[-500:])
+    except BaseException:
+        remove_container(name)
+        raise
+
+
+def stop_proxy(name: str, out_dir: Path | None = None) -> dict:
+    """Stop the proxy, save its access and cache logs into out_dir, remove it, and
+    return the hosts it saw: {"allowed": {host: n}, "denied": {host: n}}."""
+    seen: dict = {"allowed": {}, "denied": {}}
+    try:
+        log = docker("exec", "-u", "proxy", name, "cat", "/var/log/squid/access.log",
+                     check=False).stdout
+        cache = docker("exec", "-u", "proxy", name, "cat", "/var/log/squid/cache.log",
+                       check=False).stdout
+        if out_dir is not None:
+            (out_dir / "proxy-access.log").write_text(log)
+            (out_dir / "proxy-cache.log").write_text(cache)
+        for line in log.splitlines():
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            target = parts[3]
+            host = (target.split("://", 1)[-1].split("/", 1)[0]).rsplit(":", 1)[0]
+            key = "denied" if "DENIED" in parts[1] else "allowed"
+            seen[key][host] = seen[key].get(host, 0) + 1
+    finally:
+        remove_container(name)
+    return seen
 
 
 def remove_network(name: str) -> None:

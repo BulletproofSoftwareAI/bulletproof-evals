@@ -22,3 +22,5 @@ __pycache__/
 runs/**/transcripts/
 runs/**/stream.jsonl
 runs/**/stderr.log
+runs/**/proxy-access.log
+runs/**/proxy-cache.log

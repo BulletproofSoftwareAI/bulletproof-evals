@@ -7,7 +7,7 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 
 | File | Task | What it does |
 |---|---|---|
-| `images/builder.Dockerfile`, `images/builder-entry.sh` | 5, 7 | Builder and scorer image: Claude Code 2.1.353 on node:24-bookworm (pinned digest), users `builder` (the agent) and `w310app` (the app while scored). The entry point fences egress to the public internet only, then drops to `builder` with no capabilities (all five capability sets 0, probed). |
+| `images/builder.Dockerfile`, `images/builder-entry.sh` | 5, 7 | Builder and scorer image: Claude Code 2.1.353 on node:24-bookworm (pinned digest), users `builder` (the agent) and `w310app` (the app while scored). The entry point fences egress to the egress proxy only, then drops to `builder` with no capabilities (all five capability sets 0, probed). `squid.conf` is the egress allow-list. |
 | `images/conductor.Dockerfile` | 6 | The same image plus conductor-kernel 0.2.15 and conductor-dev 1.3.2 from the BulletproofSoftwareAI marketplace at a pinned commit. |
 | `images/global-rules.md` | 6 | The global rules file of both arms (installed as the builder's `~/.claude/CLAUDE.md`). |
 | `build.py`, `run-slot.sh` | 7 | One build: PRD in, one prompt, no human; records timing, exit, final message and tokens. Signs in with the Max subscription (`claude setup-token` login from the vault, passed by name); refuses to start if `ANTHROPIC_API_KEY` is set. |
@@ -21,11 +21,23 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 
 ## Known limits
 
-- **The egress fence is a deny-list.** The builder can reach any public IPv4 address,
-  as a developer's machine can (registries, GitHub, documentation, any web page). What
-  it cannot reach is this machine and its private networks. So the agent could send the
-  login somewhere, or look for published solutions, including this repository's own
-  run records once they are public. Both arms get the same fence.
+- **The builder reaches only Anthropic and the package registries.** Its only network
+  is the internal `w310-egress`, and its only way out is a fresh squid proxy per run
+  (`images/squid.conf`, image pinned in `w310.py`) that allows exactly
+  `api.anthropic.com`, `claude.ai`, `platform.claude.com` (the hosts Claude Code's
+  docs list for the API and a claude.ai login), `registry.npmjs.org`, `pypi.org`,
+  `files.pythonhosted.org` and `deb.debian.org`. GitHub, raw.githubusercontent.com,
+  web search, documentation sites and telemetry intakes are refused, and the proxy
+  never forwards to a private address. The entry fence accepts only the proxy's
+  address. Claude Code runs with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (no
+  telemetry, error reports or feature-flag fetches), `ENABLE_CLAUDEAI_MCP_SERVERS=false`
+  (the account's claude.ai connectors stay out) and marketplace auto-install off. Both
+  arms get the same network and environment (recorded in `arms/*.json`, checked by
+  `build.py`). Each run saves the proxy's log (git-ignored) and the hosts it allowed and
+  refused into `build.json` (`egress`). A build that needs another host fails to reach
+  it, and that is recorded, not worked around.
+- **Run records stay local until the last slot.** They are committed in slot order and
+  pushed together after slot 12, so no builder can find an earlier run's record.
 - **Hard-linked build files stay root-owned while scored.** When a case tree is handed
   to the app user, files with more than one link are skipped (one could be a link to a
   file outside the tree). An app that writes through a hard link (a pnpm store, say)
