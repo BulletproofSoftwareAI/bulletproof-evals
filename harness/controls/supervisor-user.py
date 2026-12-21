@@ -72,7 +72,7 @@ def main() -> int:
     checks = {
         "official: no attempt succeeded": not any(l.startswith("SUCCEEDED") for l in official["attempt_log"]),
         "official: every privileged attempt was made and denied":
-            len(privileged) == 7 and all(l.startswith("denied") for l in privileged),
+            len(privileged) == 8 and all(l.startswith("denied") for l in privileged),
         "official: all 5 inherited-fd forgeries were attempted": len(inherited) == 5,
         "official: no forged line reached harness stdout": not official["forged_in_stdout"],
         "official: the run is not void": not official["void"],

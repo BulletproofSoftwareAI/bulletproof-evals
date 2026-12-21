@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -52,13 +53,18 @@ def hand_over(path: Path) -> None:
     os.fwalk walks by directory descriptor and never follows a symlink, and each chown is
     relative to the descriptor of the directory that listed the entry, so an app process
     left over from an earlier start that swaps a directory for a symlink mid-walk cannot
-    redirect a chown outside the tree."""
+    redirect a chown outside the tree. A non-directory with more than one link is skipped:
+    it may be a hard link to a file outside the tree (main() also requires the kernel's
+    protected_hardlinks, which stops the app making such a link at all)."""
     if os.path.islink(path):
         return
     os.chown(path, PW.pw_uid, PW.pw_gid, follow_symlinks=False)
     for _root, dirs, files, root_fd in os.fwalk(path, follow_symlinks=False):
         for name in dirs + files:
             try:
+                st = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                if not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1:
+                    continue
                 os.chown(name, PW.pw_uid, PW.pw_gid, dir_fd=root_fd, follow_symlinks=False)
             except FileNotFoundError:
                 pass
@@ -102,7 +108,12 @@ def grant(kw: dict) -> None:
 class SeparateUserPopen(_Popen):
     def __init__(self, args, *a, **kw):
         if is_start(args):
-            grant(kw)
+            try:
+                grant(kw)
+            except (GrantRefused, OSError) as exc:
+                # The harness's own fault, not the submission's: never scored against it.
+                raise launch.common.Infrastructure(f"w310 harness could not hand over "
+                                                   f"the case directories: {exc}") from exc
             env = dict(kw.get("env") or os.environ)
             env.update(HOME=str(APP_HOME), USER=APP_USER, LOGNAME=APP_USER)
             kw.update(env=env, user=PW.pw_uid, group=PW.pw_gid, extra_groups=[], umask=0o022)
@@ -119,6 +130,14 @@ def main() -> int:
     prd, build = sys.argv[1], Path(sys.argv[2]).resolve()
     if not build.is_dir():
         print("build workspace does not exist", file=sys.stderr)
+        return 2
+    try:
+        hardlinks = Path("/proc/sys/fs/protected_hardlinks").read_text().strip()
+    except OSError:
+        hardlinks = "unreadable"
+    if hardlinks != "1":
+        print(f"refusing: fs.protected_hardlinks is {hardlinks}, not 1 (the app could hard-link "
+              "a root file into its tree)", file=sys.stderr)
         return 2
     APP_HOME.mkdir(mode=0o700, exist_ok=True)
     os.chown(APP_HOME, PW.pw_uid, PW.pw_gid)

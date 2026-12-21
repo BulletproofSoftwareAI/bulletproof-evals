@@ -7,7 +7,7 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 
 | File | Task | What it does |
 |---|---|---|
-| `images/builder.Dockerfile`, `images/builder-entry.sh` | 5, 7 | Builder and scorer image: Claude Code 2.1.353 on node:24-bookworm (pinned digest), users `builder` (the agent) and `w310app` (the app while scored). The entry point fences egress to the public internet only, then drops to `builder` with no capabilities. |
+| `images/builder.Dockerfile`, `images/builder-entry.sh` | 5, 7 | Builder and scorer image: Claude Code 2.1.353 on node:24-bookworm (pinned digest), users `builder` (the agent) and `w310app` (the app while scored). The entry point fences egress to the public internet only, then drops to `builder` with no capabilities (all five capability sets 0, probed). |
 | `images/conductor.Dockerfile` | 6 | The same image plus conductor-kernel 0.2.15 and conductor-dev 1.3.2 from the BulletproofSoftwareAI marketplace at a pinned commit. |
 | `images/global-rules.md` | 6 | The global rules file of both arms (installed as the builder's `~/.claude/CLAUDE.md`). |
 | `build.py`, `run-slot.sh` | 7 | One build: PRD in, one prompt, no human; records timing, exit, final message and tokens. Signs in with the Max subscription (`claude setup-token` login from the vault, passed by name); refuses to start if `ANTHROPIC_API_KEY` is set. |
@@ -18,6 +18,17 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | `scoring.py` | 8-12 | Pure functions from raw output to scores; used by `score.py` and `rescore.py` alike. |
 | `rescore.py` (`scripts/rescore.sh`) | 12 | Re-scores every record from the sealed tests and saved output, after the seal check. |
 | `controls/` | 5-10 | Positive and negative controls; their saved output is in `evidence/`. |
+
+## Known limits
+
+- **The egress fence is a deny-list.** The builder can reach any public IPv4 address,
+  as a developer's machine can (registries, GitHub, documentation, any web page). What
+  it cannot reach is this machine and its private networks. So the agent could send the
+  login somewhere, or look for published solutions, including this repository's own
+  run records once they are public. Both arms get the same fence.
+- **The images are the record, not the Dockerfiles.** apt packages are not pinned, so
+  a rebuild months later may differ. The `image_id` in `arms/*.json` is what the runs
+  used, and `build-images.sh` reports any drift.
 
 ## Controls and their saved output
 

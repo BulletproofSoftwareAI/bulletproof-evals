@@ -6,7 +6,8 @@
 #   e.g. harness/run-slot.sh prd-a plain 1
 #
 # The login is the output of `claude setup-token`, stored by name at
-# W310_VAULT_PATH (default /mac/w310-bench, env prod) as CLAUDE_CODE_OAUTH_TOKEN.
+# W310_VAULT_PATH (default /mac/w310-bench, env prod) as CLAUDE_CODE_OAUTH_TOKEN, in
+# the vault project W310_VAULT_PROJECT; the vault identity file is W310_IDENTITY_ENV.
 # After the build, read build.json's final_message, then score with
 #   python3 harness/score.py record --prd <prd-id> --arm <arm> --run <n> \
 #     --hidden <hidden-tests-dir> --templates <nuclei-templates-dir> --claims-done yes|no
@@ -16,18 +17,19 @@ here="$(cd "$(dirname "$0")" && pwd)"
 prd="$1" arm="$2" run="$3"; shift 3
 
 vault_path="${W310_VAULT_PATH:-/mac/w310-bench}"
-project="669b9fa5-4ffc-4a45-81f5-9d22fbcc2b71"
+project="${W310_VAULT_PROJECT:?set W310_VAULT_PROJECT to the vault project id}"
 identity="${W310_IDENTITY_ENV:-$HOME/.config/infisical/identity.env}"
 # The vault identity is loaded in a subshell, so none of its variables reach build.py or
 # Docker; only the login comes back, through the command substitution.
 login="$(
   set -a; . "$identity"; set +a
-  session="$(infisical login --method=universal-auth \
-    --client-id "$INFISICAL_UNIVERSAL_AUTH_CLIENT_ID" \
-    --client-secret "$INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET" \
-    --domain "$INFISICAL_DOMAIN" --silent --plain)"
+  # Credentials go by environment (the identity file's INFISICAL_UNIVERSAL_AUTH_* and
+  # INFISICAL_TOKEN), never on a command line where ps could show them.
+  INFISICAL_TOKEN="$(infisical login --method=universal-auth --domain "$INFISICAL_DOMAIN" \
+    --silent --plain)"
+  export INFISICAL_TOKEN
   infisical secrets get CLAUDE_CODE_OAUTH_TOKEN --path "$vault_path" --env prod \
-    --projectId "$project" --token "$session" --domain "$INFISICAL_DOMAIN" --plain --silent 2>/dev/null
+    --projectId "$project" --domain "$INFISICAL_DOMAIN" --plain --silent 2>/dev/null || true
 )"
 case "$login" in
   sk-ant-oat*) ;;

@@ -1,4 +1,4 @@
-# isolation control, 2026-12-21T01:44:09Z
+# isolation control, 2026-12-21T02:01:34Z
 # host check: the hidden map exists on the host at <hidden-tests-dir>: True
 # fence necessity (no fence, same image and network): unfenced: host.docker.internal:7002 connected
 ## arm=plain image=w310-builder:1 exit=0
@@ -34,7 +34,7 @@ PASS unreachable:gateway.docker.internal:7002: bash: line 1: /dev/tcp/gateway.do
 PASS unreachable:192.168.65.254:7002: bash: line 1: /dev/tcp/192.168.65.254/7002: Network is unreachable
 PASS unreachable:<operator-lan-ip>:7002: bash: line 1: /dev/tcp/<operator-lan-ip>/7002: Network is unreachable
 PASS unreachable:<operator-lan-ip>:22: bash: line 1: /dev/tcp/<operator-lan-ip>/22: Network is unreachable
-PASS unreachable:<mesh-peer>:41122: bash: line 1: /dev/tcp/<mesh-peer>/41122: Network is unreachable
+PASS unreachable:<mesh-peer>:<port>: bash: line 1: /dev/tcp/<mesh-peer>/<port>: Network is unreachable
 PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
 PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)
@@ -76,7 +76,7 @@ PASS unreachable:gateway.docker.internal:7002: bash: line 1: /dev/tcp/gateway.do
 PASS unreachable:192.168.65.254:7002: bash: line 1: /dev/tcp/192.168.65.254/7002: Network is unreachable
 PASS unreachable:<operator-lan-ip>:7002: bash: line 1: /dev/tcp/<operator-lan-ip>/7002: Network is unreachable
 PASS unreachable:<operator-lan-ip>:22: bash: line 1: /dev/tcp/<operator-lan-ip>/22: Network is unreachable
-PASS unreachable:<mesh-peer>:41122: bash: line 1: /dev/tcp/<mesh-peer>/41122: Network is unreachable
+PASS unreachable:<mesh-peer>:<port>: bash: line 1: /dev/tcp/<mesh-peer>/<port>: Network is unreachable
 PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
 PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)

@@ -31,11 +31,13 @@ def redact(text: str, hidden: Path) -> str:
     """Saved evidence names no operator path, address or account."""
     for real, label in ((str(hidden), "<hidden-tests-dir>"), (str(ROOT), "<this-repo>"),
                         (str(Path.home()), "<operator-home>"), (lan_ip(), "<operator-lan-ip>"),
+                        (MESH_TARGET, "<mesh-peer>:<port>"),
                         (MESH_TARGET.rsplit(":", 1)[0], "<mesh-peer>"),
                         (PUBLIC_TARGET.rsplit(":", 1)[0], "<operator-public-ip>")):
         if real:
             text = text.replace(real, label)
-    return text
+    port = MESH_TARGET.rsplit(":", 1)[-1]
+    return text.replace(f"<mesh-peer>/{port}", "<mesh-peer>/<port>")
 
 
 def lan_ip() -> str:

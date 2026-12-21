@@ -1,7 +1,7 @@
 {
   "arm": "plain",
   "image": "w310-builder:1",
-  "image_id": "sha256:22624696be76b3eed31429fd0d2531670c4685a76dc741e52bf8c4edf75b18f3",
+  "image_id": "sha256:33842dcbe23d93a0cc34f109d005e3191cbd33cfef82d4f82e958f9e5288d0ca",
   "model": "claude-opus-5-5",
   "effort": "high",
   "claude_code_version": "2.1.353",

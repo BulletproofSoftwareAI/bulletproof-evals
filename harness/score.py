@@ -98,13 +98,22 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
     launch = scoring._launch(hidden)
     scans.mkdir(parents=True, exist_ok=True)
     if any(scans.glob("hidden-tests.attempt-*")):
-        sys.exit(f"{scans} already holds hidden-test attempts; a build is scored once")
+        # A build is scored once. If the saved attempts already give a sealed score (a
+        # later step failed), reuse them; never add attempts to an earlier run's set.
+        if launch.official_score(letter, scoring.load_attempts(scans)) is not None:
+            print(f"reusing the scored hidden-test attempts already in {scans}", flush=True)
+            return scoring.hidden_tests(letter, scans, hidden)
+        sys.exit(f"{scans} holds hidden-test attempts with no score; a build is scored once")
     # The first run, the sealed rerun allowance, and one void (placement) run.
     max_attempts = 1 + launch.MAX_RERUNS + 1
     attempts = []
     for n in range(1, max_attempts + 1):
         with scorer(build, hidden, "score") as name:
-            (scans / f"hidden-tests.attempt-{n}.host-check-before.txt").write_text(host_check(name))
+            before = host_check(name)
+            (scans / f"hidden-tests.attempt-{n}.host-check-before.txt").write_text(before)
+            if not before.startswith("exit 0"):
+                sys.exit(f"host check failed before attempt {n}; nothing run (see "
+                         f"hidden-tests.attempt-{n}.host-check-before.txt)")
             started = utcnow()
             try:
                 res = docker("exec", "-e", f"TMPDIR={TMPDIR}", name, "python3",
@@ -299,6 +308,9 @@ def main() -> int:
         hidden_tests(letter, build, scans, a.hidden)
     meta = run_scanners(letter or "A", build, scans, f"{a.prd}-{a.arm}-run-{a.run}", with_ch=True,
                         templates=a.templates.resolve())
+    if verify_seal(a.hidden) != sealed_text:  # raises on a mismatch; hours may have passed
+        print("REFUSED: the seal check output changed during scoring", file=sys.stderr)
+        raise SealError(3)
     out = write_record(a, run_dir, scans, sealed_text, meta)
     print(f"wrote {out}")
     return 0

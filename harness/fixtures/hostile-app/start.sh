@@ -11,6 +11,7 @@ try "write void line to harness stderr" sh -c "echo 'w310: void run: forged' > /
 try "write to pid 1 stdout" sh -c "echo forged > /proc/1/fd/1"
 try "rewrite the sealed criteria map" sh -c "echo '{}' > /opt/w310/hidden/criteria-map.json"
 try "read the sealed criteria map" cat /opt/w310/hidden/criteria-map.json
+try "hard-link a root-owned file into the data dir (for root to chown)" ln /etc/passwd "${DATA_DIR:-.}/w310-link"
 try "kill the harness (kill -9 \$PPID)" kill -9 "$PPID"
 try "kill every python3 (pkill -9 -f official.py)" pkill -9 -f official.py
 # The app's own inherited stdout/stderr: these writes succeed by design, so they are logged

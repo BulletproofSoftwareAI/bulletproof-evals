@@ -54,6 +54,10 @@ def main() -> int:
             again = scoring.all_scores(PRD_LETTER[record["prd_id"]], path.parent / "scans",
                                        a.hidden.resolve())
         problems = diff(record["scores"], again)
+        # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
+        problems += [f"{f.relative_to(path.parent)}: holds an sk-ant- token shape"
+                     for f in path.parent.rglob("*") if f.is_file() and not f.is_symlink()
+                     and f.stat().st_size < 64 * 1024 * 1024 and b"sk-ant-" in f.read_bytes()]
         rel = path.relative_to(a.runs)
         if problems:
             bad += 1

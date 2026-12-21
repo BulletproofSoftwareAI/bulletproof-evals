@@ -11,6 +11,7 @@ Usage: python3 tests/test-harness.py <hidden-tests-dir>
   ch        a Code Hardener record counts only if every requested scanner ran or had
             nothing to scan (an errored or otherwise skipped scanner means ran: false)
   build     the login and token-shaped strings are scrubbed; service-limit events found
+  arms      the two arm files differ only in arm-specific fields
   sealed    importing the sealed launcher writes no bytecode into the hidden directory
   rescore   scripts/rescore.sh reproduces the committed fixture record (exit 0); a changed
             score is reported as a difference (exit 1); one changed byte in a hidden-test
@@ -152,7 +153,9 @@ def build_case():
         (d / "s.jsonl").write_text("\n".join(json.dumps(e) for e in [
             {"type": "system", "subtype": "init", "session_id": "x429"},
             {"type": "assistant", "message": {"content": "about rate_limit"}},
-            {"type": "system", "subtype": "api_retry", "error_status": 429}]) + "\n")
+            {"type": "system", "subtype": "api_retry", "error_status": 429},
+            {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}},
+            {"type": "result", "subtype": "success", "result": "about rate_limit 429"}]) + "\n")
         ev = build.limit_events(d / "s.jsonl")
     check("build: login and token shapes scrubbed", n == 2 and "sk-ant-" not in body, f"{n}")
     check("build: service-limit events found, assistant text and init ignored",
@@ -179,6 +182,16 @@ def sealed_case(hidden: Path):
     check("sealed: the harness import writes no bytecode into the hidden directory",
           results["harness"] == [] and results["plain"] != [],
           f"harness {results['harness']}, negative control {results['plain']}")
+
+
+def arms_case():
+    """The two arms differ only in the fields that name the arm, its image and plugins,
+    and its prompt; everything else (model, effort, version, resources, rules) is equal."""
+    plain, cond = (json.loads((ROOT / f"arms/{a}.json").read_text()) for a in ("plain", "conductor"))
+    allowed = {"arm", "image", "image_id", "prompt", "prompt_note", "plugins", "marketplace",
+               "conductor_version", "plugin_check_result"}
+    differ = sorted(k for k in set(plain) | set(cond) if k not in allowed and plain.get(k) != cond.get(k))
+    check("arms: only arm-specific fields differ", not differ, f"also differ: {differ}")
 
 
 def rescore_case(hidden: Path):
@@ -222,6 +235,7 @@ def main() -> int:
     unscored_case(hidden)
     ch_case()
     build_case()
+    arms_case()
     sealed_case(hidden)
     rescore_case(hidden)
     print(f"{len(failures)} failure(s)")

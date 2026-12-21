@@ -78,9 +78,6 @@ def final_message(stream: Path) -> str | None:
 
 TOKEN_SHAPE = re.compile(r"sk-ant-[a-z]{2,4}\d{2}-[A-Za-z0-9_\-]{20,}")
 REDACTED = "[w310: login redacted]"
-# Stream signs that the service, not the build, slowed or stopped the run.
-LIMIT_SIGNS = ("rate_limit", "overloaded", "usagelimit", "api_retry", '"status":429',
-               '"status":529', "error429", "error529")
 
 
 def scrub(text: str, secret: str) -> tuple[str, int]:
@@ -91,13 +88,21 @@ def scrub(text: str, secret: str) -> tuple[str, int]:
     return text, n + m
 
 
-def scrub_tree(root: Path, secret: str) -> int:
-    """Replace the login (and any token-shaped string) in every readable text file."""
+SCRUB_MAX_BYTES = 64 * 1024 * 1024
+
+
+def scrub_tree(root: Path, secret: str, skipped: list | None = None) -> int:
+    """Replace the login (and any token-shaped string) in every readable file up to
+    SCRUB_MAX_BYTES; larger files are listed in `skipped` (they stay git-ignored)."""
+    skipped = [] if skipped is None else skipped
     total = 0
     for path in [root] if root.is_file() else root.rglob("*"):
         if path.is_symlink() or not path.is_file():
             continue
         try:
+            if path.stat().st_size > SCRUB_MAX_BYTES:
+                skipped.append(str(path.relative_to(root)))
+                continue
             raw = path.read_bytes()
         except OSError:
             continue
@@ -111,19 +116,28 @@ def scrub_tree(root: Path, secret: str) -> int:
 
 
 def limit_events(stream: Path) -> list[dict]:
-    """Stream lines that are not assistant text and carry a service-limit sign."""
+    """Events where the service, not the build, limited the run: a rate-limit event whose
+    status is not "allowed", an API retry or error with status 429/529, or an error
+    result. Assistant and user text and the final result's text are never matched."""
     out = []
     for i, line in enumerate(stream.read_text(errors="replace").splitlines(), 1):
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if event.get("type") in ("assistant", "user") or event.get("subtype") == "init":
-            continue
-        low = line.lower().replace(" ", "")
-        if any(sign in low for sign in LIMIT_SIGNS):
-            out.append({"line": i, "type": event.get("type"), "subtype": event.get("subtype"),
-                        "excerpt": line[:200]})
+        kind, sub = event.get("type"), event.get("subtype")
+        info = event.get("rate_limit_info") or {}
+        error = event.get("error")
+        status = event.get("error_status") or (error.get("status") if isinstance(error, dict) else None)
+        hit = ((kind == "rate_limit_event" and info.get("status", "allowed") != "allowed")
+               or (sub == "api_retry")
+               or (status in (429, 529, "429", "529"))
+               or (kind == "result" and event.get("is_error")))
+        if hit:
+            out.append({"line": i, "type": kind, "subtype": sub,
+                        "status": info.get("status") or status,
+                        "excerpt": json.dumps({k: v for k, v in event.items()
+                                               if k not in ("result", "message")})[:200]})
     return out
 
 
@@ -172,6 +186,7 @@ def main() -> int:
     awake = subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
     try:
         docker(*builder_create_args(name, arm["image"]), *command)
+        keep = True  # from here until the build and transcripts are safely out
         place_prd(name, PRD_FILES[a.prd])
         stream = out / "stream.jsonl"
         started = utcnow()
@@ -180,6 +195,11 @@ def main() -> int:
             try:
                 proc.wait(timeout=a.max_hours * 3600)
                 stopped_by_harness = False
+            except KeyboardInterrupt:
+                # The operator stopped the run: stop the agent, keep the container.
+                docker("stop", "--time", "30", name, check=False)
+                proc.wait()
+                raise
             except subprocess.TimeoutExpired:
                 docker("stop", "--time", "30", name, check=False)
                 proc.wait()
@@ -190,24 +210,31 @@ def main() -> int:
         parse = lambda t: _dt.datetime.fromisoformat(t.replace("Z", "+00:00"))  # noqa: E731
         seconds = int((parse(finished) - parse(started)).total_seconds())
         exit_code = int(docker("inspect", "--format", "{{.State.ExitCode}}", name).stdout.strip())
-        keep = True  # until the build and transcripts are safely out
         docker("cp", f"{name}:/work", out / "workspace")
         docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts")
         keep = False
     finally:
         awake.terminate()
         if keep:
-            print(f"copy-out failed: container {name} is KEPT (stopped) so nothing is lost; "
-                  f"copy /work and /home/builder/.claude/projects out, then docker rm {name}",
-                  file=sys.stderr)
+            docker("stop", "--time", "30", name, check=False)
+            print(f"run interrupted or copy-out failed: container {name} is KEPT (stopped) so "
+                  f"nothing is lost; copy /work and /home/builder/.claude/projects out, then "
+                  f"docker rm {name} (its environment holds the login)", file=sys.stderr)
         else:
             remove_container(name)
 
-    scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"])
+    too_big = []
+    scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"], too_big)
     counted = token_counter.count(out / "transcripts")
-    if counted["replies"] == 0:
-        sys.exit(f"no assistant replies in {out / 'transcripts'}: token count impossible")
     result = token_counter.stream_result(stream)
+    cross = model_usage_check(counted, result)
+    problems = []
+    if counted["replies"] == 0:
+        problems.append("no assistant replies in the transcripts: token count impossible")
+    ratio = cross["total_ratio"]
+    if ratio is None or not 0.9 <= ratio <= 1.1:
+        problems.append(f"transcript token total is {ratio} x the stream's modelUsage total "
+                        "(outside 0.9-1.1): check before using the count")
     record = {
         "prd_id": a.prd, "arm": a.arm, "run_index": a.run,
         "image": arm["image"], "image_id": arm["image_id"],
@@ -215,16 +242,19 @@ def main() -> int:
         "started_at": started, "finished_at": finished, "wall_clock_seconds": seconds,
         "claude_exit_code": exit_code, "stopped_by_harness": stopped_by_harness,
         "stream_result": result, "final_message": final_message(stream),
-        "tokens": counted, "token_cross_check": model_usage_check(counted, result),
+        "tokens": counted, "token_cross_check": cross, "problems": problems,
         "service_limit_events": limit_events(stream),
-        "login_occurrences_scrubbed": scrubbed, "interventions": interventions,
+        "login_occurrences_scrubbed": scrubbed, "scrub_skipped_large_files": too_big,
+        "interventions": interventions,
     }
     (out / "build.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
     print(json.dumps({k: record[k] for k in ("started_at", "finished_at", "wall_clock_seconds",
                                              "claude_exit_code", "stopped_by_harness")}))
     print(json.dumps({k: counted[k] for k in ("input", "output", "cache_read", "cache_creation",
                                               "total", "replies", "files")}))
-    return 0
+    for problem in problems:
+        print(f"PROBLEM: {problem}", file=sys.stderr)
+    return 1 if counted["replies"] == 0 else 0
 
 
 if __name__ == "__main__":

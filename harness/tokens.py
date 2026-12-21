@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -35,7 +36,10 @@ FIELDS = {
 
 def count(transcripts: Path) -> dict:
     replies: dict[str, tuple[dict, str]] = {}
-    files = sorted(p for p in transcripts.rglob("*.jsonl") if p.is_file())
+    # Never follow a link the builder may have planted in its transcripts directory.
+    files = sorted(Path(d) / f for d, _dirs, names in os.walk(transcripts, followlinks=False)
+                   for f in names if f.endswith(".jsonl")
+                   and not os.path.islink(os.path.join(d, f)) and os.path.isfile(os.path.join(d, f)))
     bad = 0
     for path in files:
         for line in path.read_text(errors="replace").splitlines():
