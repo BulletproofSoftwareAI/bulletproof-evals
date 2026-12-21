@@ -171,7 +171,7 @@ def stop_proxy(name: str, out_dir: Path | None = None) -> dict:
             code, target = parts[1], parts[3]
             host = target.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0]
             outcome = ("refused" if code.startswith("TCP_DENIED") else
-                       "ok" if code.split("/")[-1][:1] in "23" else "failed")
+                       "ok" if code.rsplit("/", 1)[-1][:1] in ("2", "3") else "failed")
             if host in allowed_names:
                 slot = seen["allow_listed"].setdefault(host, {})
                 slot[outcome] = slot.get(outcome, 0) + 1
