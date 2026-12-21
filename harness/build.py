@@ -30,6 +30,7 @@ import datetime as _dt
 import json
 import os
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -38,8 +39,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tokens as token_counter  # noqa: E402
-from w310 import (BUILDER_ENV, BUILDER_LIMITS, EGRESS_NETWORK, PRD_FILES, PROXY_CONF,  # noqa: E402
-                  PROXY_IMAGE, ROOT, docker, image_id, load_arm, remove_container, start_proxy, stop_proxy,
+from w310 import (BUILDER_ENV, BUILDER_LIMITS, DISALLOWED_TOOLS, EGRESS_NETWORK,  # noqa: E402
+                  PRD_FILES, PROXY_CONF, PROXY_IMAGE, ROOT, docker, image_id, load_arm, remove_container, start_proxy, stop_proxy,
                   utcnow)
 
 
@@ -177,7 +178,8 @@ def main() -> int:
         sys.exit(f"image {arm['image']} is not the one arms/{a.arm}.json records")
     import hashlib
     if (hashlib.sha256(PROXY_CONF.read_bytes()).hexdigest() != arm["network"]["proxy_config_sha256"]
-            or arm["network"]["proxy_image"] != PROXY_IMAGE or arm["environment"] != BUILDER_ENV):
+            or arm["network"]["proxy_image"] != PROXY_IMAGE or arm["environment"] != BUILDER_ENV
+            or arm["disallowed_tools"] != DISALLOWED_TOOLS):
         sys.exit(f"the egress proxy or builder environment differs from arms/{a.arm}.json")
     out = a.out or ROOT / "runs" / a.prd / a.arm / f"run-{a.run}"
     for sub in ("workspace", "transcripts"):
@@ -187,12 +189,17 @@ def main() -> int:
 
     name = f"w310-build-{a.prd}-{a.arm}-{a.run}-{os.urandom(3).hex()}"
     command = ["claude", "-p", arm["prompt"], "--model", arm["model"], "--effort", arm["effort"],
-               "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"]
+               "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
+               "--disallowedTools", *arm["disallowed_tools"]]
     interventions = []
     keep = False
     proxy = None
     egress = {"allowed": {}, "denied": {}}
     awake = subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
+
+    def on_term(_sig, _frame):  # a kill is handled like Ctrl-C: stop and keep the container
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, on_term)
     try:
         proxy = start_proxy(name.removeprefix("w310-build-"))
         docker(*builder_create_args(name, arm["image"]), *command)
@@ -226,7 +233,11 @@ def main() -> int:
     finally:
         awake.terminate()
         if proxy:
-            egress = stop_proxy(proxy, out)
+            try:
+                egress = stop_proxy(proxy, out)
+            except Exception as exc:  # never let this skip the builder's cleanup below
+                print(f"stopping the proxy failed: {exc}", file=sys.stderr)
+                remove_container(proxy)
         if keep:
             docker("stop", "--time", "30", name, check=False)
             print(f"run interrupted or copy-out failed: container {name} is KEPT (stopped) so "
@@ -260,7 +271,12 @@ def main() -> int:
         "login_occurrences_scrubbed": scrubbed, "scrub_skipped_large_files": too_big,
         "interventions": interventions,
     }
-    (out / "build.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    text, late = scrub(json.dumps(record, indent=2, sort_keys=True) + "\n",
+                       os.environ["CLAUDE_CODE_OAUTH_TOKEN"])
+    if late:
+        text = text.replace('"login_occurrences_scrubbed": %d' % scrubbed,
+                            '"login_occurrences_scrubbed": %d' % (scrubbed + late))
+    (out / "build.json").write_text(text)
     print(json.dumps({k: record[k] for k in ("started_at", "finished_at", "wall_clock_seconds",
                                              "claude_exit_code", "stopped_by_harness")}))
     print(json.dumps({k: counted[k] for k in ("input", "output", "cache_read", "cache_creation",

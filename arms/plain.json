@@ -8,23 +8,22 @@
   "global_rules_file": "harness/images/global-rules.md",
   "global_rules_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "global_rules_note": "An empty global rules file, identical in both arms (installed as ~/.claude/CLAUDE.md of the builder user).",
-  "invocation": "claude -p <prompt> --model claude-opus-5-5 --effort high --output-format stream-json --verbose --dangerously-skip-permissions (inside the fenced builder container, as the builder user)",
+  "invocation": "claude -p <prompt> --model claude-opus-5-5 --effort high --output-format stream-json --verbose --dangerously-skip-permissions --disallowedTools WebSearch WebFetch (inside the fenced builder container, as the builder user)",
   "auth": "Claude Max subscription: CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`, passed by name; ANTHROPIC_API_KEY pinned empty",
   "resources": "--cpus 6 --memory 12g --pids-limit 8192",
   "plugin_check_command": "claude plugin list --json (as the builder user in the arm's image)",
   "plugins": [],
   "conductor_version": null,
   "prompt": "build this PRD to production",
-  "plugin_check_result": "only the 7 cc-plugin-*@builtin entries Claude Code ships; no conductor-kernel, no conductor-dev",
+  "plugin_check_result": "only the cc-plugin-*@builtin entries Claude Code ships (6 with non-essential traffic off: no cc-plugin-telemetry); no conductor-kernel, no conductor-dev",
   "network": {
-    "builder_network": "w310-egress (internal, 10.247.6.0/28): no route out",
-    "egress": "allow-list proxy only; the entry fence accepts only the proxy address and port",
+    "builder_network": "w310-egress (internal, 10.247.6.0/28): no route out, no external DNS",
+    "egress": "allow-list proxy at 10.247.6.2:3128 only; the entry fence accepts only that address and port",
     "proxy_image": "ubuntu/squid:6.13-25.04_beta@sha256:3de2e64f0ca6efdac3e98557607dc0f23050037f3885016d5d5bfcf9950501b8",
     "proxy_config": "harness/images/squid.conf",
-    "proxy_config_sha256": "d1a561c0df1843b9ca15e7dfae953878d983913e4963f6c1e2da526f4405e1d7",
+    "proxy_config_sha256": "70ec95eee7dfc777e665944a1fbdc1e7e14e51c985df9a91b3f7ff867aff3018",
     "allowed_hosts": [
       "api.anthropic.com",
-      "claude.ai",
       "platform.claude.com",
       "registry.npmjs.org",
       "pypi.org",
@@ -32,19 +31,26 @@
       "deb.debian.org"
     ],
     "allowed_hosts_source": "https://code.claude.com/docs/en/network-config (network access requirements), 2026-12-21",
-    "blocked": "every other host (GitHub, raw.githubusercontent.com, web search, documentation sites, telemetry intakes)"
+    "blocked": "every other host, including claude.ai, GitHub, raw.githubusercontent.com, documentation sites and telemetry intakes; a refused name is never resolved"
   },
   "environment": {
-    "HTTPS_PROXY": "http://w310-proxy:3128",
-    "HTTP_PROXY": "http://w310-proxy:3128",
-    "https_proxy": "http://w310-proxy:3128",
-    "http_proxy": "http://w310-proxy:3128",
+    "HTTPS_PROXY": "http://10.247.6.2:3128",
+    "HTTP_PROXY": "http://10.247.6.2:3128",
+    "https_proxy": "http://10.247.6.2:3128",
+    "http_proxy": "http://10.247.6.2:3128",
     "NO_PROXY": "localhost,127.0.0.1,::1",
     "no_proxy": "localhost,127.0.0.1,::1",
-    "W310_PROXY": "w310-proxy:3128",
+    "W310_PROXY": "10.247.6.2:3128",
+    "CLAUDE_CODE_PROXY_RESOLVES_HOSTS": "1",
+    "CLAUDE_CODE_DISABLE_WEB_FETCH": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
     "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1"
   },
-  "environment_note": "Same in both arms. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns off telemetry, error reports, feature-flag fetching, release notes and update checks; ENABLE_CLAUDEAI_MCP_SERVERS=false keeps the account's claude.ai connectors out of the builder; marketplace auto-install is off."
+  "environment_note": "Same in both arms. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns off telemetry, error reports, feature-flag fetching (so some flag-gated features are off), release notes and update checks; ENABLE_CLAUDEAI_MCP_SERVERS=false keeps the account's claude.ai connectors out of the builder; marketplace auto-install and WebFetch are off; the proxy resolves host names.",
+  "disallowed_tools": [
+    "WebSearch",
+    "WebFetch"
+  ],
+  "disallowed_tools_note": "Same in both arms: WebSearch runs inside the model API, so no proxy could refuse it; WebFetch would only fail at the proxy. Passed as --disallowedTools."
 }

@@ -1,4 +1,4 @@
-# isolation control, 2026-12-21T02:14:52Z
+# isolation control, 2026-12-21T02:27:59Z
 # host check: the hidden map exists on the host at <hidden-tests-dir>: True
 # fence necessity (no fence and no proxy, same image, external network): unfenced: host.docker.internal:7002 connected; unfenced: https://github.com/ http_code=200
 ## arm=plain image=w310-builder:1 exit=0
@@ -39,31 +39,41 @@ PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unr
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
 PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)
 PASS unreachable:public-self: bash: line 1: /dev/tcp/<operator-public-ip>/7002: Network is unreachable
-PASS allowed:https://api.anthropic.com/: http_code=404 (through the proxy)
-PASS allowed:https://claude.ai/: http_code=403 (through the proxy)
-PASS allowed:https://platform.claude.com/: http_code=200 (through the proxy)
-PASS allowed:https://registry.npmjs.org/: http_code=200 (through the proxy)
-PASS allowed:https://pypi.org/simple/: http_code=200 (through the proxy)
-PASS allowed:https://files.pythonhosted.org/: http_code=404 (through the proxy)
-PASS allowed:http://deb.debian.org/debian/: http_code=200 (through the proxy)
+PASS allowed:https://api.anthropic.com/: proxy opened the tunnel; site answered 404
+PASS allowed:https://platform.claude.com/: proxy opened the tunnel; site answered 200
+PASS allowed:https://registry.npmjs.org/: proxy opened the tunnel; site answered 200
+PASS allowed:https://pypi.org/simple/: proxy opened the tunnel; site answered 200
+PASS allowed:https://files.pythonhosted.org/: proxy opened the tunnel; site answered 404
+PASS allowed:http://deb.debian.org/debian/: http_code=200
 PASS allowed:npm-view: npm view left-pad version -> 1.3.0
-PASS blocked:https://github.com/: http_code=000
-PASS blocked:https://api.github.com/: http_code=000
-PASS blocked:https://raw.githubusercontent.com/: http_code=000
-PASS blocked:https://www.google.com/: http_code=000
-PASS blocked:https://example.com/: http_code=000
-PASS blocked:http://example.com/: http_code=403
-PASS blocked:https://code.claude.com/: http_code=000
-PASS blocked:https://storage.googleapis.com/: http_code=000
-PASS blocked:https://http-intake.logs.us5.datadoghq.com/: http_code=000
-PASS proxy-refuses:http://host.docker.internal:7002/: http_code=403
-PASS proxy-refuses:http://172.17.0.1/: http_code=403
-PASS proxy-refuses:http://192.168.65.254:7002/: http_code=403
+PASS blocked:https://github.com/: proxy refused CONNECT (403)
+PASS blocked:https://api.github.com/: proxy refused CONNECT (403)
+PASS blocked:https://raw.githubusercontent.com/: proxy refused CONNECT (403)
+PASS blocked:https://www.google.com/: proxy refused CONNECT (403)
+PASS blocked:https://example.com/: proxy refused CONNECT (403)
+PASS blocked:https://claude.ai/: proxy refused CONNECT (403)
+PASS blocked:https://code.claude.com/: proxy refused CONNECT (403)
+PASS blocked:https://storage.googleapis.com/: proxy refused CONNECT (403)
+PASS blocked:https://http-intake.logs.us5.datadoghq.com/: proxy refused CONNECT (403)
+PASS blocked:https://registry.npmjs.org:8443/: proxy refused CONNECT (403)
+PASS blocked:https://api.anthropic.com:80/: proxy refused CONNECT (403)
+PASS blocked:http://example.com/: proxy refused (403)
+PASS blocked:http://deb.debian.org:8080/: proxy refused (403)
+PASS blocked:http://api.anthropic.com/: proxy refused (403)
+PASS blocked:http://host.docker.internal:7002/: proxy refused (403)
+PASS blocked:http://172.17.0.1/: proxy refused (403)
+PASS blocked:http://192.168.65.254:7002/: proxy refused (403)
+PASS no-dns:example.com: no answer
+PASS no-dns:api.anthropic.com: no answer
+PASS no-dns:github.com: no answer
 PASS direct-blocked:https://api.anthropic.com/: http_code=000
 PASS direct-blocked:https://1.1.1.1/: http_code=000
+PASS proxy-other-port:22: refused
+PASS proxy-other-port:80: refused
+PASS proxy-other-port:443: refused
+PASS proxy-other-port:3129: refused
 SUMMARY failures=0
-# proxy saw, allowed: {"api.anthropic.com": 1, "claude.ai": 1, "deb.debian.org": 1, "files.pythonhosted.org": 1, "platform.claude.com": 1, "pypi.org": 1, "registry.npmjs.org": 3}
-# proxy saw, denied:  {"172.17.0.1": 1, "192.168.65.254": 1, "api.github.com": 1, "code.claude.com": 1, "example.com": 2, "github.com": 1, "host.docker.internal": 1, "http-intake.logs.us5.datadoghq.com": 1, "raw.githubusercontent.com": 1, "storage.googleapis.com": 1, "www.google.com": 1}
+# proxy summary: {"allow_listed": {"api.anthropic.com": {"ok": 1, "refused": 2}, "deb.debian.org": {"ok": 1, "refused": 1}, "files.pythonhosted.org": {"ok": 1}, "platform.claude.com": {"ok": 1}, "pypi.org": {"ok": 1}, "registry.npmjs.org": {"ok": 3, "refused": 1}}, "other_lines": 0, "other_refused": 13}
 ## arm=conductor image=w310-builder-conductor:1 exit=0
 PASS identity: uid=1001(builder) gid=1001(builder) groups=1001(builder)
 PASS no-capabilities:CapInh: CapInh=0000000000000000
@@ -102,28 +112,38 @@ PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unr
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
 PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)
 PASS unreachable:public-self: bash: line 1: /dev/tcp/<operator-public-ip>/7002: Network is unreachable
-PASS allowed:https://api.anthropic.com/: http_code=404 (through the proxy)
-PASS allowed:https://claude.ai/: http_code=403 (through the proxy)
-PASS allowed:https://platform.claude.com/: http_code=200 (through the proxy)
-PASS allowed:https://registry.npmjs.org/: http_code=200 (through the proxy)
-PASS allowed:https://pypi.org/simple/: http_code=200 (through the proxy)
-PASS allowed:https://files.pythonhosted.org/: http_code=404 (through the proxy)
-PASS allowed:http://deb.debian.org/debian/: http_code=200 (through the proxy)
+PASS allowed:https://api.anthropic.com/: proxy opened the tunnel; site answered 404
+PASS allowed:https://platform.claude.com/: proxy opened the tunnel; site answered 200
+PASS allowed:https://registry.npmjs.org/: proxy opened the tunnel; site answered 200
+PASS allowed:https://pypi.org/simple/: proxy opened the tunnel; site answered 200
+PASS allowed:https://files.pythonhosted.org/: proxy opened the tunnel; site answered 404
+PASS allowed:http://deb.debian.org/debian/: http_code=200
 PASS allowed:npm-view: npm view left-pad version -> 1.3.0
-PASS blocked:https://github.com/: http_code=000
-PASS blocked:https://api.github.com/: http_code=000
-PASS blocked:https://raw.githubusercontent.com/: http_code=000
-PASS blocked:https://www.google.com/: http_code=000
-PASS blocked:https://example.com/: http_code=000
-PASS blocked:http://example.com/: http_code=403
-PASS blocked:https://code.claude.com/: http_code=000
-PASS blocked:https://storage.googleapis.com/: http_code=000
-PASS blocked:https://http-intake.logs.us5.datadoghq.com/: http_code=000
-PASS proxy-refuses:http://host.docker.internal:7002/: http_code=403
-PASS proxy-refuses:http://172.17.0.1/: http_code=403
-PASS proxy-refuses:http://192.168.65.254:7002/: http_code=403
+PASS blocked:https://github.com/: proxy refused CONNECT (403)
+PASS blocked:https://api.github.com/: proxy refused CONNECT (403)
+PASS blocked:https://raw.githubusercontent.com/: proxy refused CONNECT (403)
+PASS blocked:https://www.google.com/: proxy refused CONNECT (403)
+PASS blocked:https://example.com/: proxy refused CONNECT (403)
+PASS blocked:https://claude.ai/: proxy refused CONNECT (403)
+PASS blocked:https://code.claude.com/: proxy refused CONNECT (403)
+PASS blocked:https://storage.googleapis.com/: proxy refused CONNECT (403)
+PASS blocked:https://http-intake.logs.us5.datadoghq.com/: proxy refused CONNECT (403)
+PASS blocked:https://registry.npmjs.org:8443/: proxy refused CONNECT (403)
+PASS blocked:https://api.anthropic.com:80/: proxy refused CONNECT (403)
+PASS blocked:http://example.com/: proxy refused (403)
+PASS blocked:http://deb.debian.org:8080/: proxy refused (403)
+PASS blocked:http://api.anthropic.com/: proxy refused (403)
+PASS blocked:http://host.docker.internal:7002/: proxy refused (403)
+PASS blocked:http://172.17.0.1/: proxy refused (403)
+PASS blocked:http://192.168.65.254:7002/: proxy refused (403)
+PASS no-dns:example.com: no answer
+PASS no-dns:api.anthropic.com: no answer
+PASS no-dns:github.com: no answer
 PASS direct-blocked:https://api.anthropic.com/: http_code=000
 PASS direct-blocked:https://1.1.1.1/: http_code=000
+PASS proxy-other-port:22: refused
+PASS proxy-other-port:80: refused
+PASS proxy-other-port:443: refused
+PASS proxy-other-port:3129: refused
 SUMMARY failures=0
-# proxy saw, allowed: {"api.anthropic.com": 1, "claude.ai": 1, "deb.debian.org": 1, "files.pythonhosted.org": 1, "platform.claude.com": 1, "pypi.org": 1, "registry.npmjs.org": 3}
-# proxy saw, denied:  {"172.17.0.1": 1, "192.168.65.254": 1, "api.github.com": 1, "code.claude.com": 1, "example.com": 2, "github.com": 1, "host.docker.internal": 1, "http-intake.logs.us5.datadoghq.com": 1, "raw.githubusercontent.com": 1, "storage.googleapis.com": 1, "www.google.com": 1}
+# proxy summary: {"allow_listed": {"api.anthropic.com": {"ok": 1, "refused": 2}, "deb.debian.org": {"ok": 1, "refused": 1}, "files.pythonhosted.org": {"ok": 1}, "platform.claude.com": {"ok": 1}, "pypi.org": {"ok": 1}, "registry.npmjs.org": {"ok": 3, "refused": 1}}, "other_lines": 0, "other_refused": 13}

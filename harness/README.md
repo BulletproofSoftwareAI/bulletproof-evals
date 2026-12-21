@@ -22,20 +22,31 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 ## Known limits
 
 - **The builder reaches only Anthropic and the package registries.** Its only network
-  is the internal `w310-egress`, and its only way out is a fresh squid proxy per run
-  (`images/squid.conf`, image pinned in `w310.py`) that allows exactly
-  `api.anthropic.com`, `claude.ai`, `platform.claude.com` (the hosts Claude Code's
-  docs list for the API and a claude.ai login), `registry.npmjs.org`, `pypi.org`,
-  `files.pythonhosted.org` and `deb.debian.org`. GitHub, raw.githubusercontent.com,
-  web search, documentation sites and telemetry intakes are refused, and the proxy
-  never forwards to a private address. The entry fence accepts only the proxy's
-  address. Claude Code runs with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (no
-  telemetry, error reports or feature-flag fetches), `ENABLE_CLAUDEAI_MCP_SERVERS=false`
-  (the account's claude.ai connectors stay out) and marketplace auto-install off. Both
-  arms get the same network and environment (recorded in `arms/*.json`, checked by
-  `build.py`). Each run saves the proxy's log (git-ignored) and the hosts it allowed and
-  refused into `build.json` (`egress`). A build that needs another host fails to reach
-  it, and that is recorded, not worked around.
+  is the internal `w310-egress` (no route out, no external DNS), and its only way out is
+  a fresh squid proxy per run at a fixed address (`images/squid.conf`, image pinned in
+  `w310.py`; read-only, no capabilities, its own user). The proxy allows exactly
+  `api.anthropic.com` and `platform.claude.com` (the API and OAuth hosts in Claude
+  Code's network docs; a `setup-token` login is used only there), `registry.npmjs.org`,
+  `pypi.org`, `files.pythonhosted.org` and `deb.debian.org`, on 443 (80 for the apt
+  mirror only). Everything else is refused, including `claude.ai`, GitHub,
+  raw.githubusercontent.com, documentation sites and telemetry intakes. A refused name
+  is never looked up, so it cannot carry data out by DNS, and the proxy never connects
+  to a private address. The entry fence accepts only the proxy's address and port.
+- **No web search.** Claude Code's WebSearch runs inside the model API, so no proxy can
+  refuse it; the builder runs with `--disallowedTools WebSearch WebFetch` and
+  `CLAUDE_CODE_DISABLE_WEB_FETCH=1`.
+- **Claude Code's environment differs from a default install, the same in both arms.**
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns off telemetry, error reports and
+  feature-flag fetching (so flag-gated features are off), `ENABLE_CLAUDEAI_MCP_SERVERS=false`
+  keeps the account's claude.ai connectors out, marketplace auto-install is off, and the
+  proxy resolves host names (`CLAUDE_CODE_PROXY_RESOLVES_HOSTS=1`). The network,
+  environment and disallowed tools are recorded in `arms/*.json` and checked by
+  `build.py`. Each run saves the proxy's log (git-ignored) and a summary safe to commit
+  in `build.json` (`egress`: counts per allowed host, and only a count for anything
+  refused, since a refused name is the builder's choice and could carry data). A build
+  that needs another host fails to reach it, and that is recorded, not worked around.
+- **One run at a time.** The proxy address is fixed, so `start_proxy` refuses while
+  another `w310-proxy-*` container exists.
 - **Run records stay local until the last slot.** They are committed in slot order and
   pushed together after slot 12, so no builder can find an earlier run's record.
 - **Hard-linked build files stay root-owned while scored.** When a case tree is handed
@@ -55,6 +66,7 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | `python3 harness/controls/scorer.py --hidden DIR [--reference DIR]` | `evidence/scorer.txt` (task 8) |
 | `python3 harness/controls/supervisor-user.py --hidden DIR` | `evidence/supervisor-user.txt` (O9-2, O15-3) |
 | `python3 harness/controls/network.py` | `evidence/network.txt` (codex-2) |
+| `python3 harness/controls/egress.py` | `evidence/egress.txt` (no DNS channel through the proxy, with a negative control; Claude Code's tools and API path in both arms; the internal network alone) |
 | `python3 harness/controls/code-hardener.py` | `evidence/code-hardener.txt` (task 9) |
 | `python3 harness/controls/zap-nuclei.py --templates DIR` | `evidence/zap-nuclei.txt` (task 10) |
 | `python3 tests/test-harness.py DIR` | coverage (task 11), tokens, scanner counts, re-score (task 12) |
