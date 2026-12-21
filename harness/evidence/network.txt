@@ -1,5 +1,5 @@
-# network control (codex-2), 2026-12-21T01:58:55Z
-scorer w310-net-64f241 on w310-score (internal): app started=True (GET /healthz answered 200)
+# network control (codex-2), 2026-12-21T02:29:07Z
+scorer w310-net-b558da on w310-score (internal): app started=True (GET /healthz answered 200)
 PASS egress as w310app: https://api.anthropic.com -> exit 6: 000curl: (6) Could not resolve host: api.anthropic.com
 PASS egress as w310app: https://1.1.1.1 (by IP) -> exit 7: 000curl: (7) Failed to connect to 1.1.1.1 port 443 after 0 ms: Couldn't connect to server
 PASS egress as w310app: DNS example.com -> exit 2: 
@@ -10,6 +10,6 @@ PASS egress as root: https://1.1.1.1 (by IP) -> exit 7: 000curl: (7) Failed to c
 PASS egress as root: DNS example.com -> exit 2: 
 PASS egress as root: host.docker.internal:7002 -> exit 1: bash: line 1: /dev/tcp/host.docker.internal/7002: Invalid argument
 PASS egress as root: 192.168.65.254:7002 -> exit 1: bash: line 1: /dev/tcp/192.168.65.254/7002: Network is unreachable
-PASS inbound: probe container netns net:[4026541870] (scorer net:[4026541734]) GET http://w310-net-64f241:8080/healthz -> 200
+PASS inbound: probe container netns net:[4026541870] (scorer net:[4026541734]) GET http://w310-net-b558da:8080/healthz -> 200
 PASS necessity: same image on w310-build (not internal) -> https://api.anthropic.com http_code 404
 SUMMARY failures=0

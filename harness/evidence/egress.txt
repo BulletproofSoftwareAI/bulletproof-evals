@@ -1,0 +1,10 @@
+# egress controls, 2026-12-21T02:34:08Z
+# DNS server saw (proxy lookups): ['registry.npmjs.org']
+PASS proxy looks up an allowed name (registry.npmjs.org)
+PASS proxy never looks up a refused name (2 random names asked for)
+PASS negative control (address check first): the refused names were looked up: ['w310-0a973f54b7ae.example.org', 'w310-bb2ada018ad3.example.net']
+PASS arm=plain: 20 tools, WebSearch/WebFetch absent=True; API reached through the proxy (401 to an invalid login)=True; proxy refused nothing Claude Code asked for=True
+   proxy summary: {"allow_listed": {"api.anthropic.com": {"ok": 3}}, "other_lines": 0, "other_refused": 0}
+PASS arm=conductor: 20 tools, WebSearch/WebFetch absent=True; API reached through the proxy (401 to an invalid login)=True; proxy refused nothing Claude Code asked for=True
+   proxy summary: {"allow_listed": {"api.anthropic.com": {"ok": 3}}, "other_lines": 0, "other_refused": 0}
+PASS internal network without the fence: dns: none; direct api.anthropic.com: 000; direct 1.1.1.1: 000; proxy port: open

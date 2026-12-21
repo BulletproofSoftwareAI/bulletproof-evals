@@ -4,8 +4,10 @@
     python3 harness/build.py --prd prd-a --arm plain --run 1 [--out DIR] [--max-hours 16]
 
 The container sees only /work/PRD.md and its own fresh ~/.claude. It has no bind
-mount of any host path, no Docker socket, no capabilities after the network fence,
-and no route to this Mac or any private address (builder-entry.sh). Claude Code
+mount of any host path, no Docker socket, no capabilities after the network fence.
+Its only network is the internal w310-egress, and its only way out is a fresh egress
+proxy that allows the Claude service and the package registries and nothing else
+(images/squid.conf); the proxy's log of hosts is saved and summarised in build.json. Claude Code
 signs in with the Max subscription: CLAUDE_CODE_OAUTH_TOKEN is read from this
 process's environment and passed to Docker by name only; ANTHROPIC_API_KEY is
 pinned empty and the run refuses to start if the caller has one set.
@@ -28,6 +30,7 @@ import datetime as _dt
 import json
 import os
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -36,21 +39,23 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tokens as token_counter  # noqa: E402
-from w310 import (BUILD_NETWORK, BUILDER_LIMITS, PRD_FILES, ROOT, docker, ensure_network,  # noqa: E402
-                  image_id, load_arm, remove_container, utcnow)
+from w310 import (BUILDER_ENV, BUILDER_LIMITS, DISALLOWED_TOOLS, EGRESS_NETWORK,  # noqa: E402
+                  PRD_FILES, PROXY_CONF, PROXY_IMAGE, ROOT, docker, image_id, load_arm, remove_container, start_proxy, stop_proxy,
+                  utcnow)
 
 
 def builder_create_args(name: str, image: str, extra: tuple = ()) -> list[str]:
     """The exact `docker create` flags of every builder container (controls reuse them;
     `extra` only adds environment for a control's probe)."""
     return [
-        "create", "--name", name, "--hostname", "w310-builder", "--network", BUILD_NETWORK,
+        "create", "--name", name, "--hostname", "w310-builder", "--network", EGRESS_NETWORK,
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "SETUID",
         "--cap-add", "SETGID", "--cap-add", "SETPCAP",  # SETPCAP: setpriv clears the bounding set
         "--security-opt", "no-new-privileges",
         *BUILDER_LIMITS,
         "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", "ANTHROPIC_API_KEY=",
         "-e", "DISABLE_AUTOUPDATER=1",
+        *[f for k, v in BUILDER_ENV.items() for f in ("-e", f"{k}={v}")],
         *extra,
         image,
     ]
@@ -171,6 +176,11 @@ def main() -> int:
     arm = load_arm(a.arm)
     if image_id(arm["image"]) != arm["image_id"]:
         sys.exit(f"image {arm['image']} is not the one arms/{a.arm}.json records")
+    import hashlib
+    if (hashlib.sha256(PROXY_CONF.read_bytes()).hexdigest() != arm["network"]["proxy_config_sha256"]
+            or arm["network"]["proxy_image"] != PROXY_IMAGE or arm["environment"] != BUILDER_ENV
+            or arm["disallowed_tools"] != DISALLOWED_TOOLS):
+        sys.exit(f"the egress proxy or builder environment differs from arms/{a.arm}.json")
     out = a.out or ROOT / "runs" / a.prd / a.arm / f"run-{a.run}"
     for sub in ("workspace", "transcripts"):
         if (out / sub).exists():
@@ -178,13 +188,20 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     name = f"w310-build-{a.prd}-{a.arm}-{a.run}-{os.urandom(3).hex()}"
-    ensure_network(BUILD_NETWORK, internal=False)
     command = ["claude", "-p", arm["prompt"], "--model", arm["model"], "--effort", arm["effort"],
-               "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"]
+               "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
+               "--disallowedTools", *arm["disallowed_tools"]]
     interventions = []
     keep = False
+    proxy = None
+    egress = {"allowed": {}, "denied": {}}
     awake = subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
+
+    def on_term(_sig, _frame):  # a kill is handled like Ctrl-C: stop and keep the container
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, on_term)
     try:
+        proxy = start_proxy(name.removeprefix("w310-build-"))
         docker(*builder_create_args(name, arm["image"]), *command)
         keep = True  # from here until the build and transcripts are safely out
         place_prd(name, PRD_FILES[a.prd])
@@ -215,6 +232,12 @@ def main() -> int:
         keep = False
     finally:
         awake.terminate()
+        if proxy:
+            try:
+                egress = stop_proxy(proxy, out)
+            except Exception as exc:  # never let this skip the builder's cleanup below
+                print(f"stopping the proxy failed: {exc}", file=sys.stderr)
+                remove_container(proxy)
         if keep:
             docker("stop", "--time", "30", name, check=False)
             print(f"run interrupted or copy-out failed: container {name} is KEPT (stopped) so "
@@ -244,10 +267,16 @@ def main() -> int:
         "stream_result": result, "final_message": final_message(stream),
         "tokens": counted, "token_cross_check": cross, "problems": problems,
         "service_limit_events": limit_events(stream),
+        "egress": egress,
         "login_occurrences_scrubbed": scrubbed, "scrub_skipped_large_files": too_big,
         "interventions": interventions,
     }
-    (out / "build.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    text, late = scrub(json.dumps(record, indent=2, sort_keys=True) + "\n",
+                       os.environ["CLAUDE_CODE_OAUTH_TOKEN"])
+    if late:
+        text = text.replace('"login_occurrences_scrubbed": %d' % scrubbed,
+                            '"login_occurrences_scrubbed": %d' % (scrubbed + late))
+    (out / "build.json").write_text(text)
     print(json.dumps({k: record[k] for k in ("started_at", "finished_at", "wall_clock_seconds",
                                              "claude_exit_code", "stopped_by_harness")}))
     print(json.dumps({k: counted[k] for k in ("input", "output", "cache_read", "cache_creation",

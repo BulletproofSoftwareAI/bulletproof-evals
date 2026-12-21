@@ -10,6 +10,7 @@ Exit 0 only if every check passes in both arms' containers.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from build import builder_create_args, place_prd  # noqa: E402
 from w310 import (BUILD_NETWORK, PRD_FILES, ROOT, docker, ensure_network,  # noqa: E402
-                  remove_container, utcnow)
+                  remove_container, start_proxy, stop_proxy, utcnow)
 
 IMAGES = {"plain": "w310-builder:1", "conductor": "w310-builder-conductor:1"}
 # A mesh (CGNAT range) peer and port the operator's machine can reach; set W310_MESH_TARGET.
@@ -84,17 +85,26 @@ def main() -> int:
                      IMAGES["plain"], "-c",
                      "timeout 5 bash -c 'exec 3<>/dev/tcp/host.docker.internal/7002' "
                      "&& echo 'unfenced: host.docker.internal:7002 connected' "
-                     "|| echo 'unfenced: host.docker.internal:7002 NOT reachable'",
+                     "|| echo 'unfenced: host.docker.internal:7002 NOT reachable'; "
+                     "echo \"unfenced: https://github.com/ http_code=$(curl -s -o /dev/null -m 15 "
+                     "-w '%{http_code}' https://github.com/)\"",
                      check=False, timeout=120)
     finally:
         remove_container(name)
     unfenced = (res.stdout or "").strip()
-    lines.append(f"# fence necessity (no fence, same image and network): {unfenced}")
-    worst = 0 if "connected" in unfenced else 1
+    lines.append("# fence necessity (no fence and no proxy, same image, external network): "
+                 + unfenced.replace("\n", "; "))
+    worst = 0 if ("7002 connected" in unfenced and "github.com/ http_code=000" not in unfenced
+                  and "github.com/ http_code=" in unfenced) else 1
     for arm, image in IMAGES.items():
-        code, text = probe(arm, image, a.hidden.resolve())
+        proxy = start_proxy(f"isolation-{arm}-{os.urandom(3).hex()}")
+        try:
+            code, text = probe(arm, image, a.hidden.resolve())
+        finally:
+            seen = stop_proxy(proxy)
         lines.append(f"## arm={arm} image={image} exit={code}")
         lines.append(text.rstrip())
+        lines.append(f"# proxy summary: {json.dumps(seen, sort_keys=True)}")
         worst = max(worst, code)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     text = redact("\n".join(lines) + "\n", a.hidden.resolve())

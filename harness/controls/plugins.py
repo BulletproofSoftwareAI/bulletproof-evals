@@ -9,6 +9,7 @@ Claude Code version and global rules hash match arms/*.json.
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import sys
@@ -16,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from build import builder_create_args  # noqa: E402
-from w310 import BUILD_NETWORK, ROOT, docker, ensure_network, load_arm, remove_container, utcnow  # noqa: E402
+from w310 import ROOT, docker, load_arm, remove_container, start_proxy, stop_proxy, utcnow  # noqa: E402
 
 SCRIPT = ("claude --version; sha256sum /home/builder/.claude/CLAUDE.md; "
           "echo '--- plugin list'; claude plugin list --json; "
@@ -27,7 +28,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=ROOT / "harness/evidence/plugins.txt")
     a = ap.parse_args()
-    ensure_network(BUILD_NETWORK, internal=False)
+    proxy = start_proxy(f"plugins-{os.urandom(3).hex()}")  # the builder entry needs it
+    atexit.register(remove_container, proxy)  # also gone if a check below raises
     lines = [f"# plugin check (task 6), {utcnow()}; command: claude plugin list --json"]
     ok = True
     for arm_name in ("plain", "conductor"):
@@ -62,6 +64,7 @@ def main() -> int:
         if arm_name == "conductor":
             for pid, entries in sorted(installed.items()):
                 lines.append(f"   installed {pid}: gitCommitSha={entries[0]['gitCommitSha']}")
+    stop_proxy(proxy)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))

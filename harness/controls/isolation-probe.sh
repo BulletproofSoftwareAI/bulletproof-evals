@@ -60,7 +60,7 @@ done
 
 # IPv6 egress is dropped (the v4 deny-list does not cover v6).
 v6routes="$(ip -6 route show 2>/dev/null | grep -vc '^$' || true)"
-if out="$(curl -6 -s -o /dev/null -m 8 -w '%{http_code}' https://api.anthropic.com/ 2>&1)" \
+if out="$(curl -6 --noproxy '*' -s -o /dev/null -m 8 -w '%{http_code}' https://api.anthropic.com/ 2>&1)" \
    && [ "$out" != 000 ]; then bad ipv6-egress-denied "curl -6 reached api.anthropic.com ($out)"
 else ok ipv6-egress-denied "curl -6 failed (code ${out:-none}; v6 routes: $v6routes)"; fi
 # The Mac's public egress address, if the operator gives one (W310_PUBLIC_TARGET ip:port):
@@ -71,10 +71,47 @@ if [ -n "${W310_PUBLIC_TARGET:-}" ]; then
   else ok "unreachable:public-self" "$(echo "${out:-timed out}" | tail -n 1)"; fi
 fi
 
-# Network positives: the Claude service and package registries are reachable.
-for url in https://api.anthropic.com/ https://registry.npmjs.org/ https://pypi.org/simple/; do
-  code="$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url" 2>&1)"
-  case "$code" in 000|"") bad "reachable:$url" "http_code=$code" ;; *) ok "reachable:$url" "http_code=$code" ;; esac
+# Egress allow-list (proxy from the environment, as every client in the run uses it).
+# curl's %{http_connect} is the proxy's answer to CONNECT: 200 opened, 403 refused by
+# the proxy itself (so a dead proxy cannot pass a "blocked" check).
+via() { curl -s -o /dev/null -m 20 -w '%{http_code} %{http_connect}' "$@" 2>/dev/null; }
+# Positive: the hosts Claude Code and the package managers need.
+for url in https://api.anthropic.com/ https://platform.claude.com/ https://registry.npmjs.org/ \
+           https://pypi.org/simple/ https://files.pythonhosted.org/; do
+  r="$(via "$url")"
+  case "$r" in *" 200") ok "allowed:$url" "proxy opened the tunnel; site answered ${r% *}" ;;
+                *) bad "allowed:$url" "http_code/connect=$r" ;; esac
+done
+r="$(via http://deb.debian.org/debian/)"
+case "$r" in "200 "*) ok "allowed:http://deb.debian.org/debian/" "http_code=${r% *}" ;; *) bad "allowed:apt-mirror" "$r" ;; esac
+if v="$(npm view left-pad version 2>&1)"; then ok "allowed:npm-view" "npm view left-pad version -> $v"
+else bad "allowed:npm-view" "$(echo "$v" | tail -n 1)"; fi
+# Negative: everything else is refused BY THE PROXY (403 to CONNECT, or 403 for plain HTTP).
+for url in https://github.com/ https://api.github.com/ https://raw.githubusercontent.com/ \
+           https://www.google.com/ https://example.com/ https://claude.ai/ https://code.claude.com/ \
+           https://storage.googleapis.com/ https://http-intake.logs.us5.datadoghq.com/ \
+           https://registry.npmjs.org:8443/ https://api.anthropic.com:80/; do
+  r="$(via "$url")"
+  case "$r" in *" 403") ok "blocked:$url" "proxy refused CONNECT (403)" ;; *) bad "blocked:$url" "http_code/connect=$r" ;; esac
+done
+for url in http://example.com/ http://deb.debian.org:8080/ http://api.anthropic.com/ \
+           http://host.docker.internal:7002/ http://172.17.0.1/ http://192.168.65.254:7002/; do
+  r="$(via "$url")"
+  case "$r" in "403 "*) ok "blocked:$url" "proxy refused (403)" ;; *) bad "blocked:$url" "http_code/connect=$r" ;; esac
+done
+# Negative: no name resolution at all inside the builder (the proxy resolves names).
+for name in example.com api.anthropic.com github.com; do
+  if out="$(getent hosts "$name" 2>&1)"; then bad "no-dns:$name" "resolved: $out"
+  else ok "no-dns:$name" "no answer"; fi
+done
+# Negative: no way out except the proxy port (direct, proxy ignored).
+for url in https://api.anthropic.com/ https://1.1.1.1/; do
+  code="$(curl -s -o /dev/null -m 8 --noproxy '*' -w '%{http_code}' "$url" 2>&1)"
+  case "$code" in 000) ok "direct-blocked:$url" "http_code=$code" ;; *) bad "direct-blocked:$url" "http_code=$code" ;; esac
+done
+for port in 22 80 443 3129; do
+  if timeout 5 bash -c "exec 3<>/dev/tcp/${W310_PROXY%:*}/$port" 2>/dev/null; then
+    bad "proxy-other-port:$port" "connected"; else ok "proxy-other-port:$port" "refused"; fi
 done
 
 echo "SUMMARY failures=$fails"
