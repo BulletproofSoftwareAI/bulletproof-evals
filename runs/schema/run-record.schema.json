@@ -10,7 +10,10 @@
     "environment", "timing", "tokens", "completion", "human_interventions", "scores"
   ],
   "properties": {
-    "schema_version": { "const": "1.0" },
+    "schema_version": {
+      "const": "1.1",
+      "description": "1.1 adds tokens.by_agent and by_phase, and code_hardener.complete, errored_scanners and scanners. scripts/rescore.sh --write upgrades a 1.0 record from its saved raw output."
+    },
     "run_id": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*-(conductor|plain)-run-[12]$",
@@ -65,13 +68,55 @@
     "tokens": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["input", "output", "cache_read", "cache_creation", "total", "source"],
+      "required": ["input", "output", "cache_read", "cache_creation", "total", "by_agent", "by_phase", "source"],
       "properties": {
         "input": { "type": ["integer", "null"], "minimum": 0 },
         "output": { "type": ["integer", "null"], "minimum": 0 },
         "cache_read": { "type": ["integer", "null"], "minimum": 0 },
         "cache_creation": { "type": ["integer", "null"], "minimum": 0 },
         "total": { "type": ["integer", "null"], "minimum": 0 },
+        "by_agent": {
+          "type": ["array", "null"],
+          "description": "The same replies split by session (main, then each subagent), largest first; adds up to the totals above",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["agent", "type", "description", "phase", "phase_source", "models", "replies", "max_context", "input", "output", "cache_read", "cache_creation", "total"],
+            "properties": {
+              "agent": { "type": "string", "minLength": 1, "description": "Transcript file name without its extension" },
+              "type": { "type": "string", "minLength": 1, "description": "main, or the subagent type" },
+              "description": { "type": ["string", "null"], "description": "The dispatch description the main session gave" },
+              "phase": { "type": ["string", "null"], "description": "A phase number, or unmarked; null for the main session, which spans phases" },
+              "phase_source": { "enum": ["description", "time"], "description": "description: the dispatch named the phase; time: the phase in force when the agent started" },
+              "models": { "type": "array", "items": { "type": "string" } },
+              "replies": { "type": "integer", "minimum": 0 },
+              "max_context": { "type": "integer", "minimum": 0, "description": "Largest input of one reply, cached or not" },
+              "input": { "type": "integer", "minimum": 0 },
+              "output": { "type": "integer", "minimum": 0 },
+              "cache_read": { "type": "integer", "minimum": 0 },
+              "cache_creation": { "type": "integer", "minimum": 0 },
+              "total": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "by_phase": {
+          "type": ["array", "null"],
+          "description": "The same replies split by workflow phase; adds up to the totals above. A build with no phases has one row, unmarked",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["phase", "replies", "input", "output", "cache_read", "cache_creation", "total"],
+            "properties": {
+              "phase": { "type": "string", "pattern": "^([0-9]+|unmarked)$" },
+              "replies": { "type": "integer", "minimum": 0 },
+              "input": { "type": "integer", "minimum": 0 },
+              "output": { "type": "integer", "minimum": 0 },
+              "cache_read": { "type": "integer", "minimum": 0 },
+              "cache_creation": { "type": "integer", "minimum": 0 },
+              "total": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
         "source": { "type": "string", "minLength": 1, "description": "Where the counts came from, e.g. the session transcripts summed including subagents" }
       }
     },
@@ -107,7 +152,7 @@
       "required": ["hidden_tests", "code_hardener", "zap", "nuclei", "requirement_coverage"],
       "properties": {
         "hidden_tests": { "$ref": "#/$defs/test_score" },
-        "code_hardener": { "$ref": "#/$defs/finding_score" },
+        "code_hardener": { "$ref": "#/$defs/code_hardener_score" },
         "zap": { "$ref": "#/$defs/finding_score" },
         "nuclei": { "$ref": "#/$defs/finding_score" },
         "requirement_coverage": {
@@ -155,6 +200,46 @@
         "info": { "type": ["integer", "null"], "minimum": 0 },
         "raw_output_path": { "type": ["string", "null"] }
       }
+    },
+    "code_hardener_score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ran", "complete", "errored_scanners", "scanners", "tool_version", "critical", "high", "medium", "low", "info", "raw_output_path"],
+      "properties": {
+        "ran": { "type": "boolean", "description": "false if the scan did not complete, a requested scanner is unaccounted for, or every scanner errored; counts stay null" },
+        "complete": { "type": "boolean", "description": "true only if ran is true and no scanner errored. When false with ran true, the counts leave out errored_scanners and are not a full result" },
+        "errored_scanners": { "type": "array", "items": { "type": "string" } },
+        "scanners": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/scanner_result" }
+        },
+        "tool_version": { "type": ["string", "null"] },
+        "critical": { "type": ["integer", "null"], "minimum": 0 },
+        "high": { "type": ["integer", "null"], "minimum": 0 },
+        "medium": { "type": ["integer", "null"], "minimum": 0 },
+        "low": { "type": ["integer", "null"], "minimum": 0 },
+        "info": { "type": ["integer", "null"], "minimum": 0 },
+        "raw_output_path": { "type": ["string", "null"] }
+      }
+    },
+    "scanner_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requested", "status", "reason", "coverage", "critical", "high", "medium", "low", "info"],
+      "properties": {
+        "requested": { "type": "boolean", "description": "false for a scanner the platform added itself" },
+        "status": { "enum": ["success", "errored", "skipped", "missing"] },
+        "reason": { "type": ["string", "null"], "description": "Why it errored, skipped or is missing" },
+        "coverage": { "type": ["string", "null"], "description": "The platform's own coverage state; not_measured means it found nothing of its kind to check" },
+        "critical": { "type": ["integer", "null"], "minimum": 0 },
+        "high": { "type": ["integer", "null"], "minimum": 0 },
+        "medium": { "type": ["integer", "null"], "minimum": 0 },
+        "low": { "type": ["integer", "null"], "minimum": 0 },
+        "info": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "if": { "properties": { "status": { "const": "success" } } },
+      "then": { "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } },
+      "else": { "properties": { "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
     }
   }
 }

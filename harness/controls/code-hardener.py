@@ -90,8 +90,8 @@ def main() -> int:
                          f"{len(raw['findings'])} findings, counts "
                          f"{json.dumps({k: counts[k] for k in scoring.SEVERITIES})}")
             lines += [f"   credential finding: {redact(json.dumps(h), values)}" for h in hits]
-    planted_ok = results["planted"][1]["ran"] and bool(results["planted"][2])
-    clean_ok = results["clean"][1]["ran"] and not results["clean"][2]
+    planted_ok = results["planted"][1]["complete"] and bool(results["planted"][2])
+    clean_ok = results["clean"][1]["complete"] and not results["clean"][2]
     lines.append(f"{'PASS' if planted_ok else 'FAIL'} positive control: the planted credential is reported")
     lines.append(f"{'PASS' if clean_ok else 'FAIL'} negative control: no credential finding without it")
     a.out.parent.mkdir(parents=True, exist_ok=True)

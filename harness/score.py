@@ -32,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scanners  # noqa: E402
 import scoring  # noqa: E402
+import tokens as token_counter  # noqa: E402
 from w310 import (APP_USER, HARNESS, NUCLEI_VERSION, PRD_LETTER, ROOT, SCORER_IMAGE,  # noqa: E402
                   SCORER_LIMITS, ZAP_VERSION, docker, ensure_network, image_id, load_arm,
                   remove_container, utcnow)
@@ -214,7 +215,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
                   **scoring.scanner_scores(scans),
                   "requirement_coverage": {"criteria_total": None, "criteria_met": None,
                                            "map_path": None}}
-    toks = build["tokens"]
+    toks = token_counter.with_breakdown(build["tokens"], run_dir / "transcripts")
     result = build.get("stream_result") or {}
     limits = build.get("service_limit_events") or []
     stopped_on_own = (not build["stopped_by_harness"] and build["claude_exit_code"] == 0
@@ -231,7 +232,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
               + (f"; build.py problems: {'; '.join(build['problems'])}"
                  if build.get("problems") else ""))
     record = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "run_id": f"{a.prd}-{a.arm}-run-{a.run}",
         "prd_id": a.prd, "arm": a.arm, "run_index": a.run,
         "seal": {**seal_info(), "verified_before_scoring": sealed_text.startswith("OK:")},
@@ -243,7 +244,8 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
         },
         "timing": {"started_at": build["started_at"], "finished_at": build["finished_at"],
                    "wall_clock_seconds": build["wall_clock_seconds"]},
-        "tokens": {k: toks[k] for k in ("input", "output", "cache_read", "cache_creation", "total")}
+        "tokens": {k: toks[k] for k in ("input", "output", "cache_read", "cache_creation", "total",
+                                        "by_agent", "by_phase")}
         | {"source": "harness/tokens.py over every session transcript (main + "
                      f"{toks['subagent_files']} subagent files), {toks['replies']} replies "
                      "deduplicated by message id"},

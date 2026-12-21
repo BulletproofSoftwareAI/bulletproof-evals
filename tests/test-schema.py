@@ -29,8 +29,30 @@ def broken(mutate):
     return rec
 
 
+COUNTS = {"critical": 0, "high": 1, "medium": 0, "low": 0, "info": 0}
+NULLS = dict.fromkeys(COUNTS)
+
+
+def partial(errored_counts):
+    """A record whose bandit errored while gitleaks counted."""
+    def mutate(r):
+        r["scores"]["code_hardener"].update(
+            ran=True, complete=False, errored_scanners=["bandit"], **COUNTS, scanners={
+                "gitleaks": {"requested": True, "status": "success", "reason": None,
+                             "coverage": "measured", **COUNTS},
+                "bandit": {"requested": True, "status": "errored", "reason": "Traceback",
+                           "coverage": "not_measured", **errored_counts}})
+    return broken(mutate)
+
+
 CASES = [
     ("positive: fixture record validates", VALID, True),
+    ("positive: one scanner errored, the others counted", partial(NULLS), True),
+    ("negative: an errored scanner with zero counts", partial(dict.fromkeys(COUNTS, 0)), False),
+    ("negative: errored_scanners missing",
+     broken(lambda r: r["scores"]["code_hardener"].pop("errored_scanners")), False),
+    ("negative: per-phase tokens missing",
+     broken(lambda r: r["tokens"].pop("by_phase")), False),
     ("negative: unknown arm", broken(lambda r: r.update(arm="other")), False),
     ("negative: run_index 3", broken(lambda r: r.update(run_index=3)), False),
     ("negative: tokens block missing", broken(lambda r: r.pop("tokens")), False),

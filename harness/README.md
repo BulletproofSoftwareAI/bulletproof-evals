@@ -11,13 +11,40 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | `images/conductor.Dockerfile` | 6 | The same image plus conductor-kernel 0.2.15 and conductor-dev 1.3.2 from the BulletproofSoftwareAI marketplace at a pinned commit. |
 | `images/global-rules.md` | 6 | The global rules file of both arms (installed as the builder's `~/.claude/CLAUDE.md`). |
 | `build.py`, `run-slot.sh` | 7 | One build: PRD in, one prompt, no human; records timing, exit, final message and tokens. Signs in with the Max subscription (`claude setup-token` login from the vault, passed by name); refuses to start if `ANTHROPIC_API_KEY` is set. |
-| `tokens.py` | 7 | Token counts from the session transcripts, main and subagents, each reply counted once (method in its docstring). |
+| `tokens.py` | 7 | Token counts from the session transcripts, main and subagents, each reply counted once, split by agent and by workflow phase; both splits add up to the total (method in its docstring). |
 | `official.py` | 8 | Runs the sealed `launch.py` unchanged, as root in the scorer container, with every `start.sh` under `w310app` (O9-2, O15-3). |
 | `score.py` | 8-11 | Seal check, official hidden-test attempts (sealed rerun rule), app start, ZAP, Nuclei, Code Hardener, record. |
 | `scanners.py` | 9, 10 | Fixed scanner configuration and raw output. |
 | `scoring.py` | 8-12 | Pure functions from raw output to scores; used by `score.py` and `rescore.py` alike. |
 | `rescore.py` (`scripts/rescore.sh`) | 12 | Re-scores every record from the sealed tests and saved output, after the seal check. |
 | `controls/` | 5-10 | Positive and negative controls; their saved output is in `evidence/`. |
+
+## When one Code Hardener scanner crashes
+
+The other scanners still count, and the crashed one is marked errored (operator's
+decision, 2026-12-21; the same rule for both arms). In the record,
+`scores.code_hardener`:
+
+- `errored_scanners` names it and `complete` is `false`. The severity totals then leave
+  it out, so they are a floor, not a full result: do not compare them with a complete
+  scan without saying so.
+- `scanners` has one entry per scanner. An errored, skipped or missing scanner has `null`
+  counts, never 0, and its reason. `coverage: "not_measured"` on a scanner that finished
+  means it found nothing of its kind to check (trivy with no dependency manifest, say).
+- `requested: false` marks a scanner Code Hardener added by itself (spectral, when the
+  build has an OpenAPI file). Its findings are in the totals, as they always were.
+
+`ran` stays `false`, with no totals, if the scan did not complete, every scanner errored,
+or a requested scanner is missing or was skipped for any reason but having no files of
+its kind.
+
+Known case: bandit 1.9.4 exits with a traceback and no report when a string it quotes in
+a finding holds a lone surrogate (a `"\ud800"` escape in a test, for example), because it
+cannot encode it as UTF-8. No file of that build is then checked by bandit.
+
+A record written before this rule (`schema_version` 1.0) is upgraded from its saved raw
+output and transcripts with `scripts/rescore.sh DIR [RUNS] --write`; it is refused if the
+transcripts do not give the token totals already recorded.
 
 ## Known limits
 

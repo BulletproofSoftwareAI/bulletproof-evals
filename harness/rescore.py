@@ -2,11 +2,16 @@
 """Re-compute every score in every run record from the sealed tests and the saved raw
 scanner output (PLAN task 12). Called by scripts/rescore.sh.
 
-    python3 harness/rescore.py --hidden DIR [--runs DIR]
+    python3 harness/rescore.py --hidden DIR [--runs DIR] [--write]
 
 The seal is verified first; on any non-zero exit nothing is scored. Each record's
 `scores` block is then recomputed with harness/scoring.py, the same functions the
-scorer used, and compared field by field. Exit 0 only if every record reproduces.
+scorer used, and compared field by field. The token breakdown must add up to the
+record's totals. Exit 0 only if every record reproduces.
+
+--write replaces a record that differs with the recomputed scores and, if it has no token
+breakdown, adds one from the run's transcripts (which must give the totals already
+recorded). It is for a changed scoring rule or record format; each change is printed.
 """
 from __future__ import annotations
 
@@ -18,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scoring  # noqa: E402
+import tokens as token_counter  # noqa: E402
 from w310 import PRD_LETTER, ROOT  # noqa: E402
 
 
@@ -30,10 +36,30 @@ def diff(a, b, path=""):
     return [] if a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
 
 
+def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
+    """The record under the current format: recomputed scores, and a token breakdown."""
+    toks = record["tokens"]
+    if toks.get("total") is None:
+        parts = {"by_agent": None, "by_phase": None}
+    else:
+        saved = run_dir / "build.json"
+        known = json.loads(saved.read_text())["tokens"] if saved.exists() else toks
+        full = token_counter.with_breakdown(known, run_dir / "transcripts")
+        if any(full[k] != toks[k] for k in (*token_counter.FIELDS, "total")):
+            raise RuntimeError("the saved token count differs from the record's")
+        parts = {k: full[k] for k in ("by_agent", "by_phase")}
+    source = toks["source"]
+    return {**record, "schema_version": "1.1", "scores": again,
+            "tokens": {**{k: v for k, v in toks.items() if k != "source"}, **parts,
+                       "source": source}}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hidden", type=Path, required=True)
     ap.add_argument("--runs", type=Path, default=ROOT / "runs")
+    ap.add_argument("--write", action="store_true",
+                    help="replace differing records with the recomputed ones")
     a = ap.parse_args()
     seal = subprocess.run([str(ROOT / "scripts/verify-seal.sh"), str(a.hidden)],
                           capture_output=True, text=True)
@@ -54,6 +80,21 @@ def main() -> int:
             again = scoring.all_scores(PRD_LETTER[record["prd_id"]], path.parent / "scans",
                                        a.hidden.resolve())
         problems = diff(record["scores"], again)
+        if record["schema_version"] != "1.1":
+            problems.append(f"record format {record['schema_version']}, not 1.1 (--write upgrades it)")
+        elif record["tokens"].get("total") is not None:
+            problems += token_counter.breakdown_problems(record["tokens"])
+        if problems and a.write:
+            try:
+                new = rewrite(record, again, path.parent)
+            except RuntimeError as exc:
+                problems.append(f"not rewritten: {exc}")
+            else:
+                path.write_text(json.dumps(new, indent=2) + "\n")
+                print(f"WROTE {path.relative_to(a.runs)}")
+                for p in problems:
+                    print(f"  {p}")
+                problems = []
         # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
         # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
         # and the stream log are git-ignored and may legitimately mention the string).
@@ -70,9 +111,13 @@ def main() -> int:
                 print(f"  {p}")
         else:
             ht, cov = again["hidden_tests"], again["requirement_coverage"]
+            ch = again["code_hardener"]
+            partial = (f"; Code Hardener PARTIAL, errored and not counted: "
+                       f"{', '.join(ch['errored_scanners'])}" if ch["errored_scanners"] else "")
             print(f"OK   {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
                   f"{cov['criteria_met']}/{cov['criteria_total']}, scanners reproduced "
-                  "(scores only: tokens and completion come from build.json and are not recomputed)")
+                  "(scores only: tokens and completion come from build.json and are not recomputed)"
+                  + partial)
     print(f"{len(records)} record(s), {bad} with a difference")
     return 1 if bad else 0
 

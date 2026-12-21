@@ -5,16 +5,20 @@ Usage: python3 tests/test-harness.py <hidden-tests-dir>
 
   coverage  a known pass/fail pattern on PRD-A gives exactly the expected criteria count,
             and matches what the sealed runner's own summary rule gives
-  tokens    duplicate reply entries count once; subagent transcripts are included
+  tokens    duplicate reply entries count once; subagent transcripts are included; the
+            per-agent and per-phase parts add up to the total, and a tampered or missing
+            breakdown is reported
   scanners  ZAP riskcodes and Nuclei severities are counted as documented
   unscored  no scored attempt counts every test failed and 0 criteria met
-  ch        a Code Hardener record counts only if every requested scanner ran or had
-            nothing to scan (an errored or otherwise skipped scanner means ran: false)
+  ch        when one Code Hardener scanner errors the others still count and the errored
+            one is named with null counts, never zero; a missing scanner, a skip for any
+            reason but no files, or every scanner erroring means ran: false
   build     the login and token-shaped strings are scrubbed; service-limit events found
   arms      the two arm files differ only in arm-specific fields
   sealed    importing the sealed launcher writes no bytecode into the hidden directory
   rescore   scripts/rescore.sh reproduces the committed fixture record (exit 0); a changed
-            score is reported as a difference (exit 1); one changed byte in a hidden-test
+            score is reported as a difference (exit 1); --write upgrades a 1.0 record from
+            saved output and transcripts and refuses if the totals changed; one changed byte in a hidden-test
             file stops it before anything is scored (exit 3)
 Exit 0 only if every case passes.
 """
@@ -121,24 +125,97 @@ def unscored_case(hidden: Path):
           == (False, 0, 22, 22, 0, 19), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
 
 
+def breakdown_case():
+    """A main session that moves through two phases and two subagents, one whose dispatch
+    names its phase and one that takes the phase in force when it started."""
+    def reply(mid, at, out, content=()):
+        return {"type": "assistant", "timestamp": at, "message": {
+            "id": mid, "model": "m", "content": list(content),
+            "usage": {"input_tokens": 1, "output_tokens": out, "cache_read_input_tokens": 10,
+                      "cache_creation_input_tokens": 5}}}
+
+    def tool(name, **given):
+        return {"type": "tool_use", "name": name, "input": given}
+    with tempfile.TemporaryDirectory() as tmp:
+        subs = Path(tmp) / "-work/s1/subagents"
+        subs.mkdir(parents=True)
+        (Path(tmp) / "-work/s1.jsonl").write_text("\n".join(json.dumps(e) for e in [
+            reply("a", "2026-01-01T00:00:00Z", 1),
+            reply("b", "2026-01-01T00:01:00Z", 2, [tool("Bash", command="s['current_phase']={\"number\":1}")]),
+            reply("c", "2026-01-01T00:02:00Z", 4, [tool("Agent", description="Phase 3 builder")]),
+            reply("c", "2026-01-01T00:02:01Z", 4, [tool("Bash", command="grep current_phase x")]),
+            reply("d", "2026-01-01T00:04:00Z", 8)]) + "\n")
+        for name, desc, mid, at in (("agent-x", "Phase 3 builder", "x", "2026-01-01T00:01:30Z"),
+                                    ("agent-y", "Critic", "y", "2026-01-01T00:01:31Z")):
+            (subs / f"{name}.jsonl").write_text(json.dumps(reply(mid, at, 16)) + "\n")
+            (subs / f"{name}.meta.json").write_text(json.dumps({"agentType": "t", "description": desc}))
+        got = tokens.count(Path(tmp))
+        lost = {k: v for k, v in got.items() if k != "by_agent"}
+        again = tokens.with_breakdown(lost, Path(tmp))
+        try:
+            tokens.with_breakdown({**lost, "total": got["total"] + 1}, Path(tmp))
+            refused = False
+        except RuntimeError:
+            refused = True
+    check("breakdown: per-agent and per-phase parts add up to the total",
+          got["total"] == 6 * 16 + 47 and tokens.breakdown_problems(got) == [], str(got["total"]))
+    phases = {p["phase"]: p["output"] for p in got["by_phase"]}
+    check("breakdown: replies land in the phase in force, subagents in one phase",
+          phases == {"unmarked": 1, "1": 2 + 16, "3": 4 + 8 + 16}, json.dumps(phases))
+    agents = {a["agent"]: (a["phase"], a["phase_source"], a["total"]) for a in got["by_agent"]}
+    check("breakdown: each agent named with its phase and tokens",
+          agents == {"s1": (None, "time", 79), "agent-x": ("3", "description", 32),
+                     "agent-y": ("1", "time", 32)}, json.dumps(agents))
+    bad = json.loads(json.dumps(got))
+    bad["by_phase"][0]["output"] += 1
+    check("breakdown: a part that does not add up, or is missing, is reported",
+          len(tokens.breakdown_problems(bad)) == 1 and len(tokens.breakdown_problems(lost)) == 1)
+    check("breakdown: a count saved without one is recounted, and refused if totals differ",
+          again == got and refused)
+
+
 def ch_case():
-    req = ["gitleaks", "checkov"]
-    def rec(statuses, skipped):
-        return {"requested_scanners": req, "skipped_scanners": skipped,
-                "scan": {"status": "completed",
-                         "scannerResults": [{"scanner": k, "status": v} for k, v in statuses.items()]}}
+    def rec(statuses, skipped, findings=(), requested=("gitleaks", "bandit", "checkov")):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "code-hardener.json"
+            raw.write_text(json.dumps({
+                "tool_version": "v", "requested_scanners": list(requested), "skipped_scanners": skipped,
+                "findings": [{"scanner": s, "severity": v} for s, v in findings],
+                "scan": {"status": "completed", "scannerResults": [
+                    {"scanner": k, "status": v, **({"error": "Traceback"} if v == "error" else {})}
+                    for k, v in statuses.items()]}}))
+            return scoring.ch_counts(raw)
+
+    def nums(block):
+        return [block[s] for s in scoring.SEVERITIES]
     nofiles = [{"scanner": "checkov", "skipReason": "no_matching_files"}]
-    check("ch: success plus no-files skip counts", scoring.ch_complete(
-        rec({"gitleaks": "success", "checkov": "skipped"}, nofiles)))
-    check("ch: an errored scanner does not count", not scoring.ch_complete(
-        rec({"gitleaks": "error", "checkov": "skipped"}, nofiles)))
-    check("ch: a skip for another reason does not count", not scoring.ch_complete(
-        rec({"gitleaks": "success", "checkov": "skipped"},
-            [{"scanner": "checkov", "skipReason": "timeout"}])))
+    found = [("gitleaks", "high"), ("gitleaks", "low"), ("bandit", "medium")]
+    full = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped"}, nofiles, found)
+    check("ch: success plus no-files skip counts, and is complete",
+          full["ran"] and full.get("complete") is True and nums(full) == [0, 1, 1, 1, 0]
+          and full["errored_scanners"] == [] and nums(full["scanners"]["checkov"]) == [None] * 5)
+    part = rec({"gitleaks": "success", "bandit": "error", "checkov": "skipped"}, nofiles, found[:2])
+    check("ch: one errored scanner, the others count", part["ran"] and nums(part) == [0, 1, 0, 1, 0],
+          json.dumps(nums(part)))
+    check("ch: the errored scanner is named, with null counts and its reason, never zero",
+          part.get("complete") is False and part.get("errored_scanners") == ["bandit"]
+          and part["scanners"]["bandit"]["status"] == "errored"
+          and part["scanners"]["bandit"]["reason"] == "Traceback"
+          and nums(part["scanners"]["bandit"]) == [None] * 5)
+    none = rec({"gitleaks": "error", "bandit": "error", "checkov": "skipped"}, nofiles)
+    check("ch: every scanner errored means it did not run", not none["ran"] and nums(none) == [None] * 5)
+    late = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped"},
+               [{"scanner": "checkov", "skipReason": "timeout"}])
+    check("ch: a skip for another reason does not count", not late["ran"] and not late["complete"])
+    gone = rec({"gitleaks": "success", "bandit": "success"}, nofiles)
+    odd = rec({"gitleaks": "success", "bandit": "success", "checkov": "success"}, "dispositions unavailable")
     check("ch: a missing scanner or unreadable skip list does not count",
-          not scoring.ch_complete(rec({"gitleaks": "success"}, nofiles))
-          and not scoring.ch_complete(rec({"gitleaks": "success", "checkov": "success"},
-                                          "dispositions unavailable")))
+          not gone["ran"] and gone["scanners"]["checkov"]["status"] == "missing" and not odd["ran"])
+    extra = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "spectral": "success"},
+                nofiles, found + [("spectral", "high")])
+    check("ch: a scanner the platform added is counted and marked not requested",
+          nums(extra) == [0, 2, 1, 1, 0] and extra["scanners"]["spectral"]["requested"] is False
+          and extra["scanners"]["gitleaks"]["requested"] is True)
 
 
 def build_case():
@@ -194,6 +271,52 @@ def arms_case():
     check("arms: only arm-specific fields differ", not differ, f"also differ: {differ}")
 
 
+def write_case(hidden: Path, runs: Path, rec_path: Path):
+    """--write turns a 1.0 record with one errored scanner into a 1.1 record that
+    reproduces, keeping its token totals; it refuses if the transcripts give other totals."""
+    run_dir = rec_path.parent
+    raw_path = run_dir / "scans/code-hardener.json"
+    raw = json.loads(raw_path.read_text())
+    for r in raw["scan"]["scannerResults"]:
+        if r["scanner"] == "bandit":
+            r.update(status="error", error="Traceback")
+    raw["findings"] = [f for f in raw["findings"] if f["scanner"] != "bandit"]
+    raw_path.write_text(json.dumps(raw))
+    usage = {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3,
+             "cache_creation_input_tokens": 4}
+    (run_dir / "transcripts").mkdir()
+    (run_dir / "transcripts/s.jsonl").write_text(json.dumps(
+        {"type": "assistant", "message": {"id": "m", "model": "x", "usage": usage}}) + "\n")
+    old = {"input": 1, "output": 2, "cache_read": 3, "cache_creation": 4, "total": 10, "replies": 1}
+
+    def run(total, *flags):
+        rec = json.loads(rec_path.read_text())
+        rec["schema_version"] = "1.0"
+        rec["tokens"] = {**{k: old[k] for k in old if k != "replies"}, "total": total, "source": "s"}
+        (run_dir / "build.json").write_text(json.dumps({"tokens": {**old, "total": total}}))
+        rec_path.write_text(json.dumps(rec))
+        res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs), *flags],
+                             capture_output=True, text=True)
+        return res, json.loads(rec_path.read_text())
+    res, rec = run(10)
+    check("rescore: a 1.0 record is a difference until upgraded",
+          res.returncode == 1 and rec["schema_version"] == "1.0", f"exit {res.returncode}")
+    res, rec = run(11, "--write")
+    check("rescore --write: refused when the transcripts give another total",
+          res.returncode == 1 and "not rewritten" in res.stdout and rec["schema_version"] == "1.0",
+          f"exit {res.returncode}")
+    res, rec = run(10, "--write")
+    ch = rec["scores"]["code_hardener"]
+    check("rescore --write: upgraded with the breakdown and the errored scanner named",
+          res.returncode == 0 and rec["schema_version"] == "1.1" and rec["tokens"]["total"] == 10
+          and rec["tokens"]["by_agent"][0]["total"] == 10 and ch["ran"]
+          and ch["errored_scanners"] == ["bandit"], f"exit {res.returncode}: {res.stderr[-200:]}")
+    res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
+                         capture_output=True, text=True)
+    check("rescore: the upgraded record reproduces and says it is partial",
+          res.returncode == 0 and "errored and not counted: bandit" in res.stdout, f"exit {res.returncode}")
+
+
 def rescore_case(hidden: Path):
     runs = ROOT / "tests/fixtures/rescore-runs"
     res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
@@ -211,6 +334,7 @@ def rescore_case(hidden: Path):
                              capture_output=True, text=True)
         check("rescore: a changed score is a difference", res.returncode == 1 and "DIFF" in res.stdout,
               f"exit {res.returncode}")
+        write_case(hidden, copy, rec_path)
         bad = Path(tmp) / "hidden"
         shutil.copytree(hidden, bad)
         target = bad / "test_prd_a.py"
@@ -231,6 +355,7 @@ def main() -> int:
     hidden = Path(sys.argv[1]).resolve()
     coverage_case(hidden)
     tokens_case()
+    breakdown_case()
     scanners_case()
     unscored_case(hidden)
     ch_case()
