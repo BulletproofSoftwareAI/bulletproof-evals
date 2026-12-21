@@ -55,9 +55,13 @@ def main() -> int:
                                        a.hidden.resolve())
         problems = diff(record["scores"], again)
         # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
+        # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
+        # and the stream log are git-ignored and may legitimately mention the string).
+        committed = [path.parent / "record.json", path.parent / "build.json",
+                     *(path.parent / "scans").rglob("*")]
         problems += [f"{f.relative_to(path.parent)}: holds an sk-ant- token shape"
-                     for f in path.parent.rglob("*") if f.is_file() and not f.is_symlink()
-                     and f.stat().st_size < 64 * 1024 * 1024 and b"sk-ant-" in f.read_bytes()]
+                     for f in committed if f.is_file() and not f.is_symlink()
+                     and b"sk-ant-" in f.read_bytes()]
         rel = path.relative_to(a.runs)
         if problems:
             bad += 1

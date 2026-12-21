@@ -26,6 +26,10 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
   it cannot reach is this machine and its private networks. So the agent could send the
   login somewhere, or look for published solutions, including this repository's own
   run records once they are public. Both arms get the same fence.
+- **Hard-linked build files stay root-owned while scored.** When a case tree is handed
+  to the app user, files with more than one link are skipped (one could be a link to a
+  file outside the tree). An app that writes through a hard link (a pnpm store, say)
+  cannot write to that file.
 - **The images are the record, not the Dockerfiles.** apt packages are not pinned, so
   a rebuild months later may differ. The `image_id` in `arms/*.json` is what the runs
   used, and `build-images.sh` reports any drift.

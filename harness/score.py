@@ -97,7 +97,7 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
     """Official attempts until the sealed official_score() gives a score."""
     launch = scoring._launch(hidden)
     scans.mkdir(parents=True, exist_ok=True)
-    if any(scans.glob("hidden-tests.attempt-*")):
+    if any(scans.glob("hidden-tests.attempt-*.stdout.jsonl")):  # an attempt actually ran
         # A build is scored once. If the saved attempts already give a sealed score (a
         # later step failed), reuse them; never add attempts to an earlier run's set.
         if launch.official_score(letter, scoring.load_attempts(scans)) is not None:
@@ -227,7 +227,9 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
               f"{claims} ({a.claims_quote or 'see build.json final_message'}); app starts with "
               f"./start.sh: {started} ({meta.get('app_start_detail')})"
               + (f"; service limit events during the build: {len(limits)} (see build.json)"
-                 if limits else ""))
+                 if limits else "")
+              + (f"; build.py problems: {'; '.join(build['problems'])}"
+                 if build.get("problems") else ""))
     record = {
         "schema_version": "1.0",
         "run_id": f"{a.prd}-{a.arm}-run-{a.run}",
