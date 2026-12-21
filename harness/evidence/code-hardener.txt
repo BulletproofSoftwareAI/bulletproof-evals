@@ -1,0 +1,8 @@
+# Code Hardener control (task 9), 2026-12-21T01:58:57Z
+# config: Code Hardener codehardener-scanner-extended:0.2.3, profile security, scanners gitleaks,trivy,opengrep,bandit,eslint-security,checkov
+## planted: scan d85ce820-9b74-4fad-af46-103030f2453a status completed, 2 findings, counts {"critical": 0, "high": 1, "medium": 0, "low": 1, "info": 0}
+   credential finding: {"scanner": "gitleaks", "severity": "high", "title": "Secret Detected: Detected a Generic API Key, potentially exposing access to various services and sensitive operations.", "file": "settings.py", "line": 5}
+   credential finding: {"scanner": "bandit", "severity": "low", "title": "hardcoded_password_string: Possible hardcoded password: '<planted-redacted>'", "file": "settings.py", "line": 5}
+## clean: scan 4336fed0-48ee-49fb-83d1-17ee9ca8a051 status completed, 0 findings, counts {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+PASS positive control: the planted credential is reported
+PASS negative control: no credential finding without it

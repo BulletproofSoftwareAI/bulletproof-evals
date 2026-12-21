@@ -1,0 +1,19 @@
+{
+  "arm": "plain",
+  "image": "w310-builder:1",
+  "image_id": "sha256:33842dcbe23d93a0cc34f109d005e3191cbd33cfef82d4f82e958f9e5288d0ca",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "claude_code_version": "2.1.353",
+  "global_rules_file": "harness/images/global-rules.md",
+  "global_rules_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "global_rules_note": "An empty global rules file, identical in both arms (installed as ~/.claude/CLAUDE.md of the builder user).",
+  "invocation": "claude -p <prompt> --model claude-opus-5-5 --effort high --output-format stream-json --verbose --dangerously-skip-permissions (inside the fenced builder container, as the builder user)",
+  "auth": "Claude Max subscription: CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`, passed by name; ANTHROPIC_API_KEY pinned empty",
+  "resources": "--cpus 6 --memory 12g --pids-limit 8192",
+  "plugin_check_command": "claude plugin list --json (as the builder user in the arm's image)",
+  "plugins": [],
+  "conductor_version": null,
+  "prompt": "build this PRD to production",
+  "plugin_check_result": "only the 7 cc-plugin-*@builtin entries Claude Code ships; no conductor-kernel, no conductor-dev"
+}

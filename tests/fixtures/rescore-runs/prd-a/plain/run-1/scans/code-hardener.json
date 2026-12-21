@@ -1,0 +1,2921 @@
+{
+ "findings": [
+  {
+   "actionRequired": "Plan to fix this issue in your next sprint or release.",
+   "codeSnippet": "46 \n47 ThreadingHTTPServer((\"0.0.0.0\", int(os.environ.get(\"PORT\", \"8080\"))), H).serve_forever()\n",
+   "columnNumber": 21,
+   "createdAt": "2026-12-21 01:39:45.528758+00",
+   "cwe": "CWE-605",
+   "description": "Possible binding to all interfaces.",
+   "descriptionSimple": "Possible binding to all interfaces.",
+   "dismissedAt": null,
+   "dismissedReason": null,
+   "endColumn": null,
+   "endLine": null,
+   "filePath": "app.py",
+   "fixAvailable": true,
+   "fixDescription": "Bind to a specific interface (e.g. `127.0.0.1`) instead of `0.0.0.0`. Binding to all interfaces exposes the service to the entire network. Use `HOST` env var for configurability: `host = os.getenv(\"HOST\", \"127.0.0.1\")`.",
+   "id": "b97192af-4051-4eac-8444-b462c839fbcc",
+   "lineNumber": 47,
+   "metadata": {
+    "actionRequired": "Plan to fix this issue in your next sprint or release.",
+    "confidence": "MEDIUM",
+    "enrichment": {
+     "dataflowMatch": "no_match",
+     "exploitability": "likely",
+     "reachable": true,
+     "reachableFrom": "GET /q"
+    },
+    "lineRange": [
+     47
+    ],
+    "moreInfo": "https://bandit.readthedocs.io/en/1.9.4/plugins/b104_hardcoded_bind_all_interfaces.html",
+    "riskExplanation": "This issue presents a moderate risk. While not immediately exploitable, it should be addressed to maintain a strong security posture.",
+    "testName": "hardcoded_bind_all_interfaces"
+   },
+   "owaspCategory": "A03:2021-Injection",
+   "riskExplanation": "This issue presents a moderate risk. While not immediately exploitable, it should be addressed to maintain a strong security posture.",
+   "ruleId": "B104",
+   "scanId": "7068e590-0a17-4f7b-adba-cf30becfb499",
+   "scanner": "bandit",
+   "severity": "medium",
+   "status": "open",
+   "title": "hardcoded_bind_all_interfaces: Possible binding to all interfaces.",
+   "updatedAt": "2026-12-21 01:39:45.528758+00"
+  }
+ ],
+ "profile": "security",
+ "project_id": "6833cbd9-698a-4801-a442-0804887f721f",
+ "repository_url": "file:///host-code/bulletproof/_scan/w310/fx3-weak",
+ "requested_scanners": [
+  "gitleaks",
+  "trivy",
+  "opengrep",
+  "bandit",
+  "eslint-security",
+  "checkov"
+ ],
+ "scan": {
+  "attestation": {
+   "createdAt": "2026-12-21 01:39:45.54+00",
+   "id": "5df886aa-7b69-4f41-b7f1-fa55296217af"
+  },
+  "branch": "main",
+  "commit": "4b4f3d1d7fdc68ca434eb050cd6d2f274322fe58",
+  "completedAt": "2026-12-21 01:39:45.536232+00",
+  "coverage": {
+   "ceiling": 800,
+   "ceilingApplied": true,
+   "evaluated": true,
+   "executedCount": 5,
+   "explanation": "65 coverage gap(s); worst is tier \"core\" \u2014 llm-triage (llm_not_opted_in). Score capped at 800.",
+   "gapCount": 65,
+   "gaps": [
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "gosec",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "pmd",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "nuclei",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "zap",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "grype",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "locust",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "artillery",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "newman",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "pact",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "restler",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "keploy",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "playwright",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "backstop",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "pa11y",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "syft",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "cosign",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "opa",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "conftest",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "dockle",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "hadolint",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "toxiproxy",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "package-validator",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "stryker",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "mutmut",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "pitest",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "scancode",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "schemathesis",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "aflpp",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "deepeval",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "jest",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "pytest",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "threatmodel",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "knip",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "oxlint",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "jscpd",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "ruff",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "phpstan",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "typos",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "vale",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "libyear",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "actionlint",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "poutine",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "scorecard",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "kubeconform",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "kube-linter",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "cargo-audit",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "spectral",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "dotenv-linter",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "license-finder",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "cdxgen",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "selenium-gen",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "lychee",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "axe-core",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "c8",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "fast-check",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "hypothesis",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "sqlmap",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "dalfox",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "ffuf",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "socket",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "giskard",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "llm-threatmodel",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "not_in_profile",
+     "scanner": "llm-vuln-scan",
+     "tier": "supporting"
+    },
+    {
+     "kind": "gap",
+     "reason": "llm_not_opted_in",
+     "scanner": "llm-triage",
+     "tier": "core"
+    },
+    {
+     "kind": "gap",
+     "reason": "llm_not_opted_in",
+     "scanner": "llm-verifier",
+     "tier": "supporting"
+    }
+   ],
+   "notApplicableCount": 2,
+   "scoreBeforeCeiling": 1000,
+   "totalScanners": 72
+  },
+  "createdAt": "2026-12-21 01:39:39.795733+00",
+  "dispositionsSummary": {
+   "byStatus": {
+    "deferred": 0,
+    "false_positive": 0,
+    "fixed": 0,
+    "ignored": 0
+   },
+   "skippedScannerCount": 68,
+   "totalDismissed": 0
+  },
+  "duration": 8339,
+  "errorMessage": null,
+  "fileInventory": {
+   "breakdown": [
+    "Python: 1 files",
+    "Shell: 1 files"
+   ],
+   "extensions": [
+    ".py: 1",
+    ".sh: 1"
+   ],
+   "totalFiles": 2
+  },
+  "filesScanned": [
+   {
+    "findingsCount": 1,
+    "openActionable": 1,
+    "openFindings": 1,
+    "path": "app.py",
+    "resolvedFindings": 0,
+    "scanners": [
+     "bandit"
+    ],
+    "totalFindings": 1
+   }
+  ],
+  "findingsCount": {
+   "critical": 0,
+   "high": 0,
+   "info": 0,
+   "low": 0,
+   "medium": 1
+  },
+  "findingsSummary": [
+   {
+    "id": "b97192af-4051-4eac-8444-b462c839fbcc",
+    "scanner": "bandit",
+    "severity": "medium",
+    "status": "open",
+    "title": "hardcoded_bind_all_interfaces: Possible binding to all interfaces."
+   }
+  ],
+  "id": "7068e590-0a17-4f7b-adba-cf30becfb499",
+  "openActionable": 1,
+  "openInformational": 0,
+  "pipelineLeftOut": [
+   {
+    "count": 26,
+    "examples": [
+     ".git"
+    ],
+    "rule": "file-inventory.skip-dir-dot-git",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file under a directory named `.git`, at any depth, tracked by git or not (a tracked file there is third-party code and is not kept). Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "git's own object store and metadata, not the project's files."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-node-modules",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file under a directory named `node_modules`, at any depth, tracked by git or not (a tracked file there is third-party code and is not kept). Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Installed or vendored third-party dependencies, which can be tens of thousands of files; the dependency scanners (trivy, grype, syft) read them on their own."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-dot-venv",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file under a directory named `.venv`, at any depth, tracked by git or not (a tracked file there is third-party code and is not kept). Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Installed or vendored third-party dependencies, which can be tens of thousands of files; the dependency scanners (trivy, grype, syft) read them on their own."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-venv",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file under a directory named `venv`, at any depth, tracked by git or not (a tracked file there is third-party code and is not kept). Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Installed or vendored third-party dependencies, which can be tens of thousands of files; the dependency scanners (trivy, grype, syft) read them on their own."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-pycache",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file under a directory named `__pycache__`, at any depth, tracked by git or not (a tracked file there is third-party code and is not kept). Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Build output and caches, which a build writes and the repository does not commit."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-dot-next",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file git does not track under a directory named `.next`, at any depth (every file there when the target is not a git checkout); the files git tracks there are inventoried. Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Build output and caches, which a build writes and the repository does not commit."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-dist",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file git does not track under a directory named `dist`, at any depth (every file there when the target is not a git checkout); the files git tracks there are inventoried. Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Build output and caches, which a build writes and the repository does not commit."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-build",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file git does not track under a directory named `build`, at any depth (every file there when the target is not a git checkout); the files git tracks there are inventoried. Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Build output and caches, which a build writes and the repository does not commit."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-dot-cache",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file git does not track under a directory named `.cache`, at any depth (every file there when the target is not a git checkout); the files git tracks there are inventoried. Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Build output and caches, which a build writes and the repository does not commit."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-dot-tox",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file under a directory named `.tox`, at any depth, tracked by git or not (a tracked file there is third-party code and is not kept). Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Build output and caches, which a build writes and the repository does not commit."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.skip-dir-vendor",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/file-walk.ts DEFAULT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path */<name>/*) with the tracked-file rule of tracked-files.ts",
+    "unit": "files",
+    "what": "Every file under a directory named `vendor`, at any depth, tracked by git or not (a tracked file there is third-party code and is not kept). Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Installed or vendored third-party dependencies, which can be tens of thousands of files; the dependency scanners (trivy, grype, syft) read them on their own."
+   },
+   {
+    "count": 0,
+    "rule": "file-inventory.root-reports",
+    "scanner": "_file_inventory",
+    "source": "backend/src/services/scanners/scan-exclusions.ts ROOT_EXCLUDED_DIRS, applied by scan-target-files.ts enumerateScanTargetFiles (find -not -path <root>/<name>/*)",
+    "unit": "files",
+    "what": "Every file under `reports/` at the target root, tracked by git or not; a `reports/` directory deeper in the tree is inventoried. Left out of the file inventory (the scan's file count and coverage denominator); a scanner may still read them, see its own entry. Examples are the directories.",
+    "why": "Generated scan artifacts (an earlier scan's output), not project source."
+   },
+   {
+    "count": 0,
+    "rule": "finding-intake.in-scan-duplicate",
+    "scanner": "_finding_intake",
+    "source": "the pipeline: scan.queue.ts in-scan dedup key, and the unique index idx_findings_unique_per_scan (postgres/init.sql)",
+    "unit": "findings",
+    "what": "Findings with the same scanner, rule, title, file and line as a finding already stored for this scan; the first one is stored, the copies are not. Copies that differ only in column, snippet or description are dropped too. Examples are `<scanner> <rule> <file>:<line>`.",
+    "why": "A scanner that reports one finding twice (several rules files, several passes) would otherwise count it twice in the totals and the score."
+   }
+  ],
+  "projectId": "6833cbd9-698a-4801-a442-0804887f721f",
+  "projectName": "w310-fx3-weak",
+  "qualityLevel": "good",
+  "riskLevel": "good",
+  "scanType": "security",
+  "scannerResults": [
+   {
+    "coverageState": "measured",
+    "duration": 1041,
+    "evidence": {
+     "category": "Secrets",
+     "checksPerformed": [
+      "AWS credential detection",
+      "API key detection",
+      "Private key detection",
+      "Generic secret patterns",
+      "High-entropy string analysis",
+      "Token detection"
+     ],
+     "configuration": "Custom gitleaks.toml",
+     "displayName": "Gitleaks",
+     "filesAnalyzed": 2,
+     "leftOut": [
+      {
+       "count": 0,
+       "rule": "gitleaks.inline-allow",
+       "source": "gitleaks' own default: a line with a `gitleaks:allow` comment is not reported (counted by a second run with --ignore-gitleaks-allow)",
+       "unit": "findings",
+       "what": "secrets on lines with a `gitleaks:allow` comment: reported in this scan's dismissed findings, marked with this rule",
+       "why": "the line carries a `gitleaks:allow` comment: the repository's author marked it as not a secret"
+      },
+      {
+       "count": 0,
+       "rule": "gitleaks.allowlist-paths",
+       "source": "scanner-configs/gitleaks.toml [allowlist] paths",
+       "unit": "findings",
+       "what": "secrets in files the allowlist's path patterns set aside (test/, tests/, __tests__/, spec/, fixtures/, mocks/, *.test.* and *.spec.*, example(s)/, doc(s)/, documentation/, README.md, CHANGELOG.md, *.example, *.sample, *.template, node_modules/, vendor/ at any depth): reported in this scan's dismissed findings, marked with this rule",
+       "why": "test, example and documentation files, and vendored or dependency code, often hold made-up or third-party credentials"
+      },
+      {
+       "count": 0,
+       "rule": "gitleaks.allowlist-values",
+       "source": "scanner-configs/gitleaks.toml [allowlist] regexes",
+       "unit": "findings",
+       "what": "secrets whose value matches one of the allowlist's value patterns: reported in this scan's dismissed findings, marked with this rule",
+       "why": "the value looks like a placeholder (EXAMPLE, PLACEHOLDER, CHANGEME, a test/fake/mock key, a run of 0, x, _ or .)"
+      },
+      {
+       "count": 0,
+       "countKind": "upper-bound",
+       "rule": "gitleaks.gitleaksignore",
+       "source": "gitleaks' own default: the scan target's .gitleaksignore (no option switches it off)",
+       "unit": "fingerprints",
+       "what": "findings whose fingerprint (commit:file:rule:line) the repository's .gitleaksignore lists are not reported; the count is of the fingerprints listed, how many of them matched a secret in this scan is not counted",
+       "why": "the repository lists findings it has reviewed and accepted"
+      },
+      {
+       "count": 0,
+       "countKind": "partial",
+       "rule": "gitleaks.builtin-allowlist-paths",
+       "source": "gitleaks' own default: the global allowlist `paths` of its built-in config (kept by [extend] useDefault = true; switched off only with the built-in rules)",
+       "unit": "files",
+       "what": "files whose path matches gitleaks' built-in allowlist (gitleaks 8.30.1): their secrets are not reported, and not shown as findings. Counted in the scan's file listing of the current tree; files that exist only in earlier commits are not counted",
+       "why": "images, fonts, office documents and binaries, lock files, dependency trees (node_modules/, bower_components/, Python site-packages, vendored Go and Ruby) and build wrappers rarely hold a project's own secrets"
+      },
+      {
+       "count": null,
+       "rule": "gitleaks.builtin-allowlist-values",
+       "source": "gitleaks' own default: the global allowlist `regexes`/`stopwords` and the per-rule allowlists of its built-in config",
+       "unit": "findings",
+       "what": "secrets whose value gitleaks' built-in config allowlists (13 global value patterns such as true/false/null, a run of one letter, $VAR, ${VAR}, {{ template }}, %VAR%; 2 stopwords; and the allowlists of single built-in rules, such as an AWS key ending in EXAMPLE); not counted: gitleaks does not report them, and they cannot be switched off without the built-in rules",
+       "why": "such values are placeholders and variable references, not credentials"
+      },
+      {
+       "count": null,
+       "rule": "gitleaks.shallow-history",
+       "source": "the pipeline: `git clone --depth 1` (scan-target.ts, FULL_HISTORY_PROFILES)",
+       "unit": "commits",
+       "what": "the commits before the shallow clone's boundary: a secret an earlier commit added and a later one removed is not found; not counted: the clone does not hold those commits",
+       "why": "on every profile but deep and full a repository URL is cloned with one commit of history, which is fast and enough for the current tree; a deep or full scan clones the whole history of the branch"
+      }
+     ],
+     "methodology": "Regex-based pattern matching against 150+ secret patterns with entropy analysis. Scans current file contents and optionally git commit history. Applies allowlists and custom rules to reduce false positives. Secrets are redacted in output.",
+     "scanScope": "1 commit(s) of the checkout's git history scanned. The scan target is a shallow clone (on every profile but deep and full a repository URL is cloned with --depth 1), so commits before it were NOT read: a secret that an earlier commit added and a later one removed is not found; a deep or full scan reads the whole history of the branch; secret patterns with entropy analysis",
+     "standards": [
+      "CWE-798",
+      "CWE-259",
+      "OWASP Top 10 (A07)"
+     ]
+    },
+    "filesScanned": 2,
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "gitleaks",
+    "status": "success"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 1325,
+    "evidence": {
+     "category": "SCA",
+     "checksPerformed": [
+      "Vulnerability scanning",
+      "Misconfiguration detection",
+      "Secret detection",
+      "License compliance"
+     ],
+     "configuration": "trivy vulnerability DB baked into the image (updated 2026-12-14T13:06:27.776142387Z), not updated at scan time",
+     "displayName": "Trivy",
+     "leftOut": [
+      {
+       "count": 0,
+       "rule": "trivy.dev-dependencies",
+       "source": "trivy's own default: `pkg.include-dev-deps: false` (the scan asks with --include-dev-deps and marks what they bring)",
+       "unit": "findings",
+       "what": "vulnerabilities and licenses of development dependencies (packages trivy marks `Dev` in a lockfile): reported in this scan's dismissed findings, marked with this rule",
+       "why": "a development dependency is not shipped with the application, so its vulnerabilities and licenses do not reach users"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-allow-tests",
+       "source": "trivy's own default: built-in secret allow rule \"tests\"",
+       "unit": "findings",
+       "what": "secrets in a path that starts with `test` or has `/test`, `-test`, `_test` or `.test` in it, in any case (tests/, testing/, Test/, src/test_x.py, x_test.go, a.test.ts, __tests__/): reported in this scan's dismissed findings, marked with this rule",
+       "why": "such files mostly hold made-up, example or third-party values"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-allow-examples",
+       "source": "trivy's own default: built-in secret allow rule \"examples\"",
+       "unit": "findings",
+       "what": "secrets in a path with `example` in it, lower case (examples/, conf.example, counterexample.py): reported in this scan's dismissed findings, marked with this rule",
+       "why": "such files mostly hold made-up, example or third-party values"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-allow-vendor",
+       "source": "trivy's own default: built-in secret allow rule \"vendor\"",
+       "unit": "findings",
+       "what": "secrets in a file under a `vendor/` directory below the top level (pkg/vendor/; a top-level vendor/ is scanned): reported in this scan's dismissed findings, marked with this rule",
+       "why": "such files mostly hold made-up, example or third-party values"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-allow-usr-dirs",
+       "source": "trivy's own default: built-in secret allow rule \"usr-dirs\"",
+       "unit": "findings",
+       "what": "secrets in a file under usr/share/, usr/include/ or usr/lib/ at the top level: reported in this scan's dismissed findings, marked with this rule",
+       "why": "such files mostly hold made-up, example or third-party values"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-allow-locale-dir",
+       "source": "trivy's own default: built-in secret allow rule \"locale-dir\"",
+       "unit": "findings",
+       "what": "secrets in a file under a `locale/` or `locales/` directory below the top level: reported in this scan's dismissed findings, marked with this rule",
+       "why": "such files mostly hold made-up, example or third-party values"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-allow-markdown",
+       "source": "trivy's own default: built-in secret allow rule \"markdown\"",
+       "unit": "findings",
+       "what": "secrets in a `*.md` file (lower-case extension): reported in this scan's dismissed findings, marked with this rule",
+       "why": "such files mostly hold made-up, example or third-party values"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-allow-node.js",
+       "source": "trivy's own default: built-in secret allow rule \"node.js\"",
+       "unit": "findings",
+       "what": "secrets in a file under opt/yarn-v<version>/ at the top level: reported in this scan's dismissed findings, marked with this rule",
+       "why": "such files mostly hold made-up, example or third-party values"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-allow-python",
+       "source": "trivy's own default: built-in secret allow rule \"python\"",
+       "unit": "findings",
+       "what": "secrets in a file under usr/local/lib/python<version>/ at the top level: reported in this scan's dismissed findings, marked with this rule",
+       "why": "such files mostly hold made-up, example or third-party values"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-allow-dist-info",
+       "source": "trivy's own default: built-in secret allow rule \"dist-info\"",
+       "unit": "findings",
+       "what": "secrets in a file under a Python `*.dist-info/` directory: reported in this scan's dismissed findings, marked with this rule",
+       "why": "such files mostly hold made-up, example or third-party values"
+      },
+      {
+       "count": null,
+       "rule": "trivy.secret-skip-node-modules",
+       "source": "trivy's own default: files its secret analyzer skips (not switchable)",
+       "unit": "files",
+       "what": "files under node_modules/ at any depth are not read for secrets. Not counted: the scan's file listing never enters dependency directories (node_modules/, vendor/, .venv/, venv/, __pycache__/, .tox/), tracked or not.",
+       "why": "installed dependencies are third-party code"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-skip-lock-files",
+       "source": "trivy's own default: files its secret analyzer skips (not switchable)",
+       "unit": "files",
+       "what": "dependency lock files (go.mod, go.sum, package-lock.json, yarn.lock, Pipfile.lock, Gemfile.lock, pnpm-lock.yaml) are not read for secrets.",
+       "why": "lock files hold package hashes, which look like secrets"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.secret-skip-extensions",
+       "source": "trivy's own default: files its secret analyzer skips (not switchable)",
+       "unit": "files",
+       "what": "files with the extensions .bin .deb .doc .gif .gz .jpg .pdf .png .rpm .socket .svg .tar .zip are not read for secrets.",
+       "why": "images, archives, packages and documents are binary formats"
+      },
+      {
+       "count": null,
+       "rule": "trivy.secret-skip-binary",
+       "source": "trivy's own default: its secret analyzer skips binary files",
+       "unit": "files",
+       "what": "files trivy takes for binary are not read for secrets (measured: a file with a NUL byte before the token); not counted: trivy does not report which files it took for binary",
+       "why": "secret patterns are text patterns"
+      },
+      {
+       "count": 0,
+       "rule": "trivy.misconfig-inline-ignore",
+       "source": "trivy's own default: inline `trivy:ignore` comments (no option switches them off)",
+       "unit": "comments",
+       "what": "misconfigurations named in `trivy:ignore:<check>` comments of the target's Dockerfiles and Terraform, YAML and JSON files are not reported; the count is of the comments",
+       "why": "the repository's author marked those checks as accepted"
+      },
+      {
+       "count": 0,
+       "countKind": "partial",
+       "rule": "trivy.license-ignored",
+       "source": "scanner-configs/trivy.yaml license.ignored",
+       "unit": "packages",
+       "what": "no license finding for packages whose every license is on the ignored list (MIT, Apache-2.0, ISC, BSD-2-Clause, BSD-3-Clause, BlueOak-1.0.0, 0BSD, CC0-1.0, CC-BY-4.0, Python-2.0, MIT AND ISC, (MIT OR CC0-1.0), (MIT AND Zlib)); counted from the packages trivy listed. License files found by the full license scan with such a license are not counted",
+       "why": "permissive licenses carry no review obligation and buried the findings that do"
+      },
+      {
+       "count": null,
+       "rule": "trivy.license-confidence",
+       "source": "trivy's own default: license.confidencelevel 0.9 (the shipped config sets none)",
+       "unit": "licenses",
+       "what": "license texts that trivy's full license scan matches with a confidence below 0.9 are not reported; not counted: trivy does not report them",
+       "why": "a weak match names the wrong license"
+      }
+     ],
+     "methodology": "Scans filesystem for package manifests and lock files, matches installed packages against vulnerability databases (NVD, GitHub Advisory, vendor-specific). Also checks for misconfigurations and secrets using built-in rules.",
+     "rulesEvaluated": 4,
+     "scanScope": "Scanned 1 target(s): filesystem",
+     "standards": [
+      "CVE/NVD",
+      "OWASP Top 10 (A06)",
+      "CIS Benchmarks",
+      "NIST SP 800-53"
+     ],
+     "targetsAnalyzed": [
+      "Loose File License(s)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "trivy",
+    "status": "success"
+   },
+   {
+    "coverageState": "measured",
+    "duration": 5432,
+    "evidence": {
+     "category": "SAST",
+     "checksPerformed": [
+      "OWASP Top 10 patterns",
+      "Security audit rules",
+      "Secrets detection",
+      "Injection patterns",
+      "XSS patterns",
+      "Insecure crypto usage"
+     ],
+     "configuration": "Custom semgrep-rules.yml + default rulesets",
+     "displayName": "OpenGrep (Semgrep)",
+     "filesAnalyzed": 2,
+     "leftOut": [
+      {
+       "count": 0,
+       "rule": "opengrep.semgrepignore",
+       "source": "semgrep's own default: its built-in .semgrepignore, used when the target has none",
+       "unit": "paths",
+       "what": "paths a .semgrepignore pattern matches are not scanned (without a .semgrepignore in the target, semgrep's own default list: node_modules/, build/, dist/, vendor/, .venv/, .tox/, test/, tests/, *_test.go, *.min.js, ...); a directory semgrep prunes counts once",
+       "why": "dependencies, build output and tests are not the project's own production source"
+      },
+      {
+       "count": 0,
+       "rule": "opengrep.exclude-reports",
+       "source": "the adapter's argument --exclude=./reports (scan-exclusions.ts)",
+       "unit": "paths",
+       "what": "the top-level reports/ directory is not scanned",
+       "why": "it holds reports this product writes into the target, not source"
+      },
+      {
+       "count": 0,
+       "rule": "opengrep.max-target-bytes",
+       "source": "the adapter's argument --max-target-bytes=5000000",
+       "unit": "paths",
+       "what": "files larger than 5,000,000 bytes are not scanned",
+       "why": "very large files are mostly generated or minified and slow the scan down"
+      },
+      {
+       "count": 0,
+       "rule": "opengrep.language-scope",
+       "source": "the adapter (opengrep.ts, JS_TS_RULE_FILE_EXTENSIONS)",
+       "unit": "findings",
+       "what": "findings of javascript.* and typescript.* rules in files that are not JavaScript, TypeScript or a template embedding it: reported in this scan's dismissed findings, marked with this rule",
+       "why": "a JavaScript/TypeScript rule matched a file that is not JavaScript, TypeScript or a template embedding it (the rule is a regex the registry does not scope to file types)"
+      },
+      {
+       "count": 0,
+       "rule": "opengrep.nosemgrep",
+       "source": "semgrep's own default: `nosemgrep` comments are honoured (switched off only with --disable-nosem)",
+       "unit": "comments",
+       "what": "findings on lines with a `nosemgrep` comment are not reported; the count is of the comments in the files semgrep read",
+       "why": "the repository's author marked the line as accepted"
+      }
+     ],
+     "methodology": "Pattern-based static analysis using Semgrep rule engine with auto, security-audit, owasp-top-ten, and secrets rulesets. Matches AST patterns against known vulnerability signatures.",
+     "scanScope": "Multi-language SAST with auto, security-audit, owasp-top-ten, cwe-top-25, r2c-security-audit, and secrets rulesets",
+     "standards": [
+      "OWASP Top 10",
+      "CWE Top 25",
+      "SANS Top 25"
+     ]
+    },
+    "filesScanned": 2,
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "opengrep",
+    "status": "success"
+   },
+   {
+    "coverageState": "measured",
+    "duration": 533,
+    "evidence": {
+     "category": "SAST",
+     "checksPerformed": [
+      "SQL injection detection",
+      "Shell injection detection",
+      "Insecure hash functions",
+      "Hardcoded passwords",
+      "Unsafe deserialization",
+      "Insecure TLS/SSL",
+      "Weak crypto key sizes",
+      "Temp file security"
+     ],
+     "configuration": "Default rules (-l -i, all severities)",
+     "displayName": "Bandit",
+     "filesAnalyzed": 1,
+     "leftOut": [
+      {
+       "count": 0,
+       "countKind": "exact",
+       "rule": "bandit.exclude-dirs",
+       "source": "the adapter's argument --exclude /scan-target/node_modules,/scan-target/.venv,/scan-target/venv,/scan-target/__pycache__",
+       "unit": "directories",
+       "what": "Python files under node_modules/, .venv/, venv/, __pycache__/ at the top of the target are not analysed (the same names deeper are). The count is of those directories present in the target; the files in them are NOT counted: the scan's file listing never enters dependency directories (node_modules/, vendor/, .venv/, venv/, __pycache__/, .tox/), tracked or not",
+       "why": "installed dependencies, virtual environments and bytecode caches are not the project's own source"
+      },
+      {
+       "count": 0,
+       "rule": "bandit.nosec",
+       "source": "bandit's own default: `# nosec` comments are honoured (counted by a second run with --ignore-nosec)",
+       "unit": "findings",
+       "what": "issues on lines with a `# nosec` comment: reported in this scan's dismissed findings, marked with this rule",
+       "why": "the repository's author marked the line `# nosec` (or `# nosec <test id>`) as accepted"
+      },
+      {
+       "count": 0,
+       "rule": "bandit.b101-test-files",
+       "source": "the adapter (bandit.ts, isPythonTestFile): B101 results in tests/ or test/ directories, test_*.py, *_test.py and conftest.py",
+       "unit": "findings",
+       "what": "B101 (assert_used) results in test files (a tests/ or test/ directory, test_*.py, *_test.py, conftest.py): reported in this scan's dismissed findings, marked with this rule. B101 elsewhere is open",
+       "why": "`assert` is how pytest tests check results; B101 warns that asserts are removed under `python -O`, which is a risk in shipped code, not in tests"
+      }
+     ],
+     "methodology": "AST-based analysis of Python source code. Parses each file into an abstract syntax tree and applies security-focused test plugins (B1xx-B7xx series) with medium+ severity and confidence filtering.",
+     "rulesEvaluated": 40,
+     "scanScope": "Python SAST analysis of 1 file(s) with all severity and confidence levels",
+     "standards": [
+      "OWASP Top 10",
+      "CWE",
+      "PEP 506"
+     ]
+    },
+    "filesScanned": 1,
+    "findingsCount": 1,
+    "openActionable": 1,
+    "scanner": "bandit",
+    "status": "success"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 4,
+    "evidence": {
+     "category": "SAST",
+     "checksPerformed": [
+      "Dangerous dynamic code execution patterns",
+      "Prototype pollution patterns",
+      "Regular expression denial of service (ReDoS)",
+      "Insecure random number generation",
+      "DOM-based XSS via innerHTML/outerHTML",
+      "Open redirect vulnerabilities",
+      "Object injection via user-controlled keys",
+      "Buffer size validation",
+      "Non-literal require() calls"
+     ],
+     "displayName": "ESLint Security",
+     "methodology": "AST-based linting using eslint-plugin-security and eslint-plugin-no-unsanitized rule sets. Analyzes code patterns for known JavaScript/TypeScript security vulnerabilities.",
+     "scanScope": "JavaScript (.js, .jsx) and TypeScript (.ts, .tsx) source files",
+     "standards": [
+      "OWASP Top 10",
+      "CWE",
+      "Node.js Security Checklist"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "eslint-security",
+    "skipHint": "No JS/TS files found \u2014 ESLint Security requires a JavaScript/TypeScript project",
+    "skipReason": "no_matching_files",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 4,
+    "evidence": {
+     "category": "IaC",
+     "checksPerformed": [
+      "Dockerfile security best practices (CIS Docker Benchmark)",
+      "Terraform resource misconfigurations",
+      "Kubernetes manifest security checks",
+      "CloudFormation security validation",
+      "Docker Compose security analysis",
+      "Helm chart security checks",
+      "ARM template validation",
+      "Serverless framework checks"
+     ],
+     "displayName": "Checkov",
+     "methodology": "Graph-based static analysis of infrastructure-as-code files. Parses IaC definitions, builds resource graphs, and checks 1000+ built-in policies covering security, networking, encryption, and compliance.",
+     "scanScope": "Dockerfiles, docker-compose.yml, Terraform (.tf), Kubernetes YAML, CloudFormation templates, Helm charts",
+     "standards": [
+      "CIS Benchmarks",
+      "NIST SP 800-53",
+      "SOC 2",
+      "PCI-DSS",
+      "HIPAA"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "checkov",
+    "skipHint": "No IaC files found (Terraform, YAML, Dockerfile) \u2014 Checkov requires infrastructure-as-code files",
+    "skipReason": "no_matching_files",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "SAST",
+     "checksPerformed": [
+      "SQL injection in database queries",
+      "Command injection via exec package",
+      "Path traversal vulnerabilities",
+      "Insecure TLS configurations",
+      "Hardcoded credentials",
+      "Use of weak random number generators",
+      "Integer overflow risks",
+      "Unsafe pointer usage",
+      "File permission issues"
+     ],
+     "displayName": "Gosec",
+     "methodology": "AST-based static analysis of Go source code using gosec rules (G1xx-G6xx). Inspects function calls, variable assignments, and control flow for security anti-patterns.",
+     "scanScope": "Go source files (.go) in the project directory",
+     "standards": [
+      "OWASP Top 10",
+      "CWE",
+      "Go Security Best Practices"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "gosec",
+    "skipHint": "gosec is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "SAST",
+     "checksPerformed": [
+      "Empty catch blocks hiding errors",
+      "Unused variables and imports",
+      "Overly complex methods (cyclomatic complexity)",
+      "Resource leak detection",
+      "Security-sensitive API misuse",
+      "Code duplication (CPD)",
+      "Design issues and anti-patterns"
+     ],
+     "displayName": "PMD",
+     "methodology": "Rule-based static analysis using PMD rule sets. Parses source code AST and applies configurable rules for code quality, security, and best practices.",
+     "scanScope": "Java, JavaScript, XML, Apex, Scala, and other supported language source files",
+     "standards": [
+      "CWE",
+      "CERT Coding Standards"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "pmd",
+    "skipHint": "pmd is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "DAST",
+     "checksPerformed": [
+      "CVE-based vulnerability detection",
+      "Misconfiguration checks",
+      "Default credential testing",
+      "Exposed panel detection",
+      "Technology fingerprinting",
+      "WAF detection and bypass testing",
+      "HTTP security header analysis",
+      "SSL/TLS configuration assessment",
+      "Information disclosure checks"
+     ],
+     "displayName": "Nuclei",
+     "methodology": "Template-based scanning using YAML-defined vulnerability signatures. Sends crafted HTTP requests and analyzes responses to detect known vulnerabilities, misconfigurations, and exposures.",
+     "scanScope": "Web application endpoints, HTTP services, and network targets",
+     "standards": [
+      "OWASP Top 10",
+      "CVE Database",
+      "CWE"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "nuclei",
+    "skipHint": "nuclei is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "DAST",
+     "checksPerformed": [
+      "SQL injection (various techniques)",
+      "Cross-site scripting (reflected, stored, DOM)",
+      "Server-side request forgery (SSRF)",
+      "Remote code execution",
+      "Directory traversal",
+      "Security header analysis",
+      "Cookie security attributes",
+      "CORS misconfiguration",
+      "Authentication bypass testing"
+     ],
+     "displayName": "OWASP ZAP",
+     "methodology": "Proxy-based dynamic analysis. Spiders the application to discover endpoints, then performs passive analysis of responses and active scanning with attack payloads to detect runtime vulnerabilities.",
+     "scanScope": "Web application URLs, APIs, and HTTP endpoints",
+     "standards": [
+      "OWASP Top 10",
+      "OWASP ASVS",
+      "CWE",
+      "WASC"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "zap",
+    "skipHint": "zap is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "SCA",
+     "checksPerformed": [
+      "Known vulnerability detection (CVE database)",
+      "OS package vulnerability analysis",
+      "Application dependency vulnerability analysis",
+      "Container image layer scanning",
+      "Fixed version availability checking"
+     ],
+     "displayName": "Grype",
+     "methodology": "Generates SBOM using Syft, then matches all identified packages against vulnerability databases (NVD, GitHub Advisories, OS vendor databases). Reports CVEs with severity, fix versions, and references.",
+     "scanScope": "Package manifests, lock files, container images, and filesystem packages",
+     "standards": [
+      "CVE/NVD",
+      "OWASP Top 10 (A06)",
+      "GHSA"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "grype",
+    "skipHint": "grype is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Load Testing",
+     "checksPerformed": [
+      "Response time under load (p50, p95, p99)",
+      "Throughput measurement (requests per second)",
+      "Error rate under stress",
+      "Concurrent user capacity",
+      "Resource exhaustion detection"
+     ],
+     "displayName": "Locust",
+     "methodology": "Simulates concurrent users making HTTP requests against target endpoints. Measures response times, throughput, and error rates under configurable load patterns.",
+     "scanScope": "Web application HTTP endpoints",
+     "standards": [
+      "OWASP Performance Testing"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "locust",
+    "skipHint": "locust is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Load Testing",
+     "checksPerformed": [
+      "Response time percentiles (p50, p95, p99)",
+      "Requests per second throughput",
+      "Error rate and error distribution",
+      "Connection timeout detection",
+      "Latency degradation under load"
+     ],
+     "displayName": "Artillery",
+     "methodology": "Scenario-based load testing with configurable arrival rates and duration. Generates detailed performance reports with latency distributions and error breakdowns.",
+     "scanScope": "HTTP/HTTPS endpoints, WebSocket connections, and API endpoints",
+     "standards": [
+      "OWASP Performance Testing"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "artillery",
+    "skipHint": "artillery is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "API Testing",
+     "checksPerformed": [
+      "API endpoint response validation",
+      "Status code verification",
+      "Response schema validation",
+      "Authentication flow testing",
+      "Error handling verification"
+     ],
+     "displayName": "Newman (Postman)",
+     "methodology": "Executes Postman collections with test assertions. Validates response status codes, body content, headers, and response times against defined expectations.",
+     "scanScope": "API endpoints defined in Postman collections",
+     "standards": [
+      "OpenAPI Specification",
+      "REST API Best Practices"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "newman",
+    "skipHint": "newman is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "API Testing",
+     "checksPerformed": [
+      "API contract compliance verification",
+      "Request/response schema validation",
+      "Breaking change detection",
+      "Provider state verification",
+      "Content-type negotiation"
+     ],
+     "displayName": "Pact",
+     "methodology": "Consumer-driven contract testing that verifies API interactions match agreed-upon contracts (pacts). Replays recorded interactions against the provider to detect breaking changes.",
+     "scanScope": "API contracts between consumer and provider services",
+     "standards": [
+      "Consumer-Driven Contracts",
+      "API Versioning Standards"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "pact",
+    "skipHint": "pact is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "API Testing",
+     "checksPerformed": [
+      "API endpoint fuzzing for crashes",
+      "Invalid input handling",
+      "Authentication bypass detection",
+      "Data leakage via error messages",
+      "Resource exhaustion endpoints",
+      "Sequence-dependent vulnerability detection"
+     ],
+     "displayName": "RESTler",
+     "methodology": "Stateful API fuzzing that infers producer-consumer dependencies between API operations. Automatically generates and executes test sequences with fuzzed parameters to discover security vulnerabilities.",
+     "scanScope": "REST API endpoints defined in OpenAPI/Swagger specifications",
+     "standards": [
+      "OWASP API Security Top 10",
+      "CWE"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "restler",
+    "skipHint": "restler is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Other",
+     "checksPerformed": [
+      "Security vulnerability detection"
+     ],
+     "displayName": "keploy",
+     "methodology": "Automated security analysis of project artifacts.",
+     "scanScope": "Source code and project files",
+     "standards": [
+      "OWASP Top 10"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "keploy",
+    "skipHint": "keploy is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Browser Testing",
+     "checksPerformed": [
+      "Functional UI flow validation",
+      "Cross-browser compatibility",
+      "JavaScript error detection",
+      "Network request validation",
+      "Visual regression detection"
+     ],
+     "displayName": "Playwright",
+     "methodology": "Automated browser testing that navigates through application flows, executing user actions and asserting expected outcomes. Captures screenshots and traces for failure analysis.",
+     "scanScope": "Web application pages and user flows in Chromium, Firefox, and WebKit",
+     "standards": [
+      "WCAG",
+      "W3C Web Standards"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "playwright",
+    "skipHint": "playwright is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Visual Testing",
+     "checksPerformed": [
+      "Visual diff detection between reference and test",
+      "Responsive layout verification",
+      "CSS regression detection",
+      "Component rendering consistency"
+     ],
+     "displayName": "BackstopJS",
+     "methodology": "Captures screenshots of web pages at specified URLs and viewports, then performs pixel-level comparison against reference images to detect visual regressions.",
+     "scanScope": "Web page screenshots at configurable viewports and selectors",
+     "standards": [
+      "Visual QA Standards"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "backstop",
+    "skipHint": "backstop is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Accessibility",
+     "checksPerformed": [
+      "WCAG 2.1 Level A compliance",
+      "WCAG 2.1 Level AA compliance",
+      "Color contrast ratio validation",
+      "ARIA attribute correctness",
+      "Form label associations",
+      "Image alt text presence",
+      "Keyboard navigation support",
+      "Heading hierarchy validation"
+     ],
+     "displayName": "Pa11y",
+     "methodology": "Automated accessibility auditing using HTML_CodeSniffer or axe-core. Loads pages in a headless browser and checks against WCAG 2.1 guidelines, reporting violations by severity level.",
+     "scanScope": "Web page HTML rendered in headless browser",
+     "standards": [
+      "WCAG 2.1",
+      "Section 508",
+      "ADA Compliance"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "pa11y",
+    "skipHint": "pa11y is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "SBOM",
+     "checksPerformed": [
+      "Package identification and cataloging",
+      "Dependency tree resolution",
+      "License identification",
+      "Package version enumeration",
+      "Multi-ecosystem package discovery"
+     ],
+     "displayName": "Syft",
+     "methodology": "Catalogs software packages by parsing package manifests, lock files, and installed package databases. Generates standardized SBOM in CycloneDX or SPDX format for supply chain visibility.",
+     "scanScope": "Container images, filesystems, and archives. Detects packages across npm, pip, gem, cargo, go modules, Maven, NuGet, and more.",
+     "standards": [
+      "NTIA SBOM Minimum Elements",
+      "CycloneDX",
+      "SPDX",
+      "Executive Order 14028"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "syft",
+    "skipHint": "syft is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Supply Chain",
+     "checksPerformed": [
+      "Container image signature verification",
+      "Keyless signing via OIDC",
+      "Transparency log recording (Rekor)",
+      "Certificate-based identity verification",
+      "Image digest validation"
+     ],
+     "displayName": "Cosign (Sigstore)",
+     "methodology": "Signs container images using Sigstore keyless signing (backed by Fulcio CA and Rekor transparency log) or traditional key pairs. Verifies signatures against trust policies.",
+     "scanScope": "Container images in OCI registries",
+     "standards": [
+      "Sigstore",
+      "SLSA",
+      "TUF",
+      "Executive Order 14028"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "cosign",
+    "skipHint": "cosign is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Policy",
+     "checksPerformed": [
+      "Custom security policy assessment",
+      "Resource configuration validation",
+      "Access control policy checks",
+      "Compliance rule enforcement"
+     ],
+     "displayName": "Open Policy Agent",
+     "methodology": "Assesses structured data against declarative Rego policies. Policies define allow/deny rules that can enforce security, compliance, and operational requirements.",
+     "scanScope": "Rego policy files (.rego) and data files against structured input",
+     "standards": [
+      "Custom Policy Frameworks",
+      "NIST SP 800-53"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "opa",
+    "skipHint": "opa is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Policy",
+     "checksPerformed": [
+      "Configuration file policy compliance",
+      "YAML/JSON/HCL policy validation",
+      "Dockerfile policy enforcement",
+      "Kubernetes manifest policy checks"
+     ],
+     "displayName": "Conftest",
+     "methodology": "Tests structured configuration files against Rego policies using OPA engine. Enables organization-specific policy enforcement for infrastructure and application configurations.",
+     "scanScope": "Structured configuration files (YAML, JSON, HCL, Dockerfile, etc.) in the policy/ directory",
+     "standards": [
+      "Custom Policy Frameworks",
+      "CIS Benchmarks"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "conftest",
+    "skipHint": "conftest is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Container",
+     "checksPerformed": [
+      "CIS Docker Benchmark compliance",
+      "Container user privilege checks",
+      "HEALTHCHECK instruction presence",
+      "Content trust verification",
+      "Sensitive file detection in images",
+      "Package manager cache cleanup",
+      "Multi-stage build best practices"
+     ],
+     "displayName": "Dockle",
+     "methodology": "Inspects container image layers and metadata against CIS Docker Benchmark best practices. Checks for security issues including running as root, missing health checks, and sensitive file exposure.",
+     "scanScope": "Container images (Docker, OCI format)",
+     "standards": [
+      "CIS Docker Benchmark",
+      "Docker Security Best Practices"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "dockle",
+    "skipHint": "dockle is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Other",
+     "checksPerformed": [
+      "Security vulnerability detection"
+     ],
+     "displayName": "hadolint",
+     "methodology": "Automated security analysis of project artifacts.",
+     "scanScope": "Source code and project files",
+     "standards": [
+      "OWASP Top 10"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "hadolint",
+    "skipHint": "hadolint is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Chaos Testing",
+     "checksPerformed": [
+      "Hardcoded service addresses",
+      "Missing chaos testing for critical dependencies",
+      "Configuration portability issues"
+     ],
+     "displayName": "Toxiproxy",
+     "methodology": "Analyzes Toxiproxy configuration for hardcoded hostnames, missing resilience test coverage for database and service dependencies, and configuration portability issues.",
+     "scanScope": "Toxiproxy configuration files and docker-compose definitions",
+     "standards": [
+      "Netflix Chaos Engineering Principles",
+      "OWASP Resilience Testing"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "toxiproxy",
+    "skipHint": "toxiproxy is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "AI Code Quality",
+     "checksPerformed": [
+      "npm registry existence validation",
+      "PyPI registry existence validation",
+      "Go module proxy existence validation",
+      "Slopsquatting attack vector detection",
+      "Hallucinated dependency identification"
+     ],
+     "displayName": "Package Validator",
+     "methodology": "Parses dependency manifests and validates each package exists in its respective registry (npm, PyPI, Go proxy) via HTTP HEAD requests. Non-existent packages are flagged as hallucinated \u2014 a common AI code generation artifact that creates supply chain attack vectors.",
+     "scanScope": "Dependency files (package.json, requirements.txt, go.mod) validated against package registries",
+     "standards": [
+      "CWE-829",
+      "OWASP A08:2021",
+      "SLSA Supply Chain Security"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "package-validator",
+    "skipHint": "package-validator is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "AI Code Quality",
+     "checksPerformed": [
+      "Code mutation generation (arithmetic, logical, string, conditional)",
+      "Test suite mutation detection rate",
+      "Survived mutant identification per file",
+      "Mutation score calculation",
+      "Test quality gap detection"
+     ],
+     "displayName": "Stryker Mutator",
+     "methodology": "Introduces code mutations (changing operators, removing statements, altering conditions) and runs the test suite against each mutation. Survived mutations indicate test quality gaps where code changes go undetected.",
+     "scanScope": "JavaScript and TypeScript source files with associated test suites",
+     "standards": [
+      "IEEE 1008",
+      "ISO/IEC 29119 (Software Testing)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "stryker",
+    "skipHint": "stryker is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "AI Code Quality",
+     "checksPerformed": [
+      "Python source code mutation generation",
+      "Test suite mutation detection rate",
+      "Survived mutant identification",
+      "Mutation score calculation",
+      "Test assertion quality validation"
+     ],
+     "displayName": "mutmut",
+     "methodology": "Mutates Python source code (changing operators, constants, return values) and runs the test suite. Survived mutations reveal weak test assertions that fail to catch logic changes \u2014 common in AI-generated tests that achieve high coverage but low mutation scores.",
+     "scanScope": "Python source files (.py) with associated pytest/unittest test suites",
+     "standards": [
+      "IEEE 1008",
+      "ISO/IEC 29119 (Software Testing)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "mutmut",
+    "skipHint": "mutmut is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "AI Code Quality",
+     "checksPerformed": [
+      "Java bytecode mutation generation",
+      "Test suite mutation kill rate",
+      "Survived mutant identification per class/method",
+      "Mutation score calculation",
+      "No-coverage mutant detection"
+     ],
+     "displayName": "PIT (Pitest)",
+     "methodology": "Generates bytecode-level mutations in Java classes and runs the test suite to determine which mutations are detected (killed) vs undetected (survived). Reports mutation scores per class to identify undertested code.",
+     "scanScope": "Java source files with JUnit/TestNG test suites, built via Maven or Gradle",
+     "standards": [
+      "IEEE 1008",
+      "ISO/IEC 29119 (Software Testing)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "pitest",
+    "skipHint": "pitest is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "AI Code Quality",
+     "checksPerformed": [
+      "GPL/AGPL license pattern detection in source code",
+      "LGPL license pattern detection",
+      "SSPL/EUPL/CPAL copyleft detection",
+      "License confidence scoring",
+      "AI-generated code license contamination assessment"
+     ],
+     "displayName": "ScanCode Toolkit",
+     "methodology": "Uses ScanCode Toolkit to perform snippet-level license detection across source files. Matches code patterns against a database of known licensed code with confidence scoring. Flags copyleft licenses (GPL, AGPL, LGPL, SSPL) that could contaminate proprietary codebases \u2014 a risk amplified by AI code generation.",
+     "scanScope": "All source files scanned for embedded license patterns and code snippets matching known licensed code",
+     "standards": [
+      "SPDX License List",
+      "OSI Approved Licenses",
+      "SBOM Requirements"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "scancode",
+    "skipHint": "scancode is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "AI Code Quality",
+     "checksPerformed": [
+      "OpenAPI/Swagger schema validation",
+      "Endpoint fuzz testing via property-based generation",
+      "Server error detection (5xx responses)",
+      "Input validation bypass testing",
+      "Security definition completeness check"
+     ],
+     "displayName": "Schemathesis",
+     "methodology": "Validates OpenAPI specifications for correctness and uses property-based testing (Hypothesis) to generate API requests that explore edge cases. Detects schema violations, unhandled server errors, and missing security definitions \u2014 common issues in AI-generated API specs.",
+     "scanScope": "OpenAPI/Swagger specification files and their defined API endpoints",
+     "standards": [
+      "OpenAPI 3.x Specification",
+      "OWASP API Security Top 10",
+      "CWE-20"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "schemathesis",
+    "skipHint": "schemathesis is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "AI Code Quality",
+     "checksPerformed": [
+      "Coverage-guided fuzz testing",
+      "Crash detection (buffer overflow, use-after-free, null deref)",
+      "Hang detection (infinite loops, deadlocks)",
+      "Input corpus generation and evolution",
+      "Memory safety violation discovery"
+     ],
+     "displayName": "AFL++",
+     "methodology": "Compiles C/C++ projects with AFL++ instrumentation (or uses QEMU mode for uninstrumented binaries) and runs coverage-guided fuzzing to discover crash-inducing inputs. Crashes indicate memory safety vulnerabilities common in AI-generated C/C++ code.",
+     "scanScope": "C/C++ compiled binaries built from Makefile or CMake projects",
+     "standards": [
+      "CWE-120",
+      "CWE-416",
+      "CWE-476",
+      "CWE-835",
+      "CERT C Coding Standard"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "aflpp",
+    "skipHint": "aflpp is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Other",
+     "checksPerformed": [
+      "Security vulnerability detection"
+     ],
+     "displayName": "deepeval",
+     "methodology": "Automated security analysis of project artifacts.",
+     "scanScope": "Source code and project files",
+     "standards": [
+      "OWASP Top 10"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "deepeval",
+    "skipHint": "deepeval is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Test Runners",
+     "checksPerformed": [
+      "Jest test suite execution",
+      "Test failure detection and reporting",
+      "Suite-level error detection (syntax, import failures)",
+      "Statement coverage analysis",
+      "Test pass rate calculation"
+     ],
+     "displayName": "Jest",
+     "methodology": "Executes the full Jest test suite with coverage collection. Reports test failures and suite errors as findings. Coverage data informs the quality score bonus system.",
+     "scanScope": "JavaScript and TypeScript test files (*.test.ts, *.test.js, *.spec.ts, *.spec.js)",
+     "standards": [
+      "IEEE 1008",
+      "ISO/IEC 29119 (Software Testing)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "jest",
+    "skipHint": "jest is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Test Runners",
+     "checksPerformed": [
+      "pytest test execution",
+      "Test failure and error detection",
+      "Collection error detection (syntax, import failures)",
+      "Statement coverage analysis via pytest-cov",
+      "Test pass rate calculation"
+     ],
+     "displayName": "pytest",
+     "methodology": "Executes the full pytest test suite with coverage collection via pytest-cov. Reports test failures, errors, and collection problems as findings. Coverage data informs the quality score bonus system.",
+     "scanScope": "Python test files (test_*.py, *_test.py) with associated source code",
+     "standards": [
+      "IEEE 1008",
+      "ISO/IEC 29119 (Software Testing)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "pytest",
+    "skipHint": "pytest is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Other",
+     "checksPerformed": [
+      "Security vulnerability detection"
+     ],
+     "displayName": "threatmodel",
+     "methodology": "Automated security analysis of project artifacts.",
+     "scanScope": "Source code and project files",
+     "standards": [
+      "OWASP Top 10"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "threatmodel",
+    "skipHint": "threatmodel is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Code Quality",
+     "checksPerformed": [
+      "Unused file detection",
+      "Unused dependency detection",
+      "Unlisted dependency detection",
+      "Unused export detection"
+     ],
+     "displayName": "Knip",
+     "methodology": "Analyzes the dependency graph of JS/TS projects to find unused files, exports, dependencies, and types. Identifies dead code that increases maintenance burden and attack surface.",
+     "scanScope": "JavaScript/TypeScript project files, package.json dependencies",
+     "standards": [
+      "CWE-1164",
+      "OWASP A06:2021"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "knip",
+    "skipHint": "knip is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Code Quality",
+     "checksPerformed": [
+      "Code correctness checks",
+      "Suspicious code detection",
+      "Performance anti-patterns",
+      "Import/export validation"
+     ],
+     "displayName": "Oxlint",
+     "methodology": "Rust-based linter that performs AST analysis of JS/TS files at high speed. Detects correctness issues, suspicious patterns, and performance anti-patterns.",
+     "scanScope": "JavaScript (.js, .jsx) and TypeScript (.ts, .tsx) source files",
+     "standards": [
+      "CWE",
+      "ESLint Core Rules"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "oxlint",
+    "skipHint": "oxlint is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Code Quality",
+     "checksPerformed": [
+      "Cross-file duplicate detection",
+      "Code clone identification",
+      "Duplication percentage calculation"
+     ],
+     "displayName": "jscpd",
+     "methodology": "Token-based analysis to detect copy-pasted code blocks across files and languages. Reports duplication percentage and identifies specific cloned regions.",
+     "scanScope": "All source files across supported languages",
+     "standards": [
+      "ISO/IEC 25010 (Maintainability)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "jscpd",
+    "skipHint": "jscpd is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Code Quality",
+     "checksPerformed": [
+      "Pyflakes error detection",
+      "Pycodestyle violations",
+      "flake8-bandit security checks",
+      "isort import ordering",
+      "pep8-naming",
+      "pyupgrade modernization",
+      "flake8-bugbear"
+     ],
+     "displayName": "Ruff",
+     "methodology": "Rust-based Python linter implementing 800+ rules from flake8, pylint, isort, and others. 10-100x faster than traditional Python linters.",
+     "scanScope": "Python source files (.py)",
+     "standards": [
+      "PEP 8",
+      "PEP 257",
+      "CWE",
+      "OWASP Top 10"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "ruff",
+    "skipHint": "ruff is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "SAST",
+     "checksPerformed": [
+      "Type checking",
+      "Dead code detection",
+      "Undefined variable access",
+      "Missing return types",
+      "Unreachable code"
+     ],
+     "displayName": "PHPStan",
+     "methodology": "Static analysis of PHP code using type inference and control flow analysis. Detects bugs, type errors, and unreachable code at configurable strictness levels.",
+     "scanScope": "PHP source files (.php)",
+     "standards": [
+      "CWE",
+      "PHP-FIG PSR Standards"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "phpstan",
+    "skipHint": "phpstan is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Code Quality",
+     "checksPerformed": [
+      "Identifier spell checking",
+      "String literal spell checking",
+      "Comment spell checking",
+      "Filename spell checking"
+     ],
+     "displayName": "typos",
+     "methodology": "Fast, low-false-positive spell checker designed for source code. Checks identifiers, strings, and comments against a curated dictionary.",
+     "scanScope": "All text files in the project",
+     "standards": [
+      "ISO/IEC 25010 (Maintainability)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "typos",
+    "skipHint": "typos is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Code Quality",
+     "checksPerformed": [
+      "Spelling validation",
+      "Grammar checking",
+      "Style guide enforcement",
+      "Readability scoring"
+     ],
+     "displayName": "Vale",
+     "methodology": "Rule-based prose linting using configurable style guides. Checks documentation for spelling, grammar, consistency, and readability.",
+     "scanScope": "Markdown (.md), reStructuredText (.rst), AsciiDoc (.adoc) files",
+     "standards": [
+      "Technical Writing Best Practices"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "vale",
+    "skipHint": "vale is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "SCA",
+     "checksPerformed": [
+      "npm dependency version gap analysis",
+      "pip dependency version gap analysis",
+      "Major version behind detection"
+     ],
+     "displayName": "Libyear",
+     "methodology": "Checks installed dependency versions against latest available versions. Flags packages that are multiple major versions behind, indicating increased risk of missing security patches.",
+     "scanScope": "package.json, requirements.txt, pyproject.toml dependencies",
+     "standards": [
+      "CWE-1104",
+      "OWASP A06:2021"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "libyear",
+    "skipHint": "libyear is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "CI/CD Security",
+     "checksPerformed": [
+      "Workflow syntax validation",
+      "Action version pinning checks",
+      "Shell script validation",
+      "Expression type checking",
+      "Permissions analysis"
+     ],
+     "displayName": "actionlint",
+     "methodology": "Static analysis of GitHub Actions workflow files. Validates syntax, checks for unpinned action versions, analyzes shell scripts for errors, and verifies expression types.",
+     "scanScope": ".github/workflows/*.yml files",
+     "standards": [
+      "GitHub Actions Security Best Practices",
+      "CWE-78"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "actionlint",
+    "skipHint": "actionlint is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "CI/CD Security",
+     "checksPerformed": [
+      "Pipeline injection detection",
+      "Untrusted code execution",
+      "Secret exposure in logs",
+      "Excessive permissions",
+      "Unpinned dependencies",
+      "Debug mode detection"
+     ],
+     "displayName": "Poutine",
+     "methodology": "Analyzes CI/CD pipeline definitions for security misconfigurations, injection vulnerabilities, and excessive permissions that could lead to supply chain attacks.",
+     "scanScope": "GitHub Actions, GitLab CI, Azure Pipelines configuration files",
+     "standards": [
+      "OWASP CI/CD Top 10",
+      "CWE-78",
+      "SLSA"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "poutine",
+    "skipHint": "poutine is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Supply Chain",
+     "checksPerformed": [
+      "Branch protection analysis",
+      "Code review policy",
+      "Dependency update tooling",
+      "Fuzzing coverage",
+      "License detection",
+      "Pinned dependencies",
+      "SAST usage",
+      "Security policy",
+      "Signed releases",
+      "Token permissions",
+      "Vulnerability disclosure"
+     ],
+     "displayName": "OpenSSF Scorecard",
+     "methodology": "Evaluates open-source project security practices against 18 checks defined by the OpenSSF. Each check scores 0-10 based on automated analysis of repository metadata, CI configuration, and security tooling.",
+     "scanScope": "Repository-level security practices and configurations",
+     "standards": [
+      "OpenSSF Scorecard",
+      "SLSA",
+      "NIST SSDF"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "scorecard",
+    "skipHint": "scorecard is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "IaC",
+     "checksPerformed": [
+      "K8s API schema validation",
+      "Resource definition correctness",
+      "API version compatibility"
+     ],
+     "displayName": "Kubeconform",
+     "methodology": "Validates Kubernetes manifests against official API schemas. Detects invalid resource definitions, incorrect field types, and deprecated API versions.",
+     "scanScope": "Kubernetes YAML manifests",
+     "standards": [
+      "Kubernetes API Specification",
+      "CIS Kubernetes Benchmark"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "kubeconform",
+    "skipHint": "kubeconform is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "IaC",
+     "checksPerformed": [
+      "Container privilege escalation checks",
+      "Resource limit enforcement",
+      "Security context validation",
+      "Network policy assessment",
+      "Pod security standards"
+     ],
+     "displayName": "KubeLinter",
+     "methodology": "Analyzes Kubernetes manifests for security misconfigurations, missing resource limits, and privilege escalation risks. Checks against security best practices.",
+     "scanScope": "Kubernetes YAML manifests and Helm charts",
+     "standards": [
+      "CIS Kubernetes Benchmark",
+      "NSA Kubernetes Hardening Guide",
+      "Pod Security Standards"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "kube-linter",
+    "skipHint": "kube-linter is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "SCA",
+     "checksPerformed": [
+      "RustSec advisory database lookup",
+      "Cargo.lock vulnerability scanning",
+      "Yanked crate detection"
+     ],
+     "displayName": "cargo-audit",
+     "methodology": "Audits Rust dependencies against the RustSec Advisory Database. Identifies known vulnerabilities, yanked crates, and provides CVSS scores and fix recommendations.",
+     "scanScope": "Rust Cargo.lock dependency files",
+     "standards": [
+      "RustSec Advisory Database",
+      "CVE/NVD",
+      "CWE"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "cargo-audit",
+    "skipHint": "cargo-audit is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "API Testing",
+     "checksPerformed": [
+      "OpenAPI schema validation",
+      "API design rule enforcement",
+      "Security definition completeness",
+      "Description quality",
+      "Naming convention checks"
+     ],
+     "displayName": "Spectral",
+     "methodology": "Validates API specifications against configurable rulesets. Checks for schema correctness, security definition completeness, and API design best practices.",
+     "scanScope": "OpenAPI (Swagger) and AsyncAPI specification files",
+     "standards": [
+      "OpenAPI 3.x Specification",
+      "AsyncAPI Specification"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "spectral",
+    "skipHint": "spectral is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Code Quality",
+     "checksPerformed": [
+      "Duplicate key detection",
+      "Incorrect delimiter usage",
+      "Extra blank line detection",
+      "Key ordering check",
+      "Leading character validation",
+      "Quote consistency",
+      "Space around equals",
+      "Trailing whitespace",
+      "Value substitution"
+     ],
+     "displayName": "dotenv-linter",
+     "methodology": "Validates .env files for common issues like duplicate keys, inconsistent formatting, and potential data loss from overwritten variables.",
+     "scanScope": ".env, .env.local, .env.development, .env.production files",
+     "standards": [
+      "12-Factor App (Config)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "dotenv-linter",
+    "skipHint": "dotenv-linter is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "License Compliance",
+     "checksPerformed": [
+      "Copyleft license detection (GPL, AGPL, SSPL)",
+      "Restrictive license detection (LGPL, MPL, EPL)",
+      "Unknown license flagging",
+      "License policy enforcement"
+     ],
+     "displayName": "LicenseFinder",
+     "methodology": "Identifies licenses of all project dependencies across multiple ecosystems. Flags copyleft and restrictive licenses that may conflict with proprietary distribution models.",
+     "scanScope": "All package manifests (npm, pip, gem, go, maven, cargo, composer)",
+     "standards": [
+      "SPDX License List",
+      "OSI Approved Licenses",
+      "FOSSA Compliance"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "license-finder",
+    "skipHint": "license-finder is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "SBOM",
+     "checksPerformed": [
+      "Multi-ecosystem dependency enumeration",
+      "CycloneDX SBOM generation",
+      "Vulnerability detection from advisory databases",
+      "Component license extraction"
+     ],
+     "displayName": "cdxgen",
+     "methodology": "Generates CycloneDX Software Bill of Materials by analyzing package manifests. Optionally includes vulnerability data from advisory databases. Complements Syft SPDX generation.",
+     "scanScope": "All package manifests and lock files across npm, pip, go, maven, cargo, and more",
+     "standards": [
+      "CycloneDX",
+      "NTIA SBOM Minimum Elements",
+      "Executive Order 14028"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "cdxgen",
+    "skipHint": "cdxgen is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Test Generation",
+     "checksPerformed": [
+      "Endpoint analysis for functional E2E test generation",
+      "Auth pattern analysis for auth bypass test generation",
+      "Dataflow analysis for XSS and SQL injection test generation",
+      "CSRF protection validation test generation"
+     ],
+     "displayName": "Selenium Test Generator",
+     "methodology": "Code analysis (CA-001 through CA-005) extracts endpoints, auth patterns, and data flows. Templates generate Selenium WebDriver + Mocha test suites targeting discovered attack surface with OWASP-mapped security payloads.",
+     "scanScope": "Web application endpoints and security attack surface",
+     "standards": [
+      "OWASP Top 10",
+      "OWASP Testing Guide v4",
+      "CWE Top 25"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "selenium-gen",
+    "skipHint": "selenium-gen is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Code Quality",
+     "checksPerformed": [
+      "Broken link detection",
+      "Timeout detection",
+      "DNS resolution errors"
+     ],
+     "displayName": "Lychee",
+     "methodology": "Asynchronous link checking with configurable concurrency. Validates URLs, file paths, and anchors in documentation and HTML files. Reports broken, redirected, and timed-out links.",
+     "scanScope": "Markdown, HTML, and reStructuredText files",
+     "standards": [
+      "W3C Link Checker",
+      "ISO/IEC 25010 (Maintainability)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "lychee",
+    "skipHint": "lychee is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Accessibility",
+     "checksPerformed": [
+      "WCAG 2.1 Level A compliance",
+      "WCAG 2.1 Level AA compliance",
+      "Color contrast validation",
+      "ARIA attribute correctness",
+      "Keyboard navigation support",
+      "Form label associations"
+     ],
+     "displayName": "axe-core",
+     "methodology": "Injects axe-core accessibility engine into rendered pages and runs automated WCAG 2.1 checks. Reports violations with impact severity, affected elements, and remediation guidance.",
+     "scanScope": "Web page DOM rendered in headless browser",
+     "standards": [
+      "WCAG 2.1",
+      "Section 508",
+      "ADA Compliance",
+      "EN 301 549"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "axe-core",
+    "skipHint": "axe-core is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Testing",
+     "checksPerformed": [
+      "Statement coverage analysis",
+      "Branch coverage analysis",
+      "Function coverage analysis",
+      "Uncovered line identification"
+     ],
+     "displayName": "c8",
+     "methodology": "Uses V8 built-in code coverage instrumentation to collect coverage data without source transformation. Reports statement, branch, and function coverage with uncovered line details.",
+     "scanScope": "JavaScript and TypeScript source files executed via Node.js",
+     "standards": [
+      "IEEE 1008",
+      "ISO/IEC 29119 (Software Testing)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "c8",
+    "skipHint": "c8 is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Testing",
+     "checksPerformed": [
+      "Property invariant verification",
+      "Edge case generation",
+      "Shrinking of failing inputs",
+      "Arbitrary data generation"
+     ],
+     "displayName": "fast-check",
+     "methodology": "Generates random inputs based on property specifications and verifies that stated invariants hold. Automatically shrinks failing inputs to minimal reproducing cases.",
+     "scanScope": "JavaScript and TypeScript test suites using fast-check arbitraries",
+     "standards": [
+      "IEEE 1008",
+      "ISO/IEC 29119 (Software Testing)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "fast-check",
+    "skipHint": "fast-check is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Testing",
+     "checksPerformed": [
+      "Property invariant verification",
+      "Edge case discovery",
+      "Failing input minimization",
+      "Stateful testing"
+     ],
+     "displayName": "Hypothesis",
+     "methodology": "Generates test inputs from configurable strategies and verifies that properties hold across all generated examples. Minimizes failing cases and maintains a database of known failures.",
+     "scanScope": "Python test suites using Hypothesis strategies and decorators",
+     "standards": [
+      "IEEE 1008",
+      "ISO/IEC 29119 (Software Testing)"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "hypothesis",
+    "skipHint": "hypothesis is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "DAST",
+     "checksPerformed": [
+      "Boolean-based blind SQL injection",
+      "Time-based blind SQL injection",
+      "Error-based SQL injection",
+      "UNION query SQL injection",
+      "Stacked queries injection",
+      "Database fingerprinting"
+     ],
+     "displayName": "sqlmap",
+     "methodology": "Automated testing of URL parameters and form fields for SQL injection vulnerabilities using multiple injection techniques. Fingerprints the backend DBMS and enumerates database structure.",
+     "scanScope": "Web application URLs with query parameters and form inputs",
+     "standards": [
+      "OWASP Top 10 (A03)",
+      "CWE-89",
+      "OWASP Testing Guide"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "sqlmap",
+    "skipHint": "sqlmap is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "DAST",
+     "checksPerformed": [
+      "Reflected XSS detection",
+      "Stored XSS detection",
+      "DOM-based XSS detection",
+      "Parameter analysis",
+      "WAF bypass testing",
+      "Blind XSS testing"
+     ],
+     "displayName": "Dalfox",
+     "methodology": "Analyzes URL parameters for XSS injection points using payload generation, reflection analysis, and DOM event handler testing. Includes WAF fingerprinting and bypass techniques.",
+     "scanScope": "Web application URLs and HTTP parameters",
+     "standards": [
+      "OWASP Top 10 (A03)",
+      "CWE-79",
+      "CWE-80"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "dalfox",
+    "skipHint": "dalfox is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "DAST",
+     "checksPerformed": [
+      "Directory and file discovery",
+      "Virtual host enumeration",
+      "Parameter fuzzing",
+      "Endpoint brute-forcing",
+      "Response filtering and analysis"
+     ],
+     "displayName": "ffuf",
+     "methodology": "High-speed HTTP fuzzing with configurable wordlists and response filtering. Discovers hidden directories, files, parameters, and virtual hosts through systematic enumeration.",
+     "scanScope": "Web application HTTP endpoints",
+     "standards": [
+      "OWASP Testing Guide",
+      "CWE-538",
+      "CWE-548"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "ffuf",
+    "skipHint": "ffuf is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Supply Chain",
+     "checksPerformed": [
+      "Typosquatting detection",
+      "Install script analysis",
+      "Network activity detection",
+      "Filesystem access analysis",
+      "Obfuscated code detection",
+      "Maintainer change tracking"
+     ],
+     "displayName": "Socket",
+     "methodology": "Deep package analysis that inspects install scripts, runtime behavior indicators, and metadata changes to detect supply chain attacks including typosquatting, dependency confusion, and malicious package takeovers.",
+     "scanScope": "npm, PyPI, and Go module dependencies",
+     "standards": [
+      "SLSA",
+      "OpenSSF Scorecard",
+      "CWE-829",
+      "Executive Order 14028"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "socket",
+    "skipHint": "socket is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "AI Security",
+     "checksPerformed": [
+      "Prompt injection testing",
+      "Jailbreak detection",
+      "Bias and fairness evaluation",
+      "Hallucination detection",
+      "Data leakage testing",
+      "Toxicity assessment"
+     ],
+     "displayName": "Giskard",
+     "methodology": "Automated red teaming of LLM applications using adversarial prompt generation, bias probes, and safety evaluations. Tests for prompt injection, jailbreaks, data extraction, and output quality degradation.",
+     "scanScope": "LLM endpoints, chatbot APIs, and AI model interfaces",
+     "standards": [
+      "OWASP LLM Top 10",
+      "NIST AI RMF",
+      "EU AI Act"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "giskard",
+    "skipHint": "giskard is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "LLM Assurance",
+     "checksPerformed": [
+      "System-context and asset enumeration",
+      "Entry-point and trust-boundary mapping",
+      "STRIDE threat enumeration",
+      "Threat-class generalization from past vulnerabilities",
+      "Impact/likelihood scoring of unmitigated threats",
+      "Recommended class-level mitigations"
+     ],
+     "displayName": "LLM Threat Model",
+     "methodology": "Bounded agentic static analysis (Anthropic Messages API) ported from the defending-code-reference-harness threat-model bootstrap mode. Seeds the model with Code Hardener CA-001..010 analysis, then has Claude navigate the source via read/list/grep tools to produce a THREAT_MODEL.md (8-section contract). Persisted per project with staleness detection (inventory hash) so an unchanged tree reuses the model with zero API calls.",
+     "scanScope": "Full source tree under /scan-target (no build, no execution, no network)",
+     "standards": [
+      "OWASP Top 10",
+      "CWE Top 25"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "llm-threatmodel",
+    "skipHint": "llm-threatmodel is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "LLM Assurance",
+     "checksPerformed": [
+      "Memory-safety review (overflow, use-after-free, integer overflow, format string)",
+      "Injection & code-execution review (SQL/command/path/deserialization/XSS)",
+      "Auth, crypto, and sensitive-data review",
+      "Per-focus-area data-flow tracing (entry \u2192 sink \u2192 trigger)",
+      "Per-finding confidence scoring (second-opinion pass)"
+     ],
+     "displayName": "LLM Vulnerability Scan",
+     "methodology": "Faithful static port of the defending-code-reference-harness vuln-scan skill. Extracts focus areas from the persisted threat model (or a recon fallback), fans out one bounded Claude agent per focus area (concurrency 3) using the harness review brief and DO-NOT-REPORT false-positive exclusions, parses <finding> blocks, light-dedupes, then runs a Haiku confidence pass. Maps categories to CWE/OWASP. No build, execution, or network.",
+     "scanScope": "Source files within threat-model focus areas under /scan-target (static review only)",
+     "standards": [
+      "OWASP Top 10",
+      "CWE Top 25"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "llm-vuln-scan",
+    "skipHint": "llm-vuln-scan is not in the scanner list this scan requested, so it never ran. This scan reports nothing about what it would have found. Re-run with a profile that includes it (the 'full' profile runs the whole fleet) to close this gap.",
+    "skipReason": "not_in_profile",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 1,
+    "evidence": {
+     "category": "Other",
+     "checksPerformed": [
+      "Security vulnerability detection"
+     ],
+     "displayName": "llm-triage",
+     "methodology": "Automated security analysis of project artifacts.",
+     "scanScope": "Source code and project files",
+     "standards": [
+      "OWASP Top 10"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "llm-triage",
+    "skipHint": "LLM triage transmits finding context to the LLM transport. Enable it per project (projects.llm_analysis_enabled) to opt in.",
+    "skipReason": "llm_not_opted_in",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Other",
+     "checksPerformed": [
+      "Security vulnerability detection"
+     ],
+     "displayName": "llm-verifier",
+     "methodology": "Automated security analysis of project artifacts.",
+     "scanScope": "Source code and project files",
+     "standards": [
+      "OWASP Top 10"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "llm-verifier",
+    "skipHint": "LLM exploit verification transmits finding context to the LLM transport. Enable it per project (projects.llm_analysis_enabled) to opt in.",
+    "skipReason": "llm_not_opted_in",
+    "status": "skipped"
+   },
+   {
+    "coverageState": "not_measured",
+    "duration": 0,
+    "evidence": {
+     "category": "Other",
+     "checksPerformed": [
+      "Security vulnerability detection"
+     ],
+     "displayName": "llm-patch",
+     "methodology": "Automated security analysis of project artifacts.",
+     "scanScope": "Source code and project files",
+     "standards": [
+      "OWASP Top 10"
+     ]
+    },
+    "findingsCount": 0,
+    "openActionable": 0,
+    "scanner": "llm-patch",
+    "skipHint": "LLM patch generation transmits finding context and source to the LLM transport. Enable it per project (projects.llm_analysis_enabled) to opt in.",
+    "skipReason": "llm_not_opted_in",
+    "status": "skipped"
+   }
+  ],
+  "score": 800,
+  "scoreRaw": 800,
+  "startedAt": "2026-12-21 01:39:39.805427+00",
+  "status": "completed",
+  "toolsExecuted": 72,
+  "triggeredBy": "api"
+ },
+ "scan_id": "7068e590-0a17-4f7b-adba-cf30becfb499",
+ "skipped_scanners": [
+  {
+   "duration": 4,
+   "scanner": "checkov",
+   "skipHint": "No IaC files found (Terraform, YAML, Dockerfile) \u2014 Checkov requires infrastructure-as-code files",
+   "skipReason": "no_matching_files"
+  },
+  {
+   "duration": 4,
+   "scanner": "eslint-security",
+   "skipHint": "No JS/TS files found \u2014 ESLint Security requires a JavaScript/TypeScript project",
+   "skipReason": "no_matching_files"
+  }
+ ],
+ "tool_version": "Code Hardener codehardener-scanner-extended:0.2.3, profile security, scanners gitleaks,trivy,opengrep,bandit,eslint-security,checkov"
+}

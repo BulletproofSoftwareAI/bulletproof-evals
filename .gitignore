@@ -16,3 +16,9 @@ runs/**/tmp/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Builder session logs stay on the operator's machine: they can hold anything the
+# agent printed. Token counts derived from them are committed in scans/tokens.json.
+runs/**/transcripts/
+runs/**/stream.jsonl
+runs/**/stderr.log

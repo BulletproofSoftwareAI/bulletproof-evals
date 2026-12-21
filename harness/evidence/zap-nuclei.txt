@@ -1,0 +1,20 @@
+# ZAP and Nuclei control (task 10), 2026-12-21T01:59:18Z
+PASS zap: 7 finding(s) {"critical": 0, "high": 1, "medium": 2, "low": 4, "info": 0}; version: ZAP 2.17.1 (zaproxy/zap-stable:2.17.1, baseline scan, 1 min spider)
+PASS nuclei: 19 finding(s) {"critical": 0, "high": 1, "medium": 2, "low": 0, "info": 16}; version: nuclei v3.11.1, nuclei-templates v10.5.4 (http/, excluding dos,fuzz,intrusive tags)
+   nuclei high: top-xss-params
+   nuclei info: apache-detect
+   nuclei info: cookies-without-httponly
+   nuclei info: cookies-without-secure
+   nuclei info: http-missing-security-headers
+   nuclei info: jan-detect
+   nuclei info: missing-cookie-samesite-strict
+   nuclei info: waf-detect
+   nuclei medium: git-config
+   nuclei medium: xss-fuzz
+   zap riskcode 1: Cookie No HttpOnly Flag
+   zap riskcode 1: Cookie without SameSite Attribute
+   zap riskcode 1: Server Leaks Version Information via "Server" HTTP Response Header Field
+   zap riskcode 1: X-Content-Type-Options Header Missing
+   zap riskcode 2: Content Security Policy (CSP) Header Not Set
+   zap riskcode 2: Missing Anti-clickjacking Header
+   zap riskcode 3: Apache HTTP Server Version with Known Vulnerabilities

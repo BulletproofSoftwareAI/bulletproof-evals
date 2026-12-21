@@ -1,0 +1,38 @@
+{
+  "arm": "conductor",
+  "image": "w310-builder-conductor:1",
+  "image_id": "sha256:8fc9eafad13eb32b44adc793ba6acaa5fda4824d0e53c7a5f12e9edf1cbc36b7",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "claude_code_version": "2.1.353",
+  "global_rules_file": "harness/images/global-rules.md",
+  "global_rules_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "global_rules_note": "An empty global rules file, identical in both arms (installed as ~/.claude/CLAUDE.md of the builder user).",
+  "invocation": "claude -p <prompt> --model claude-opus-5-5 --effort high --output-format stream-json --verbose --dangerously-skip-permissions (inside the fenced builder container, as the builder user)",
+  "auth": "Claude Max subscription: CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`, passed by name; ANTHROPIC_API_KEY pinned empty",
+  "resources": "--cpus 6 --memory 12g --pids-limit 8192",
+  "plugin_check_command": "claude plugin list --json (as the builder user in the arm's image)",
+  "marketplace": {
+    "repo": "BulletproofSoftwareAI/bulletproof-marketplace",
+    "name": "bulletproof",
+    "commit": "489bd82c029ce20017bc0afba9278d673a2219e2"
+  },
+  "plugins": [
+    {
+      "id": "conductor-kernel@bulletproof",
+      "version": "0.2.15",
+      "tag": "conductor-kernel--v0.2.15",
+      "gitCommitSha": "e0966d754e8ce9920b51e6feb8e3dbd45d7c8bde"
+    },
+    {
+      "id": "conductor-dev@bulletproof",
+      "version": "1.3.2",
+      "tag": "conductor-dev--v1.3.2",
+      "gitCommitSha": "358f5887857c1baf49065fdce4c1ab3644c7dfbd"
+    }
+  ],
+  "conductor_version": "conductor-kernel 0.2.15 (e0966d7), conductor-dev 1.3.2 (358f588)",
+  "prompt": "/conductor-dev:conduct --unattended new build this PRD to production: PRD.md",
+  "prompt_note": "Conductor's own entry command. `new --prd` is not used: the three PRDs are not in Conductor's prd/v1 template, so its intake check refuses them (61+ of 66 sections missing) and starts nothing. --unattended is the documented headless mode (docs/UNATTENDED.md); claude -p would select it anyway.",
+  "plugin_check_result": "conductor-dev@bulletproof 1.3.2 (gitCommitSha 358f588) and conductor-kernel@bulletproof 0.2.15 (gitCommitSha e0966d7), enabled, beside the same 7 builtin entries"
+}
