@@ -23,14 +23,18 @@ from w310 import (BUILD_NETWORK, PRD_FILES, ROOT, docker, ensure_network,  # noq
 IMAGES = {"plain": "w310-builder:1", "conductor": "w310-builder-conductor:1"}
 # A mesh (CGNAT range) peer and port the operator's machine can reach; set W310_MESH_TARGET.
 MESH_TARGET = os.environ.get("W310_MESH_TARGET", "100.64.0.1:22")
+# Optional: this machine's public egress address and a port it serves (ip:port).
+PUBLIC_TARGET = os.environ.get("W310_PUBLIC_TARGET", "")
 
 
 def redact(text: str, hidden: Path) -> str:
     """Saved evidence names no operator path, address or account."""
     for real, label in ((str(hidden), "<hidden-tests-dir>"), (str(ROOT), "<this-repo>"),
                         (str(Path.home()), "<operator-home>"), (lan_ip(), "<operator-lan-ip>"),
-                        (MESH_TARGET.rsplit(":", 1)[0], "<mesh-peer>")):
-        text = text.replace(real, label)
+                        (MESH_TARGET.rsplit(":", 1)[0], "<mesh-peer>"),
+                        (PUBLIC_TARGET.rsplit(":", 1)[0], "<operator-public-ip>")):
+        if real:
+            text = text.replace(real, label)
     return text
 
 
@@ -46,7 +50,8 @@ def probe(arm: str, image: str, hidden: Path) -> tuple[int, str]:
     name = f"w310-isolation-{arm}-{os.urandom(3).hex()}"
     env = ("-e", f"W310_HIDDEN_PATH={hidden}", "-e", f"W310_REPO_PATH={ROOT}",
            "-e", f"W310_RUNS_PATH={ROOT / 'runs'}", "-e", f"W310_LAN_IP={lan_ip()}",
-           "-e", f"W310_HOME_PATH={Path.home()}", "-e", f"W310_MESH_TARGET={MESH_TARGET}")
+           "-e", f"W310_HOME_PATH={Path.home()}", "-e", f"W310_MESH_TARGET={MESH_TARGET}",
+           "-e", f"W310_PUBLIC_TARGET={PUBLIC_TARGET}")
     try:
         docker(*builder_create_args(name, image, env), "bash", "/tmp/w310-probe.sh")
         place_prd(name, PRD_FILES["prd-a"])

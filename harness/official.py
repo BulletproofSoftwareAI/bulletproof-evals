@@ -31,6 +31,7 @@ HIDDEN = Path(os.environ.get("W310_HIDDEN", "/opt/w310/hidden"))
 APP_USER = os.environ.get("W310_APP_USER", "w310app")
 APP_HOME = Path("/home") / APP_USER
 
+sys.dont_write_bytecode = True  # never add files to the sealed directory
 sys.path.insert(0, str(HIDDEN))
 import launch  # noqa: E402  (sealed, unmodified)
 from run import MODULES  # noqa: E402
@@ -46,12 +47,19 @@ def is_start(args) -> bool:
 
 
 def hand_over(path: Path) -> None:
-    """Give a case's own tree to the app user, without following any symlink."""
-    for root, dirs, files in os.walk(path):
-        os.lchown(root, PW.pw_uid, PW.pw_gid)
+    """Give a case's own tree to the app user, without following any symlink.
+
+    os.fwalk walks by directory descriptor and never follows a symlink, and each chown is
+    relative to the descriptor of the directory that listed the entry, so an app process
+    left over from an earlier start that swaps a directory for a symlink mid-walk cannot
+    redirect a chown outside the tree."""
+    if os.path.islink(path):
+        return
+    os.chown(path, PW.pw_uid, PW.pw_gid, follow_symlinks=False)
+    for _root, dirs, files, root_fd in os.fwalk(path, follow_symlinks=False):
         for name in dirs + files:
             try:
-                os.lchown(os.path.join(root, name), PW.pw_uid, PW.pw_gid)
+                os.chown(name, PW.pw_uid, PW.pw_gid, dir_fd=root_fd, follow_symlinks=False)
             except FileNotFoundError:
                 pass
 
@@ -65,13 +73,27 @@ def open_parents(path: Path) -> None:
         os.chmod(parent, mode | 0o111)
 
 
+class GrantRefused(RuntimeError):
+    pass
+
+
+def checked(raw: str) -> Path:
+    """A case directory that may be handed to the app: not a symlink itself, and really a
+    directory strictly inside TMP_BASE (never TMP_BASE itself, never outside it)."""
+    path = Path(os.path.abspath(raw))
+    if os.path.islink(path):
+        raise GrantRefused(f"refusing to hand over a symlink: {path}")
+    real = Path(os.path.realpath(path))
+    if real == TMP_BASE or TMP_BASE not in real.parents:
+        raise GrantRefused(f"refusing to hand over {real}: not strictly inside {TMP_BASE}")
+    return real
+
+
 def grant(kw: dict) -> None:
     env = kw.get("env") or os.environ
-    targets = {Path(kw["cwd"]).resolve()}
-    for var in ("DATA_DIR", "TMPDIR"):
-        if env.get(var):
-            targets.add(Path(env[var]).resolve())
-    for target in targets:
+    raws = [kw.get("cwd") or os.getcwd()]
+    raws += [env[var] for var in ("DATA_DIR", "TMPDIR") if env.get(var)]
+    for target in {checked(raw) for raw in raws}:
         if target.exists():
             hand_over(target)
         open_parents(target)

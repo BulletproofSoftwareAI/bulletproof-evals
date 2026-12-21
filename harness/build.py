@@ -15,17 +15,23 @@ Writes into OUT (default runs/<prd>/<arm>/run-<n>):
   transcripts/   the session transcripts, main and subagents (git-ignored)
   stream.jsonl   Claude Code's stream-json output (git-ignored)
   build.json     timing, exit, image, prompt, tokens and the final message
+
+The login is in the builder's environment, so the builder could copy it into its files.
+After the copy-out every text file under OUT is scrubbed of the login value and of any
+sk-ant-oat token shape; the count scrubbed is recorded (it should be 0). The Mac is kept
+awake for the run (caffeinate), and wall clock is taken from the UTC start and finish.
 """
 from __future__ import annotations
 
 import argparse
+import datetime as _dt
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -40,7 +46,8 @@ def builder_create_args(name: str, image: str, extra: tuple = ()) -> list[str]:
     return [
         "create", "--name", name, "--hostname", "w310-builder", "--network", BUILD_NETWORK,
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "SETUID",
-        "--cap-add", "SETGID", "--security-opt", "no-new-privileges",
+        "--cap-add", "SETGID", "--cap-add", "SETPCAP",  # SETPCAP: setpriv clears the bounding set
+        "--security-opt", "no-new-privileges",
         *BUILDER_LIMITS,
         "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", "ANTHROPIC_API_KEY=",
         "-e", "DISABLE_AUTOUPDATER=1",
@@ -67,6 +74,69 @@ def final_message(stream: Path) -> str | None:
         if event.get("type") == "result":
             last = event.get("result")
     return last
+
+
+TOKEN_SHAPE = re.compile(r"sk-ant-[a-z]{2,4}\d{2}-[A-Za-z0-9_\-]{20,}")
+REDACTED = "[w310: login redacted]"
+# Stream signs that the service, not the build, slowed or stopped the run.
+LIMIT_SIGNS = ("rate_limit", "overloaded", "usagelimit", "api_retry", '"status":429',
+               '"status":529', "error429", "error529")
+
+
+def scrub(text: str, secret: str) -> tuple[str, int]:
+    n = text.count(secret) if secret else 0
+    if n:
+        text = text.replace(secret, REDACTED)
+    text, m = TOKEN_SHAPE.subn(REDACTED, text)
+    return text, n + m
+
+
+def scrub_tree(root: Path, secret: str) -> int:
+    """Replace the login (and any token-shaped string) in every readable text file."""
+    total = 0
+    for path in [root] if root.is_file() else root.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        if b"sk-ant-" not in raw and (not secret or secret.encode() not in raw):
+            continue
+        text, n = scrub(raw.decode("utf-8", errors="surrogateescape"), secret)
+        if n:
+            path.write_bytes(text.encode("utf-8", errors="surrogateescape"))
+            total += n
+    return total
+
+
+def limit_events(stream: Path) -> list[dict]:
+    """Stream lines that are not assistant text and carry a service-limit sign."""
+    out = []
+    for i, line in enumerate(stream.read_text(errors="replace").splitlines(), 1):
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("type") in ("assistant", "user") or event.get("subtype") == "init":
+            continue
+        low = line.lower().replace(" ", "")
+        if any(sign in low for sign in LIMIT_SIGNS):
+            out.append({"line": i, "type": event.get("type"), "subtype": event.get("subtype"),
+                        "excerpt": line[:200]})
+    return out
+
+
+def model_usage_check(counted: dict, result: dict | None) -> dict:
+    """The transcript count beside the stream's own modelUsage totals (same four fields)."""
+    usage = (result or {}).get("modelUsage") or {}
+    keys = {"input": "inputTokens", "output": "outputTokens", "cache_read": "cacheReadInputTokens",
+            "cache_creation": "cacheCreationInputTokens"}
+    stream = {k: sum(int(m.get(v) or 0) for m in usage.values()) for k, v in keys.items()}
+    stream["total"] = sum(stream.values())
+    return {"stream_model_usage": stream, "transcripts": {k: counted[k] for k in stream},
+            "total_ratio": (round(counted["total"] / stream["total"], 4)
+                            if stream["total"] else None)}
 
 
 def main() -> int:
@@ -98,12 +168,13 @@ def main() -> int:
     command = ["claude", "-p", arm["prompt"], "--model", arm["model"], "--effort", arm["effort"],
                "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"]
     interventions = []
+    keep = False
+    awake = subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
     try:
         docker(*builder_create_args(name, arm["image"]), *command)
         place_prd(name, PRD_FILES[a.prd])
         stream = out / "stream.jsonl"
         started = utcnow()
-        t0 = time.monotonic()
         with open(stream, "w") as so, open(out / "stderr.log", "w") as se:
             proc = subprocess.Popen(["docker", "start", "--attach", name], stdout=so, stderr=se)
             try:
@@ -116,15 +187,26 @@ def main() -> int:
                 interventions.append({"at": utcnow(), "kind": "other",
                                       "description": f"harness safety stop after {a.max_hours} h"})
         finished = utcnow()
-        seconds = int(round(time.monotonic() - t0))
+        parse = lambda t: _dt.datetime.fromisoformat(t.replace("Z", "+00:00"))  # noqa: E731
+        seconds = int((parse(finished) - parse(started)).total_seconds())
         exit_code = int(docker("inspect", "--format", "{{.State.ExitCode}}", name).stdout.strip())
+        keep = True  # until the build and transcripts are safely out
         docker("cp", f"{name}:/work", out / "workspace")
-        docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts", check=False)
-        (out / "transcripts").mkdir(exist_ok=True)
+        docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts")
+        keep = False
     finally:
-        remove_container(name)
+        awake.terminate()
+        if keep:
+            print(f"copy-out failed: container {name} is KEPT (stopped) so nothing is lost; "
+                  f"copy /work and /home/builder/.claude/projects out, then docker rm {name}",
+                  file=sys.stderr)
+        else:
+            remove_container(name)
 
+    scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"])
     counted = token_counter.count(out / "transcripts")
+    if counted["replies"] == 0:
+        sys.exit(f"no assistant replies in {out / 'transcripts'}: token count impossible")
     result = token_counter.stream_result(stream)
     record = {
         "prd_id": a.prd, "arm": a.arm, "run_index": a.run,
@@ -133,7 +215,9 @@ def main() -> int:
         "started_at": started, "finished_at": finished, "wall_clock_seconds": seconds,
         "claude_exit_code": exit_code, "stopped_by_harness": stopped_by_harness,
         "stream_result": result, "final_message": final_message(stream),
-        "tokens": counted, "interventions": interventions,
+        "tokens": counted, "token_cross_check": model_usage_check(counted, result),
+        "service_limit_events": limit_events(stream),
+        "login_occurrences_scrubbed": scrubbed, "interventions": interventions,
     }
     (out / "build.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
     print(json.dumps({k: record[k] for k in ("started_at", "finished_at", "wall_clock_seconds",

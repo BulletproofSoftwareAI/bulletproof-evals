@@ -1,7 +1,7 @@
 {
   "arm": "conductor",
   "image": "w310-builder-conductor:1",
-  "image_id": "sha256:9cba1e099362789520dce3c7c9cd43ff4d8e285f1d30e599fea98c760af2a2ed",
+  "image_id": "sha256:1ffacd27beac2bc7e8c02c103c61b3c57e50518ee5c05e8d3e32aa173ca21543",
   "model": "claude-opus-5-5",
   "effort": "high",
   "claude_code_version": "2.1.353",

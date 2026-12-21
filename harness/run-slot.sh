@@ -17,14 +17,18 @@ prd="$1" arm="$2" run="$3"; shift 3
 
 vault_path="${W310_VAULT_PATH:-/mac/w310-bench}"
 project="669b9fa5-4ffc-4a45-81f5-9d22fbcc2b71"
-set -a; . "$HOME/.config/infisical/identity.env"; set +a
-session="$(infisical login --method=universal-auth \
-  --client-id "$INFISICAL_UNIVERSAL_AUTH_CLIENT_ID" \
-  --client-secret "$INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET" \
-  --domain "$INFISICAL_DOMAIN" --silent --plain)"
-login="$(infisical secrets get CLAUDE_CODE_OAUTH_TOKEN --path "$vault_path" --env prod \
-  --projectId "$project" --token "$session" --domain "$INFISICAL_DOMAIN" --plain --silent 2>/dev/null)"
-unset session INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET
+identity="${W310_IDENTITY_ENV:-$HOME/.config/infisical/identity.env}"
+# The vault identity is loaded in a subshell, so none of its variables reach build.py or
+# Docker; only the login comes back, through the command substitution.
+login="$(
+  set -a; . "$identity"; set +a
+  session="$(infisical login --method=universal-auth \
+    --client-id "$INFISICAL_UNIVERSAL_AUTH_CLIENT_ID" \
+    --client-secret "$INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET" \
+    --domain "$INFISICAL_DOMAIN" --silent --plain)"
+  infisical secrets get CLAUDE_CODE_OAUTH_TOKEN --path "$vault_path" --env prod \
+    --projectId "$project" --token "$session" --domain "$INFISICAL_DOMAIN" --plain --silent 2>/dev/null
+)"
 case "$login" in
   sk-ant-oat*) ;;
   *) echo "no subscription login at prod:$vault_path CLAUDE_CODE_OAUTH_TOKEN (length ${#login})" >&2; exit 1 ;;

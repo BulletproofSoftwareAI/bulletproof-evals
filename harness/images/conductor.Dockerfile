@@ -1,7 +1,8 @@
 # W3-10 conductor-arm image: the plain builder image plus the released Conductor
 # plugins, installed from the BulletproofSoftwareAI marketplace at a pinned commit.
 # The catalog at that commit pins each plugin to a release tag and its commit sha;
-# build-images.sh checks the installed shas against arms/conductor.json.
+# build-images.sh checks the installed shas, and that this image is built on the
+# recorded plain image, against arms/*.json.
 ARG BASE=w310-builder:1
 FROM ${BASE}
 

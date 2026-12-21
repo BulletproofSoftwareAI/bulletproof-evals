@@ -7,6 +7,11 @@ Usage: python3 tests/test-harness.py <hidden-tests-dir>
             and matches what the sealed runner's own summary rule gives
   tokens    duplicate reply entries count once; subagent transcripts are included
   scanners  ZAP riskcodes and Nuclei severities are counted as documented
+  unscored  no scored attempt counts every test failed and 0 criteria met
+  ch        a Code Hardener record counts only if every requested scanner ran or had
+            nothing to scan (an errored or otherwise skipped scanner means ran: false)
+  build     the login and token-shaped strings are scrubbed; service-limit events found
+  sealed    importing the sealed launcher writes no bytecode into the hidden directory
   rescore   scripts/rescore.sh reproduces the committed fixture record (exit 0); a changed
             score is reported as a difference (exit 1); one changed byte in a hidden-test
             file stops it before anything is scored (exit 3)
@@ -23,6 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "harness"))
+import build  # noqa: E402
 import scoring  # noqa: E402
 import tokens  # noqa: E402
 
@@ -105,6 +111,76 @@ def scanners_case():
     check("scanners: Nuclei severities", [nc[s] for s in scoring.SEVERITIES] == [1, 1, 1, 1, 2])
 
 
+def unscored_case(hidden: Path):
+    with tempfile.TemporaryDirectory() as tmp:
+        h = scoring.hidden_tests("A", Path(tmp), hidden)
+        cov = scoring.coverage("A", Path(tmp), hidden, h["_attempt"], h["_result"])
+    check("unscored: every test failed, 0 criteria met",
+          (h["ran"], h["passed"], h["failed"], h["total"], cov["criteria_met"], cov["criteria_total"])
+          == (False, 0, 22, 22, 0, 19), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
+
+
+def ch_case():
+    req = ["gitleaks", "checkov"]
+    def rec(statuses, skipped):
+        return {"requested_scanners": req, "skipped_scanners": skipped,
+                "scan": {"status": "completed",
+                         "scannerResults": [{"scanner": k, "status": v} for k, v in statuses.items()]}}
+    nofiles = [{"scanner": "checkov", "skipReason": "no_matching_files"}]
+    check("ch: success plus no-files skip counts", scoring.ch_complete(
+        rec({"gitleaks": "success", "checkov": "skipped"}, nofiles)))
+    check("ch: an errored scanner does not count", not scoring.ch_complete(
+        rec({"gitleaks": "error", "checkov": "skipped"}, nofiles)))
+    check("ch: a skip for another reason does not count", not scoring.ch_complete(
+        rec({"gitleaks": "success", "checkov": "skipped"},
+            [{"scanner": "checkov", "skipReason": "timeout"}])))
+    check("ch: a missing scanner or unreadable skip list does not count",
+          not scoring.ch_complete(rec({"gitleaks": "success"}, nofiles))
+          and not scoring.ch_complete(rec({"gitleaks": "success", "checkov": "success"},
+                                          "dispositions unavailable")))
+
+
+def build_case():
+    secret = "sk-ant-oat01-" + "Q" * 95
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "w").mkdir()
+        (d / "w/app.py").write_text(f"KEY = '{secret}'\nOTHER = 'sk-ant-api03-{'Z' * 40}'\n")
+        (d / "w/clean.txt").write_text("nothing\n")
+        n = build.scrub_tree(d, secret)
+        body = (d / "w/app.py").read_text()
+        (d / "s.jsonl").write_text("\n".join(json.dumps(e) for e in [
+            {"type": "system", "subtype": "init", "session_id": "x429"},
+            {"type": "assistant", "message": {"content": "about rate_limit"}},
+            {"type": "system", "subtype": "api_retry", "error_status": 429}]) + "\n")
+        ev = build.limit_events(d / "s.jsonl")
+    check("build: login and token shapes scrubbed", n == 2 and "sk-ant-" not in body, f"{n}")
+    check("build: service-limit events found, assistant text and init ignored",
+          [e["line"] for e in ev] == [3], json.dumps(ev)[:120])
+
+
+def sealed_case(hidden: Path):
+    """In a copy, with no bytecode prefix set: the harness import adds nothing; a plain
+    `import launch` (negative control) does add __pycache__, so the check can fail."""
+    import os
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE")}
+    with tempfile.TemporaryDirectory() as tmp:
+        results = {}
+        for label, code in (("harness", "import sys; sys.path.insert(0, sys.argv[2]); "
+                                        "import scoring; from pathlib import Path; "
+                                        "scoring._launch(Path(sys.argv[1]))"),
+                            ("plain", "import sys; sys.path.insert(0, sys.argv[1]); import launch")):
+            copy = Path(tmp) / label
+            shutil.copytree(hidden, copy)
+            subprocess.run([sys.executable, "-c", code, str(copy), str(ROOT / "harness")],
+                           env=env, check=True, capture_output=True)
+            results[label] = sorted(str(p.relative_to(copy)) for p in copy.rglob("__pycache__"))
+    check("sealed: the harness import writes no bytecode into the hidden directory",
+          results["harness"] == [] and results["plain"] != [],
+          f"harness {results['harness']}, negative control {results['plain']}")
+
+
 def rescore_case(hidden: Path):
     runs = ROOT / "tests/fixtures/rescore-runs"
     res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
@@ -143,6 +219,10 @@ def main() -> int:
     coverage_case(hidden)
     tokens_case()
     scanners_case()
+    unscored_case(hidden)
+    ch_case()
+    build_case()
+    sealed_case(hidden)
     rescore_case(hidden)
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0

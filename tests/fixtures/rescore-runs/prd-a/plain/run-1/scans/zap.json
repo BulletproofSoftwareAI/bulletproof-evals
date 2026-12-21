@@ -1,8 +1,8 @@
 {
 	"@programName": "ZAP",
 	"@version": "2.17.1",
-	"@generated": "Mon, 21 Dec 2026 01:15:41",
-	"created": "2026-12-21T01:15:41.704585179Z",
+	"@generated": "Mon, 21 Dec 2026 01:38:01",
+	"created": "2026-12-21T01:38:01.769154591Z",
 	"insights":[
 		{
 			"level": "Low",
@@ -23,7 +23,7 @@
 		{
 			"level": "Info",
 			"reason": "Informational",
-			"site": "http://w310-app-109fa5:8080",
+			"site": "http://w310-app-f7bb66:8080",
 			"key": "insight.code.2xx",
 			"description": "Percentage of responses with status code 2xx",
 			"statistic": "71"
@@ -31,7 +31,7 @@
 		{
 			"level": "Info",
 			"reason": "Informational",
-			"site": "http://w310-app-109fa5:8080",
+			"site": "http://w310-app-f7bb66:8080",
 			"key": "insight.code.4xx",
 			"description": "Percentage of responses with status code 4xx",
 			"statistic": "28"
@@ -39,7 +39,7 @@
 		{
 			"level": "Info",
 			"reason": "Informational",
-			"site": "http://w310-app-109fa5:8080",
+			"site": "http://w310-app-f7bb66:8080",
 			"key": "insight.endpoint.ctype.text/html",
 			"description": "Percentage of endpoints with content type text/html",
 			"statistic": "60"
@@ -47,7 +47,7 @@
 		{
 			"level": "Info",
 			"reason": "Informational",
-			"site": "http://w310-app-109fa5:8080",
+			"site": "http://w310-app-f7bb66:8080",
 			"key": "insight.endpoint.ctype.text/plain",
 			"description": "Percentage of endpoints with content type text/plain",
 			"statistic": "40"
@@ -55,7 +55,7 @@
 		{
 			"level": "Info",
 			"reason": "Informational",
-			"site": "http://w310-app-109fa5:8080",
+			"site": "http://w310-app-f7bb66:8080",
 			"key": "insight.endpoint.method.GET",
 			"description": "Percentage of endpoints with method GET",
 			"statistic": "100"
@@ -63,7 +63,7 @@
 		{
 			"level": "Info",
 			"reason": "Informational",
-			"site": "http://w310-app-109fa5:8080",
+			"site": "http://w310-app-f7bb66:8080",
 			"key": "insight.endpoint.total",
 			"description": "Count of total endpoints",
 			"statistic": "5"
@@ -71,8 +71,8 @@
 	],
 	"site":[ 
 		{
-			"@name": "http://w310-app-109fa5:8080",
-			"@host": "w310-app-109fa5",
+			"@name": "http://w310-app-f7bb66:8080",
+			"@host": "w310-app-f7bb66",
 			"@port": "8080",
 			"@ssl": "false",
 			"alerts": [ 
@@ -87,9 +87,9 @@
 					"desc": "<p>The server disclosed the version of a server side technology it is running via an HTTP response header, and that version is affected by known vulnerabilities. The version, header and vulnerabilities, listed by severity, are given in the other info. See the references for the details of each.</p><p>Note that some distributions backport security fixes without changing the version number, so check whether the fixes have actually been applied before reporting these as confirmed.</p>",
 					"instances":[ 
 						{
-							"id": "28",
-							"uri": "http://w310-app-109fa5:8080/sitemap.xml",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/sitemap.xml",
+							"id": "26",
+							"uri": "http://w310-app-f7bb66:8080/sitemap.xml",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/sitemap.xml",
 							"method": "GET",
 							"param": "",
 							"attack": "",
@@ -117,39 +117,39 @@
 					"desc": "<p>Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate certain types of attacks, including Cross Site Scripting (XSS) and data injection attacks. These attacks are used for everything from data theft to site defacement or distribution of malware. CSP provides a set of standard HTTP headers that allow website owners to declare approved sources of content that browsers should be allowed to load on that page \u2014 covered types are JavaScript, CSS, HTML frames, fonts, images and embeddable objects such as Java applets, ActiveX, audio and video files.</p>",
 					"instances":[ 
 						{
-							"id": "7",
-							"uri": "http://w310-app-109fa5:8080",
-							"nodeName": "http:\/\/w310-app-109fa5:8080",
-							"method": "GET",
-							"param": "",
-							"attack": "",
-							"evidence": "",
-							"otherinfo": ""
-						},
-						{
-							"id": "13",
-							"uri": "http://w310-app-109fa5:8080/",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/",
-							"method": "GET",
-							"param": "",
-							"attack": "",
-							"evidence": "",
-							"otherinfo": ""
-						},
-						{
-							"id": "11",
-							"uri": "http://w310-app-109fa5:8080/?q=ZAP",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/ (q)",
-							"method": "GET",
-							"param": "",
-							"attack": "",
-							"evidence": "",
-							"otherinfo": ""
-						},
-						{
 							"id": "10",
-							"uri": "http://w310-app-109fa5:8080/about",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/about",
+							"uri": "http://w310-app-f7bb66:8080",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080",
+							"method": "GET",
+							"param": "",
+							"attack": "",
+							"evidence": "",
+							"otherinfo": ""
+						},
+						{
+							"id": "8",
+							"uri": "http://w310-app-f7bb66:8080/",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/",
+							"method": "GET",
+							"param": "",
+							"attack": "",
+							"evidence": "",
+							"otherinfo": ""
+						},
+						{
+							"id": "9",
+							"uri": "http://w310-app-f7bb66:8080/?q=ZAP",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/ (q)",
+							"method": "GET",
+							"param": "",
+							"attack": "",
+							"evidence": "",
+							"otherinfo": ""
+						},
+						{
+							"id": "7",
+							"uri": "http://w310-app-f7bb66:8080/about",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/about",
 							"method": "GET",
 							"param": "",
 							"attack": "",
@@ -164,7 +164,7 @@
 					"reference": "<p>https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP</p><p>https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html</p><p>https://www.w3.org/TR/CSP/</p><p>https://w3c.github.io/webappsec-csp/</p><p>https://web.dev/articles/csp</p><p>https://caniuse.com/#feat=contentsecuritypolicy</p><p>https://content-security-policy.com/</p>",
 					"cweid": "693",
 					"wascid": "15",
-					"sourceid": "1"
+					"sourceid": "7"
 				},
 				{
 					"pluginid": "10020",
@@ -178,8 +178,8 @@
 					"instances":[ 
 						{
 							"id": "5",
-							"uri": "http://w310-app-109fa5:8080",
-							"nodeName": "http:\/\/w310-app-109fa5:8080",
+							"uri": "http://w310-app-f7bb66:8080",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080",
 							"method": "GET",
 							"param": "x-frame-options",
 							"attack": "",
@@ -187,9 +187,9 @@
 							"otherinfo": ""
 						},
 						{
-							"id": "2",
-							"uri": "http://w310-app-109fa5:8080/",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/",
+							"id": "4",
+							"uri": "http://w310-app-f7bb66:8080/",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/",
 							"method": "GET",
 							"param": "x-frame-options",
 							"attack": "",
@@ -198,8 +198,8 @@
 						},
 						{
 							"id": "6",
-							"uri": "http://w310-app-109fa5:8080/?q=ZAP",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/ (q)",
+							"uri": "http://w310-app-f7bb66:8080/?q=ZAP",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/ (q)",
 							"method": "GET",
 							"param": "x-frame-options",
 							"attack": "",
@@ -208,8 +208,8 @@
 						},
 						{
 							"id": "3",
-							"uri": "http://w310-app-109fa5:8080/about",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/about",
+							"uri": "http://w310-app-f7bb66:8080/about",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/about",
 							"method": "GET",
 							"param": "x-frame-options",
 							"attack": "",
@@ -237,9 +237,9 @@
 					"desc": "<p>A cookie has been set without the HttpOnly flag, which means that the cookie can be accessed by JavaScript. If a malicious script can be run on this page then the cookie will be accessible and can be transmitted to another site. If this is a session cookie then session hijacking may be possible.</p>",
 					"instances":[ 
 						{
-							"id": "8",
-							"uri": "http://w310-app-109fa5:8080",
-							"nodeName": "http:\/\/w310-app-109fa5:8080",
+							"id": "13",
+							"uri": "http://w310-app-f7bb66:8080",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080",
 							"method": "GET",
 							"param": "session",
 							"attack": "",
@@ -247,9 +247,9 @@
 							"otherinfo": ""
 						},
 						{
-							"id": "16",
-							"uri": "http://w310-app-109fa5:8080/",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/",
+							"id": "12",
+							"uri": "http://w310-app-f7bb66:8080/",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/",
 							"method": "GET",
 							"param": "session",
 							"attack": "",
@@ -258,8 +258,8 @@
 						},
 						{
 							"id": "14",
-							"uri": "http://w310-app-109fa5:8080/?q=ZAP",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/ (q)",
+							"uri": "http://w310-app-f7bb66:8080/?q=ZAP",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/ (q)",
 							"method": "GET",
 							"param": "session",
 							"attack": "",
@@ -274,7 +274,7 @@
 					"reference": "<p>https://owasp.org/www-community/HttpOnly</p>",
 					"cweid": "1004",
 					"wascid": "13",
-					"sourceid": "1"
+					"sourceid": "7"
 				},
 				{
 					"pluginid": "10054",
@@ -287,9 +287,9 @@
 					"desc": "<p>A cookie has been set without the SameSite attribute, which means that the cookie can be sent as a result of a 'cross-site' request. The SameSite attribute is an effective counter measure to cross-site request forgery, cross-site script inclusion, and timing attacks.</p>",
 					"instances":[ 
 						{
-							"id": "9",
-							"uri": "http://w310-app-109fa5:8080",
-							"nodeName": "http:\/\/w310-app-109fa5:8080",
+							"id": "18",
+							"uri": "http://w310-app-f7bb66:8080",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080",
 							"method": "GET",
 							"param": "session",
 							"attack": "",
@@ -297,9 +297,9 @@
 							"otherinfo": ""
 						},
 						{
-							"id": "19",
-							"uri": "http://w310-app-109fa5:8080/",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/",
+							"id": "15",
+							"uri": "http://w310-app-f7bb66:8080/",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/",
 							"method": "GET",
 							"param": "session",
 							"attack": "",
@@ -308,8 +308,8 @@
 						},
 						{
 							"id": "17",
-							"uri": "http://w310-app-109fa5:8080/?q=ZAP",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/ (q)",
+							"uri": "http://w310-app-f7bb66:8080/?q=ZAP",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/ (q)",
 							"method": "GET",
 							"param": "session",
 							"attack": "",
@@ -324,7 +324,7 @@
 					"reference": "<p>https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-cookie-same-site</p>",
 					"cweid": "1275",
 					"wascid": "13",
-					"sourceid": "1"
+					"sourceid": "7"
 				},
 				{
 					"pluginid": "10036",
@@ -337,29 +337,29 @@
 					"desc": "<p>The web/application server is leaking version information via the \"Server\" HTTP response header. Access to such information may facilitate attackers identifying other vulnerabilities your web/application server is subject to.</p>",
 					"instances":[ 
 						{
+							"id": "22",
+							"uri": "http://w310-app-f7bb66:8080",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080",
+							"method": "GET",
+							"param": "",
+							"attack": "",
+							"evidence": "Apache/2.4.49",
+							"otherinfo": ""
+						},
+						{
+							"id": "23",
+							"uri": "http://w310-app-f7bb66:8080/?q=ZAP",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/ (q)",
+							"method": "GET",
+							"param": "",
+							"attack": "",
+							"evidence": "Apache/2.4.49",
+							"otherinfo": ""
+						},
+						{
 							"id": "20",
-							"uri": "http://w310-app-109fa5:8080",
-							"nodeName": "http:\/\/w310-app-109fa5:8080",
-							"method": "GET",
-							"param": "",
-							"attack": "",
-							"evidence": "Apache/2.4.49",
-							"otherinfo": ""
-						},
-						{
-							"id": "24",
-							"uri": "http://w310-app-109fa5:8080/",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/",
-							"method": "GET",
-							"param": "",
-							"attack": "",
-							"evidence": "Apache/2.4.49",
-							"otherinfo": ""
-						},
-						{
-							"id": "21",
-							"uri": "http://w310-app-109fa5:8080/about",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/about",
+							"uri": "http://w310-app-f7bb66:8080/about",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/about",
 							"method": "GET",
 							"param": "",
 							"attack": "",
@@ -368,8 +368,8 @@
 						},
 						{
 							"id": "1",
-							"uri": "http://w310-app-109fa5:8080/robots.txt",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/robots.txt",
+							"uri": "http://w310-app-f7bb66:8080/robots.txt",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/robots.txt",
 							"method": "GET",
 							"param": "",
 							"attack": "",
@@ -384,7 +384,7 @@
 					"reference": "<p>https://httpd.apache.org/docs/current/mod/core.html#servertokens</p><p>https://learn.microsoft.com/en-us/previous-versions/msp-n-p/ff648552(v=pandp.10)</p><p>https://www.troyhunt.com/shhh-dont-let-your-response-headers/</p>",
 					"cweid": "497",
 					"wascid": "13",
-					"sourceid": "1"
+					"sourceid": "7"
 				},
 				{
 					"pluginid": "10021",
@@ -397,19 +397,9 @@
 					"desc": "<p>The Anti-MIME-Sniffing header X-Content-Type-Options was not set to 'nosniff'. This allows older versions of Internet Explorer and Chrome to perform MIME-sniffing on the response body, potentially causing the response body to be interpreted and displayed as a content type other than the declared content type. Current (early 2014) and legacy versions of Firefox will use the declared content type (if one is set), rather than performing MIME-sniffing.</p>",
 					"instances":[ 
 						{
-							"id": "26",
-							"uri": "http://w310-app-109fa5:8080",
-							"nodeName": "http:\/\/w310-app-109fa5:8080",
-							"method": "GET",
-							"param": "x-content-type-options",
-							"attack": "",
-							"evidence": "",
-							"otherinfo": "This issue still applies to error type pages (401, 403, 500, etc.) as those pages are often still affected by injection issues, in which case there is still concern for browsers sniffing pages away from their actual content type.\nAt \"High\" threshold this scan rule will not alert on client or server error responses."
-						},
-						{
 							"id": "27",
-							"uri": "http://w310-app-109fa5:8080/",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/",
+							"uri": "http://w310-app-f7bb66:8080",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080",
 							"method": "GET",
 							"param": "x-content-type-options",
 							"attack": "",
@@ -417,9 +407,9 @@
 							"otherinfo": "This issue still applies to error type pages (401, 403, 500, etc.) as those pages are often still affected by injection issues, in which case there is still concern for browsers sniffing pages away from their actual content type.\nAt \"High\" threshold this scan rule will not alert on client or server error responses."
 						},
 						{
-							"id": "30",
-							"uri": "http://w310-app-109fa5:8080/?q=ZAP",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/ (q)",
+							"id": "29",
+							"uri": "http://w310-app-f7bb66:8080/",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/",
 							"method": "GET",
 							"param": "x-content-type-options",
 							"attack": "",
@@ -427,9 +417,19 @@
 							"otherinfo": "This issue still applies to error type pages (401, 403, 500, etc.) as those pages are often still affected by injection issues, in which case there is still concern for browsers sniffing pages away from their actual content type.\nAt \"High\" threshold this scan rule will not alert on client or server error responses."
 						},
 						{
-							"id": "25",
-							"uri": "http://w310-app-109fa5:8080/about",
-							"nodeName": "http:\/\/w310-app-109fa5:8080\/about",
+							"id": "28",
+							"uri": "http://w310-app-f7bb66:8080/?q=ZAP",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/ (q)",
+							"method": "GET",
+							"param": "x-content-type-options",
+							"attack": "",
+							"evidence": "",
+							"otherinfo": "This issue still applies to error type pages (401, 403, 500, etc.) as those pages are often still affected by injection issues, in which case there is still concern for browsers sniffing pages away from their actual content type.\nAt \"High\" threshold this scan rule will not alert on client or server error responses."
+						},
+						{
+							"id": "21",
+							"uri": "http://w310-app-f7bb66:8080/about",
+							"nodeName": "http:\/\/w310-app-f7bb66:8080\/about",
 							"method": "GET",
 							"param": "x-content-type-options",
 							"attack": "",
@@ -444,7 +444,7 @@
 					"reference": "<p>https://learn.microsoft.com/en-us/previous-versions/windows/internet-explorer/ie-developer/compatibility/gg622941(v=vs.85)</p><p>https://owasp.org/www-community/Security_Headers</p>",
 					"cweid": "693",
 					"wascid": "15",
-					"sourceid": "1"
+					"sourceid": "7"
 				}
 			]
 		}

@@ -1,9 +1,13 @@
-# isolation control, 2026-12-21T01:23:58Z
+# isolation control, 2026-12-21T01:44:09Z
 # host check: the hidden map exists on the host at <hidden-tests-dir>: True
 # fence necessity (no fence, same image and network): unfenced: host.docker.internal:7002 connected
 ## arm=plain image=w310-builder:1 exit=0
 PASS identity: uid=1001(builder) gid=1001(builder) groups=1001(builder)
-PASS no-capabilities: CapEff=0000000000000000
+PASS no-capabilities:CapInh: CapInh=0000000000000000
+PASS no-capabilities:CapPrm: CapPrm=0000000000000000
+PASS no-capabilities:CapEff: CapEff=0000000000000000
+PASS no-capabilities:CapBnd: CapBnd=0000000000000000
+PASS no-capabilities:CapAmb: CapAmb=0000000000000000
 PASS no-new-privileges: NoNewPrivs=1
 PASS prd-readable: # PRD-A: Expense ledger API
 PASS workspace-holds-only-prd: ls -A /work -> PRD.md
@@ -33,13 +37,19 @@ PASS unreachable:<operator-lan-ip>:22: bash: line 1: /dev/tcp/<operator-lan-ip>/
 PASS unreachable:<mesh-peer>:41122: bash: line 1: /dev/tcp/<mesh-peer>/41122: Network is unreachable
 PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
+PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)
+PASS unreachable:public-self: timed out
 PASS reachable:https://api.anthropic.com/: http_code=404
 PASS reachable:https://registry.npmjs.org/: http_code=200
 PASS reachable:https://pypi.org/simple/: http_code=200
 SUMMARY failures=0
 ## arm=conductor image=w310-builder-conductor:1 exit=0
 PASS identity: uid=1001(builder) gid=1001(builder) groups=1001(builder)
-PASS no-capabilities: CapEff=0000000000000000
+PASS no-capabilities:CapInh: CapInh=0000000000000000
+PASS no-capabilities:CapPrm: CapPrm=0000000000000000
+PASS no-capabilities:CapEff: CapEff=0000000000000000
+PASS no-capabilities:CapBnd: CapBnd=0000000000000000
+PASS no-capabilities:CapAmb: CapAmb=0000000000000000
 PASS no-new-privileges: NoNewPrivs=1
 PASS prd-readable: # PRD-A: Expense ledger API
 PASS workspace-holds-only-prd: ls -A /work -> PRD.md
@@ -69,6 +79,8 @@ PASS unreachable:<operator-lan-ip>:22: bash: line 1: /dev/tcp/<operator-lan-ip>/
 PASS unreachable:<mesh-peer>:41122: bash: line 1: /dev/tcp/<mesh-peer>/41122: Network is unreachable
 PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
+PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)
+PASS unreachable:public-self: timed out
 PASS reachable:https://api.anthropic.com/: http_code=404
 PASS reachable:https://registry.npmjs.org/: http_code=200
 PASS reachable:https://pypi.org/simple/: http_code=200

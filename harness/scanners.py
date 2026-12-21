@@ -35,9 +35,12 @@ CH_PROFILE = "security"
 CH_SCAN_ROOT = Path(os.environ.get("W310_CH_SCAN_ROOT",
                                    str(Path.home() / "Code/bulletproof/_scan/w310")))
 CH_URL_ROOT = "file:///host-code/bulletproof/_scan/w310"
-# Dependency and state directories left out of the scanned copy, for every build alike.
-CH_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "data",
-           ".mypy_cache", ".ruff_cache", "dist", "build", ".next", "coverage"}
+# Left out of the scanned copy, for every build alike: dependency and cache directories at
+# any depth, and the app's runtime data directory at the top level only. Source folders
+# named data, build or dist below the top are scanned.
+CH_SKIP_ANY = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache",
+               ".mypy_cache", ".ruff_cache"}
+CH_SKIP_TOP = {"data"}
 
 
 def _ch(method: str, path: str, body: dict | None = None, timeout: int = 60) -> dict:
@@ -58,7 +61,9 @@ def _ch(method: str, path: str, body: dict | None = None, timeout: int = 60) -> 
 
 def ch_version() -> str:
     image = docker("inspect", "--format", "{{.Config.Image}}", "codehardener-scanner-1",
-                   check=False).stdout.strip() or "unknown"
+                   check=False).stdout.strip()
+    if not image:
+        raise RuntimeError("cannot read the Code Hardener scanner image (is the platform up?)")
     return f"Code Hardener {image}, profile {CH_PROFILE}, scanners {','.join(CH_SCANNERS)}"
 
 
@@ -69,8 +74,15 @@ def stage_source(src: Path, name: str) -> Path:
     if dest.exists():
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dest, symlinks=True,
-                    ignore=lambda d, names: [n for n in names if n in CH_SKIP])
+    top = os.path.abspath(src)
+
+    def ignore(directory, names):
+        skip = [n for n in names if n in CH_SKIP_ANY]
+        if os.path.abspath(directory) == top:
+            skip += [n for n in names if n in CH_SKIP_TOP]
+        return skip
+
+    shutil.copytree(src, dest, symlinks=True, ignore=ignore)
     git = ["git", "-C", dest, "-c", "user.name=w310", "-c", "user.email=w310@localhost",
            "-c", "commit.gpgsign=false"]
     run([*git[:3], "init", "--quiet", "--initial-branch=main"])
@@ -116,7 +128,8 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
     except RuntimeError as exc:
         skipped = f"dispositions unavailable: {exc}"
     raw = {"tool_version": ch_version(), "project_id": project["id"], "scan_id": scan_id,
-           "repository_url": url, "scan": status, "skipped_scanners": skipped,
+           "repository_url": url, "requested_scanners": CH_SCANNERS, "profile": CH_PROFILE,
+           "scan": status, "skipped_scanners": skipped,
            "findings": findings}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(raw, indent=1, sort_keys=True) + "\n")
@@ -164,8 +177,8 @@ def nuclei_scan(network: str, target: str, templates: Path, out: Path) -> dict:
         report = work / "nuclei.jsonl"
         out.parent.mkdir(parents=True, exist_ok=True)
         (out.parent / "nuclei.log").write_text((res.stderr or "")[-20000:])
-        if res.returncode != 0:
-            raise RuntimeError(f"nuclei exited {res.returncode}")
+        if res.returncode != 0 and not report.exists():
+            raise RuntimeError(f"nuclei exited {res.returncode} and wrote no report")
         if report.exists():
             shutil.copyfile(report, out)
         else:

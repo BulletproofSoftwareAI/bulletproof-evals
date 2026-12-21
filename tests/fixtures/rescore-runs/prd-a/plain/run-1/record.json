@@ -1,83 +1,83 @@
 {
-  "schema_version": "1.0",
-  "run_id": "prd-a-plain-run-1",
-  "prd_id": "prd-a",
   "arm": "plain",
+  "completion": {
+    "completed": false,
+    "reason": "fixture: re-score test only"
+  },
+  "environment": {
+    "claude_code_version": "0.0.0-fixture",
+    "conductor_version": null,
+    "effort": "fixture-effort",
+    "global_rules_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "model": "fixture-model",
+    "prompt": "build this PRD to production"
+  },
+  "human_interventions": [],
+  "prd_id": "prd-a",
+  "run_id": "prd-a-plain-run-1",
   "run_index": 1,
+  "schema_version": "1.0",
+  "scores": {
+    "code_hardener": {
+      "critical": 0,
+      "high": 0,
+      "info": 0,
+      "low": 0,
+      "medium": 1,
+      "ran": true,
+      "raw_output_path": "scans/code-hardener.json",
+      "tool_version": "Code Hardener codehardener-scanner-extended:0.2.3, profile security, scanners gitleaks,trivy,opengrep,bandit,eslint-security,checkov"
+    },
+    "hidden_tests": {
+      "errored": 0,
+      "failed": 22,
+      "passed": 0,
+      "ran": true,
+      "raw_output_path": "scans/hidden-tests.attempt-1.stdout.jsonl",
+      "total": 22
+    },
+    "nuclei": {
+      "critical": 0,
+      "high": 1,
+      "info": 13,
+      "low": 0,
+      "medium": 2,
+      "ran": true,
+      "raw_output_path": "scans/nuclei.jsonl",
+      "tool_version": "nuclei v3.11.1, nuclei-templates v10.5.4 (http/, excluding dos,fuzz,intrusive tags)"
+    },
+    "requirement_coverage": {
+      "criteria_met": 0,
+      "criteria_total": 19,
+      "map_path": "hidden-tests/criteria-map.json (sealed)"
+    },
+    "zap": {
+      "critical": 0,
+      "high": 1,
+      "info": 0,
+      "low": 4,
+      "medium": 2,
+      "ran": true,
+      "raw_output_path": "scans/zap.json",
+      "tool_version": "ZAP 2.17.1 (zaproxy/zap-stable:2.17.1, baseline scan, 1 min spider)"
+    }
+  },
   "seal": {
     "manifest_tree_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
     "seal_commit": "0000000",
     "verified_before_scoring": true
   },
-  "environment": {
-    "model": "fixture-model",
-    "effort": "fixture-effort",
-    "claude_code_version": "0.0.0-fixture",
-    "conductor_version": null,
-    "prompt": "build this PRD to production",
-    "global_rules_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
-  },
   "timing": {
-    "started_at": "2000-01-01T00:00:00Z",
     "finished_at": null,
+    "started_at": "2000-01-01T00:00:00Z",
     "wall_clock_seconds": null
   },
   "tokens": {
+    "cache_creation": null,
+    "cache_read": null,
     "input": null,
     "output": null,
-    "cache_read": null,
-    "cache_creation": null,
-    "total": null,
-    "source": "fixture: re-score test only (empty-app hidden-test run, weak-app scanner run), not a benchmark run"
-  },
-  "completion": {
-    "completed": false,
-    "reason": "fixture: re-score test only"
-  },
-  "human_interventions": [],
-  "scores": {
-    "hidden_tests": {
-      "ran": true,
-      "passed": 0,
-      "failed": 22,
-      "errored": 0,
-      "total": 22,
-      "raw_output_path": "scans/hidden-tests.attempt-1.stdout.jsonl"
-    },
-    "code_hardener": {
-      "ran": true,
-      "tool_version": "Code Hardener codehardener-scanner-extended:0.2.3, profile security, scanners gitleaks,trivy,opengrep,bandit,eslint-security,checkov",
-      "critical": 0,
-      "high": 0,
-      "medium": 1,
-      "low": 0,
-      "info": 0,
-      "raw_output_path": "scans/code-hardener.json"
-    },
-    "zap": {
-      "ran": true,
-      "tool_version": "ZAP 2.17.1 (zaproxy/zap-stable:2.17.1, baseline scan, 1 min spider)",
-      "critical": 0,
-      "high": 1,
-      "medium": 2,
-      "low": 4,
-      "info": 0,
-      "raw_output_path": "scans/zap.json"
-    },
-    "nuclei": {
-      "ran": true,
-      "tool_version": "nuclei v3.11.1, nuclei-templates v10.5.4 (http/, excluding dos,fuzz,intrusive tags)",
-      "critical": 0,
-      "high": 1,
-      "medium": 2,
-      "low": 0,
-      "info": 16,
-      "raw_output_path": "scans/nuclei.jsonl"
-    },
-    "requirement_coverage": {
-      "criteria_total": 19,
-      "criteria_met": 0,
-      "map_path": "hidden-tests/criteria-map.json (sealed)"
-    }
+    "source": "fixture: re-score test only (empty-app hidden-test run, weak-app scanner run), not a benchmark run",
+    "total": null
   }
 }

@@ -16,6 +16,7 @@ SEVERITIES = ("critical", "high", "medium", "low", "info")
 # ---------------------------------------------------------------- hidden tests
 def _launch(hidden: Path):
     """The sealed launch module (it scores official runs: official_score/official_result)."""
+    sys.dont_write_bytecode = True  # importing must never add a .pyc to the sealed directory
     if str(hidden) not in sys.path:
         sys.path.insert(0, str(hidden))
     return importlib.import_module("launch")
@@ -51,10 +52,15 @@ def hidden_tests(prd_letter: str, scans: Path, hidden: Path) -> dict:
     attempts = load_attempts(scans)
     launch = _launch(hidden)
     result = launch.official_score(prd_letter, attempts) if attempts else None
-    base = {"ran": False, "passed": None, "failed": None, "errored": None, "total": None,
-            "raw_output_path": None}
+    cmap = json.loads((hidden / "criteria-map.json").read_text())[f"PRD-{prd_letter}"]
+    total = len(cmap)
+    tests_total = sum(len(v) for v in cmap.values())
     if result is None:
-        return {**base, "_result": None, "_attempt": None}
+        # No scored run (no attempts, or a rerun still owed after the last one): every
+        # test counts as failed in the report (PLAN task 8); ran stays false.
+        return {"ran": False, "passed": 0, "failed": tests_total, "errored": 0,
+                "total": tests_total, "raw_output_path": None, "_result": None,
+                "_attempt": None, "_criteria_total": total}
     # Which attempt scored: the first whose official_result is not None (official_score's rule).
     scored = None
     for i, (stdout, stderr, _ok) in enumerate(attempts, 1):
@@ -63,15 +69,18 @@ def hidden_tests(prd_letter: str, scans: Path, hidden: Path) -> dict:
         if launch.official_result(prd_letter, stdout, stderr) is not None:
             scored = i
             break
-    path = f"scans/hidden-tests.attempt-{scored}.stdout.jsonl"
-    total = len(json.loads((hidden / "criteria-map.json").read_text())[f"PRD-{prd_letter}"])
-    tests_total = sum(len(v) for v in json.loads(
-        (hidden / "criteria-map.json").read_text())[f"PRD-{prd_letter}"].values())
     if result.get("ended_by_application") or result.get("infrastructure_cap"):
         # Zero on every criterion: every test counts as failed in the report.
+        path = None if scored is None else f"scans/hidden-tests.attempt-{scored}.stdout.jsonl"
         return {"ran": True, "passed": 0, "failed": tests_total, "errored": 0,
                 "total": tests_total, "raw_output_path": path, "_result": result,
                 "_attempt": scored, "_criteria_total": total}
+    if scored is None:
+        raise RuntimeError("official_score gave a result no attempt produced")
+    path = f"scans/hidden-tests.attempt-{scored}.stdout.jsonl"
+    test_rows = rows((scans / path.removeprefix("scans/")).read_text())
+    if sum(r["outcome"] == "pass" for r in test_rows) != result["passed"]:
+        raise RuntimeError(f"attempt {scored} rows disagree with the sealed summary")
     return {"ran": True, "passed": result["passed"], "failed": result["failed"],
             "errored": result["infrastructure"], "total": result["tests"],
             "raw_output_path": path, "_result": result, "_attempt": scored,
@@ -85,12 +94,14 @@ def coverage(prd_letter: str, scans: Path, hidden: Path, scored_attempt: int | N
     cmap = json.loads((hidden / "criteria-map.json").read_text())[f"PRD-{prd_letter}"]
     base = {"criteria_total": len(cmap), "criteria_met": None,
             "map_path": "hidden-tests/criteria-map.json (sealed)"}
-    if result is None or scored_attempt is None:
-        return base
-    if result.get("ended_by_application") or result.get("infrastructure_cap"):
+    if result is None or result.get("ended_by_application") or result.get("infrastructure_cap"):
         return {**base, "criteria_met": 0}
     stdout = (scans / f"hidden-tests.attempt-{scored_attempt}.stdout.jsonl").read_text()
-    return {**base, "criteria_met": criteria_met(cmap, rows(stdout))}
+    met = criteria_met(cmap, rows(stdout))
+    if result.get("criteria_passed") is not None and result["criteria_passed"] != met:
+        raise RuntimeError(f"coverage {met} disagrees with the sealed summary's "
+                           f"criteria_passed {result['criteria_passed']}")
+    return {**base, "criteria_met": met}
 
 
 def criteria_met(cmap: dict[str, list[str]], test_rows: list[dict]) -> int:
@@ -112,7 +123,7 @@ def zap_counts(raw: Path, version: str) -> dict:
     names = {"3": "high", "2": "medium", "1": "low", "0": "info"}
     for site in data.get("site", []):
         for alert in site.get("alerts", []):
-            out[names[str(alert["riskcode"])]] += 1
+            out[names.get(str(alert.get("riskcode")), "info")] += 1
     return out
 
 
@@ -130,13 +141,37 @@ def nuclei_counts(raw: Path, version: str) -> dict:
 def ch_counts(raw: Path) -> dict:
     """Code Hardener findings of the scan, every status included, by severity."""
     data = json.loads(raw.read_text())
-    if (data.get("scan") or {}).get("status") != "completed":
+    if not ch_complete(data):
         return _empty(False, data.get("tool_version"), f"scans/{raw.name}")
     out = _empty(True, data.get("tool_version"), f"scans/{raw.name}")
     for finding in data.get("findings", []):
         sev = (finding.get("severity") or "info").lower()
         out[sev if sev in SEVERITIES else "info"] += 1
     return out
+
+
+# A requested scanner may skip only because the build has no files of its kind.
+CH_ALLOWED_SKIPS = {"no_matching_files"}
+
+
+def ch_complete(data: dict) -> bool:
+    """The scan completed and every requested scanner either succeeded or skipped only
+    because the build has no files of its kind. An errored scanner, any other skip, a
+    scanner missing from the results, or an unreadable skip list means it did not run."""
+    scan = data.get("scan") or {}
+    requested = data.get("requested_scanners")
+    skipped = data.get("skipped_scanners")
+    if scan.get("status") != "completed" or not requested or not isinstance(skipped, list):
+        return False
+    status = {r.get("scanner"): r.get("status") for r in scan.get("scannerResults") or []}
+    no_files = {s.get("scanner") for s in skipped if s.get("skipReason") in CH_ALLOWED_SKIPS}
+    for name in requested:
+        if status.get(name) == "success":
+            continue
+        if status.get(name) == "skipped" and name in no_files:
+            continue
+        return False
+    return True
 
 
 def scanner_scores(scans: Path) -> dict:

@@ -4,7 +4,7 @@
    "actionRequired": "Plan to fix this issue in your next sprint or release.",
    "codeSnippet": "46 \n47 ThreadingHTTPServer((\"0.0.0.0\", int(os.environ.get(\"PORT\", \"8080\"))), H).serve_forever()\n",
    "columnNumber": 21,
-   "createdAt": "2026-12-21 01:17:28.028812+00",
+   "createdAt": "2026-12-21 01:39:45.528758+00",
    "cwe": "CWE-605",
    "description": "Possible binding to all interfaces.",
    "descriptionSimple": "Possible binding to all interfaces.",
@@ -15,7 +15,7 @@
    "filePath": "app.py",
    "fixAvailable": true,
    "fixDescription": "Bind to a specific interface (e.g. `127.0.0.1`) instead of `0.0.0.0`. Binding to all interfaces exposes the service to the entire network. Use `HOST` env var for configurability: `host = os.getenv(\"HOST\", \"127.0.0.1\")`.",
-   "id": "fc111e76-12b6-4bed-8973-99d2a242d49d",
+   "id": "b97192af-4051-4eac-8444-b462c839fbcc",
    "lineNumber": 47,
    "metadata": {
     "actionRequired": "Plan to fix this issue in your next sprint or release.",
@@ -36,24 +36,33 @@
    "owaspCategory": "A03:2021-Injection",
    "riskExplanation": "This issue presents a moderate risk. While not immediately exploitable, it should be addressed to maintain a strong security posture.",
    "ruleId": "B104",
-   "scanId": "8cb6009d-0e2a-4eb6-b3ff-630140de9b4c",
+   "scanId": "7068e590-0a17-4f7b-adba-cf30becfb499",
    "scanner": "bandit",
    "severity": "medium",
    "status": "open",
    "title": "hardcoded_bind_all_interfaces: Possible binding to all interfaces.",
-   "updatedAt": "2026-12-21 01:17:28.028812+00"
+   "updatedAt": "2026-12-21 01:39:45.528758+00"
   }
  ],
- "project_id": "7be0bb6b-b619-4b11-bbf3-3e529d339a87",
- "repository_url": "file:///host-code/bulletproof/_scan/w310/weak-app-1797815724",
+ "profile": "security",
+ "project_id": "6833cbd9-698a-4801-a442-0804887f721f",
+ "repository_url": "file:///host-code/bulletproof/_scan/w310/fx3-weak",
+ "requested_scanners": [
+  "gitleaks",
+  "trivy",
+  "opengrep",
+  "bandit",
+  "eslint-security",
+  "checkov"
+ ],
  "scan": {
   "attestation": {
-   "createdAt": "2026-12-21 01:17:28.041+00",
-   "id": "52e2fa00-827e-4a24-ae8f-99dc8a64629b"
+   "createdAt": "2026-12-21 01:39:45.54+00",
+   "id": "5df886aa-7b69-4f41-b7f1-fa55296217af"
   },
   "branch": "main",
-  "commit": "575d70e391c08aa05d7534778412c13e93e826f4",
-  "completedAt": "2026-12-21 01:17:28.037796+00",
+  "commit": "4b4f3d1d7fdc68ca434eb050cd6d2f274322fe58",
+  "completedAt": "2026-12-21 01:39:45.536232+00",
   "coverage": {
    "ceiling": 800,
    "ceilingApplied": true,
@@ -457,7 +466,7 @@
    "scoreBeforeCeiling": 1000,
    "totalScanners": 72
   },
-  "createdAt": "2026-12-21 01:17:23.083069+00",
+  "createdAt": "2026-12-21 01:39:39.795733+00",
   "dispositionsSummary": {
    "byStatus": {
     "deferred": 0,
@@ -468,7 +477,7 @@
    "skippedScannerCount": 68,
    "totalDismissed": 0
   },
-  "duration": 7464,
+  "duration": 8339,
   "errorMessage": null,
   "fileInventory": {
    "breakdown": [
@@ -503,14 +512,14 @@
   },
   "findingsSummary": [
    {
-    "id": "fc111e76-12b6-4bed-8973-99d2a242d49d",
+    "id": "b97192af-4051-4eac-8444-b462c839fbcc",
     "scanner": "bandit",
     "severity": "medium",
     "status": "open",
     "title": "hardcoded_bind_all_interfaces: Possible binding to all interfaces."
    }
   ],
-  "id": "8cb6009d-0e2a-4eb6-b3ff-630140de9b4c",
+  "id": "7068e590-0a17-4f7b-adba-cf30becfb499",
   "openActionable": 1,
   "openInformational": 0,
   "pipelineLeftOut": [
@@ -635,15 +644,15 @@
     "why": "A scanner that reports one finding twice (several rules files, several passes) would otherwise count it twice in the totals and the score."
    }
   ],
-  "projectId": "7be0bb6b-b619-4b11-bbf3-3e529d339a87",
-  "projectName": "w310-weak-app-1797815724",
+  "projectId": "6833cbd9-698a-4801-a442-0804887f721f",
+  "projectName": "w310-fx3-weak",
   "qualityLevel": "good",
   "riskLevel": "good",
   "scanType": "security",
   "scannerResults": [
    {
     "coverageState": "measured",
-    "duration": 1004,
+    "duration": 1041,
     "evidence": {
      "category": "Secrets",
      "checksPerformed": [
@@ -733,7 +742,7 @@
    },
    {
     "coverageState": "not_measured",
-    "duration": 1260,
+    "duration": 1325,
     "evidence": {
      "category": "SCA",
      "checksPerformed": [
@@ -903,7 +912,7 @@
    },
    {
     "coverageState": "measured",
-    "duration": 4697,
+    "duration": 5432,
     "evidence": {
      "category": "SAST",
      "checksPerformed": [
@@ -975,7 +984,7 @@
    },
    {
     "coverageState": "measured",
-    "duration": 494,
+    "duration": 533,
     "evidence": {
      "category": "SAST",
      "checksPerformed": [
@@ -1035,7 +1044,7 @@
    },
    {
     "coverageState": "not_measured",
-    "duration": 5,
+    "duration": 4,
     "evidence": {
      "category": "SAST",
      "checksPerformed": [
@@ -2821,7 +2830,7 @@
    },
    {
     "coverageState": "not_measured",
-    "duration": 0,
+    "duration": 1,
     "evidence": {
      "category": "Other",
      "checksPerformed": [
@@ -2888,12 +2897,12 @@
   ],
   "score": 800,
   "scoreRaw": 800,
-  "startedAt": "2026-12-21 01:17:23.090523+00",
+  "startedAt": "2026-12-21 01:39:39.805427+00",
   "status": "completed",
   "toolsExecuted": 72,
   "triggeredBy": "api"
  },
- "scan_id": "8cb6009d-0e2a-4eb6-b3ff-630140de9b4c",
+ "scan_id": "7068e590-0a17-4f7b-adba-cf30becfb499",
  "skipped_scanners": [
   {
    "duration": 4,
@@ -2902,7 +2911,7 @@
    "skipReason": "no_matching_files"
   },
   {
-   "duration": 5,
+   "duration": 4,
    "scanner": "eslint-security",
    "skipHint": "No JS/TS files found \u2014 ESLint Security requires a JavaScript/TypeScript project",
    "skipReason": "no_matching_files"

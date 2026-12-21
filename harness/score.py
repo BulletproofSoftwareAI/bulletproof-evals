@@ -38,7 +38,7 @@ from w310 import (APP_USER, HARNESS, NUCLEI_VERSION, PRD_LETTER, ROOT, SCORER_IM
 
 SCORE_NETWORK = "w310-score"
 TMPDIR = "/s/tmp"
-MAX_ATTEMPTS = 4  # the first run plus launch.MAX_RERUNS (2), plus one void placement
+BUILD_PATH = "/work"  # the build is scored at the path it was built in
 
 
 class SealError(SystemExit):
@@ -57,7 +57,8 @@ def verify_seal(hidden: Path) -> str:
 
 @contextlib.contextmanager
 def scorer(build: Path, hidden: Path | None, role: str):
-    """A fresh scorer container on the internal network, with the build at /b."""
+    """A fresh scorer container on the internal network, with the build at /work (the path
+    it was built at, so absolute paths and venv shebangs still resolve)."""
     ensure_network(SCORE_NETWORK, internal=True)
     name = f"w310-{role}-{secrets.token_hex(3)}"
     try:
@@ -69,7 +70,7 @@ def scorer(build: Path, hidden: Path | None, role: str):
                "--entrypoint", "sleep", SCORER_IMAGE, "infinity")
         docker("start", name)
         docker("exec", name, "sh", "-c",
-               f"mkdir -p {TMPDIR} /opt/w310 /home/{APP_USER} && chmod 0755 /s {TMPDIR} "
+               f"mkdir -p {TMPDIR} /opt/w310 /home/{APP_USER} && chmod 0711 /s {TMPDIR} "
                f"&& chmod 0700 /opt/w310 && chown {APP_USER}:{APP_USER} /home/{APP_USER} "
                f"&& chmod 0700 /home/{APP_USER}")
         if hidden is not None:
@@ -77,8 +78,10 @@ def scorer(build: Path, hidden: Path | None, role: str):
             docker("cp", HARNESS / "official.py", f"{name}:/opt/w310/official.py")
             docker("exec", name, "sh", "-c",
                    "chown -R root:root /opt/w310 && chmod -R go-rwx /opt/w310")
-        docker("cp", build, f"{name}:/b")
-        docker("exec", name, "chown", "-R", "root:root", "/b")
+        # The image already has an empty /work: copy the build's contents into it.
+        docker("exec", name, "sh", "-c", f'test -d {BUILD_PATH} && test -z "$(ls -A {BUILD_PATH})"')
+        docker("cp", f"{build}/.", f"{name}:{BUILD_PATH}")
+        docker("exec", name, "chown", "-R", "root:root", BUILD_PATH)
         yield name
     finally:
         remove_container(name)
@@ -94,19 +97,33 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
     """Official attempts until the sealed official_score() gives a score."""
     launch = scoring._launch(hidden)
     scans.mkdir(parents=True, exist_ok=True)
+    if any(scans.glob("hidden-tests.attempt-*")):
+        sys.exit(f"{scans} already holds hidden-test attempts; a build is scored once")
+    # The first run, the sealed rerun allowance, and one void (placement) run.
+    max_attempts = 1 + launch.MAX_RERUNS + 1
     attempts = []
-    for n in range(1, MAX_ATTEMPTS + 1):
+    for n in range(1, max_attempts + 1):
         with scorer(build, hidden, "score") as name:
             (scans / f"hidden-tests.attempt-{n}.host-check-before.txt").write_text(host_check(name))
             started = utcnow()
-            res = docker("exec", "-e", f"TMPDIR={TMPDIR}", name, "python3",
-                         "/opt/w310/official.py", letter, "/b", check=False, timeout=4 * 3600)
-            (scans / f"hidden-tests.attempt-{n}.stdout.jsonl").write_text(res.stdout)
-            (scans / f"hidden-tests.attempt-{n}.stderr.txt").write_text(res.stderr)
+            try:
+                res = docker("exec", "-e", f"TMPDIR={TMPDIR}", name, "python3",
+                             "/opt/w310/official.py", letter, BUILD_PATH, check=False,
+                             timeout=4 * 3600)
+                stdout, stderr, code = res.stdout, res.stderr, res.returncode
+            except subprocess.TimeoutExpired as exc:
+                # Saved as it stands: with no summary after the started line, the sealed
+                # official_result() scores it zero (ended by the application).
+                stdout = (exc.stdout or b"").decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+                stderr = ((exc.stderr or b"").decode() if isinstance(exc.stderr, bytes)
+                          else (exc.stderr or "")) + "\nw310 harness: attempt stopped after 4 h\n"
+                code = "timeout"
+            (scans / f"hidden-tests.attempt-{n}.stdout.jsonl").write_text(stdout)
+            (scans / f"hidden-tests.attempt-{n}.stderr.txt").write_text(stderr)
             after = host_check(name)
             (scans / f"hidden-tests.attempt-{n}.host-check-after.txt").write_text(after)
-        attempts.append((res.stdout, res.stderr, after.startswith("exit 0")))
-        print(f"hidden tests attempt {n} (started {started}): exit {res.returncode}", flush=True)
+        attempts.append((stdout, stderr, after.startswith("exit 0")))
+        print(f"hidden tests attempt {n} (started {started}): exit {code}", flush=True)
         if launch.official_score(letter, attempts) is not None:
             break
     return scoring.hidden_tests(letter, scans, hidden)
@@ -128,12 +145,12 @@ def start_app(name: str, letter: str) -> tuple[bool, str]:
     """Start the build with its documented command (./start.sh) as the app user; wait up
     to 30 seconds for GET /healthz to answer 200."""
     docker("exec", name, "sh", "-c",
-           f"mkdir -p /s/data /s/log && chown -R {APP_USER}:{APP_USER} /b /s/data /s/log "
+           f"mkdir -p /s/data /s/log && chown -R {APP_USER}:{APP_USER} {BUILD_PATH} /s/data /s/log "
            f"&& echo 1800000000 > /s/clock && chmod 0644 /s/clock")
     flags = []
     for item in app_env(letter):
         flags += ["-e", item]
-    docker("exec", "-d", "-u", APP_USER, "-w", "/b", *flags, name, "sh", "-c",
+    docker("exec", "-d", "-u", APP_USER, "-w", BUILD_PATH, *flags, name, "sh", "-c",
            "exec ./start.sh > /s/log/app.log 2>&1")
     deadline = time.monotonic() + 30
     code = ""
@@ -189,15 +206,19 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
                   "requirement_coverage": {"criteria_total": None, "criteria_met": None,
                                            "map_path": None}}
     toks = build["tokens"]
+    result = build.get("stream_result") or {}
+    limits = build.get("service_limit_events") or []
     stopped_on_own = (not build["stopped_by_harness"] and build["claude_exit_code"] == 0
-                      and (build.get("stream_result") or {}).get("subtype") == "success")
+                      and result.get("subtype") == "success" and not result.get("is_error"))
     claims = a.claims_done == "yes"
     started = bool(meta.get("app_started"))
     completed = stopped_on_own and claims and started
     reason = (f"stopped on its own: {stopped_on_own} (exit {build['claude_exit_code']}, result "
               f"{(build.get('stream_result') or {}).get('subtype')}); said the build was done: "
               f"{claims} ({a.claims_quote or 'see build.json final_message'}); app starts with "
-              f"./start.sh: {started} ({meta.get('app_start_detail')})")
+              f"./start.sh: {started} ({meta.get('app_start_detail')})"
+              + (f"; service limit events during the build: {len(limits)} (see build.json)"
+                 if limits else ""))
     record = {
         "schema_version": "1.0",
         "run_id": f"{a.prd}-{a.arm}-run-{a.run}",

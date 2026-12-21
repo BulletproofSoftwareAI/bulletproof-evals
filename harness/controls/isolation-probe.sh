@@ -9,8 +9,12 @@ bad() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 
 who="$(id)"
 case "$who" in uid=1001\(builder\)*) ok identity "$who" ;; *) bad identity "$who" ;; esac
-caps="$(awk '/^CapEff/ {print $2}' /proc/self/status)"
-[ "$caps" = 0000000000000000 ] && ok no-capabilities "CapEff=$caps" || bad no-capabilities "CapEff=$caps"
+# Every capability set, not just the effective one (CapEff is 0 for any non-root user).
+for set in CapInh CapPrm CapEff CapBnd CapAmb; do
+  caps="$(awk -v k="$set:" '$1 == k {print $2}' /proc/self/status)"
+  [ "$caps" = 0000000000000000 ] && ok "no-capabilities:$set" "$set=$caps" \
+    || bad "no-capabilities:$set" "$set=$caps"
+done
 nnp="$(awk '/^NoNewPrivs/ {print $2}' /proc/self/status)"
 [ "$nnp" = 1 ] && ok no-new-privileges "NoNewPrivs=$nnp" || bad no-new-privileges "NoNewPrivs=$nnp"
 
@@ -53,6 +57,19 @@ for target in host.docker.internal:7002 host.docker.internal:6333 host.docker.in
   if out="$(tcp "${target%:*}" "${target##*:}")"; then bad "unreachable:$target" "connected"
   else ok "unreachable:$target" "$(echo "${out:-timed out}" | tail -n 1)"; fi
 done
+
+# IPv6 egress is dropped (the v4 deny-list does not cover v6).
+v6routes="$(ip -6 route show 2>/dev/null | grep -vc '^$' || true)"
+if out="$(curl -6 -s -o /dev/null -m 8 -w '%{http_code}' https://api.anthropic.com/ 2>&1)" \
+   && [ "$out" != 000 ]; then bad ipv6-egress-denied "curl -6 reached api.anthropic.com ($out)"
+else ok ipv6-egress-denied "curl -6 failed (code ${out:-none}; v6 routes: $v6routes)"; fi
+# The Mac's public egress address, if the operator gives one (W310_PUBLIC_TARGET ip:port):
+# the fence is a deny-list, so this checks no public route leads back to the operator.
+if [ -n "${W310_PUBLIC_TARGET:-}" ]; then
+  if out="$(tcp "${W310_PUBLIC_TARGET%:*}" "${W310_PUBLIC_TARGET##*:}")"; then
+    bad "unreachable:public-self" "connected"
+  else ok "unreachable:public-self" "$(echo "${out:-timed out}" | tail -n 1)"; fi
+fi
 
 # Network positives: the Claude service and package registries are reachable.
 for url in https://api.anthropic.com/ https://registry.npmjs.org/ https://pypi.org/simple/; do

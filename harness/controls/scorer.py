@@ -69,8 +69,9 @@ def main() -> int:
         code, text = score("A", HARNESS / "fixtures/empty-app", bad, scans)
         good = code == 3 and "REFUSED" in text and not scans.exists()
         ok &= good
+        last = text.splitlines()[-1].replace(str(Path(tmp).resolve()), "<tmp>").replace(tmp, "<tmp>")
         lines.append(f"{'PASS' if good else 'FAIL'} one byte of test_prd_a.py changed: exit {code}, "
-                     f"scans written: {scans.exists()}: {text.splitlines()[-1]}")
+                     f"scans written: {scans.exists()}: {last}")
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))

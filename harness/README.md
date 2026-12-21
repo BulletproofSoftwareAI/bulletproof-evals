@@ -52,3 +52,12 @@ python3 tests/test-schema.py && scripts/rescore.sh DIR
 if that is yes, the agent stopped on its own, and `./start.sh` serves `/healthz`.
 Transcripts and the stream log stay on the operator's machine (git-ignored): they
 can hold anything the agent printed.
+
+The subscription login is in the builder's environment for the whole run, so the agent
+can read it and could write it into its build, a transcript or its final message.
+`build.py` scrubs every text file it copies out (and so the `final_message` in
+`build.json`, which is committed) of the login value and of any `sk-ant-` token shape,
+and records the count as `login_occurrences_scrubbed`; anything above 0 means the
+login was exposed and should be rotated (`claude setup-token` again). `build.json`
+also records `service_limit_events` (rate-limit or overload signs in the stream) and
+`token_cross_check` (the transcript count beside the stream's own `modelUsage`).

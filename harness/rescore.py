@@ -42,11 +42,17 @@ def main() -> int:
         print(f"REFUSED: verify-seal exited {seal.returncode}; nothing was scored")
         return 3
     records = sorted(a.runs.glob("*/*/run-*/record.json"))
+    if not records:
+        print(f"no run records under {a.runs}")
+        return 1
     bad = 0
     for path in records:
         record = json.loads(path.read_text())
-        letter = PRD_LETTER[record["prd_id"]]
-        again = scoring.all_scores(letter, path.parent / "scans", a.hidden.resolve())
+        if record["prd_id"] not in PRD_LETTER:  # the task 7 fixture PRD: scanners only
+            again = {**record["scores"], **scoring.scanner_scores(path.parent / "scans")}
+        else:
+            again = scoring.all_scores(PRD_LETTER[record["prd_id"]], path.parent / "scans",
+                                       a.hidden.resolve())
         problems = diff(record["scores"], again)
         rel = path.relative_to(a.runs)
         if problems:
@@ -57,7 +63,8 @@ def main() -> int:
         else:
             ht, cov = again["hidden_tests"], again["requirement_coverage"]
             print(f"OK   {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
-                  f"{cov['criteria_met']}/{cov['criteria_total']}, scanners reproduced")
+                  f"{cov['criteria_met']}/{cov['criteria_total']}, scanners reproduced "
+                  "(scores only: tokens and completion come from build.json and are not recomputed)")
     print(f"{len(records)} record(s), {bad} with a difference")
     return 1 if bad else 0
 
