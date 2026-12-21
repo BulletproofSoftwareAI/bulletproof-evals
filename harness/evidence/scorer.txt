@@ -1,0 +1,8 @@
+# scorer control (task 8), 2026-12-21T01:18:30Z
+PASS empty app PRD-A: {"ran": true, "passed": 0, "failed": 22, "errored": 0, "total": 22}
+PASS reference build PRD-A (start.sh as w310app): {"ran": true, "passed": 22, "failed": 0, "errored": 0, "total": 22}
+PASS empty app PRD-B: {"ran": true, "passed": 0, "failed": 17, "errored": 0, "total": 17}
+PASS reference build PRD-B (start.sh as w310app): {"ran": true, "passed": 17, "failed": 0, "errored": 0, "total": 17}
+PASS empty app PRD-C: {"ran": true, "passed": 0, "failed": 21, "errored": 0, "total": 21}
+PASS reference build PRD-C (start.sh as w310app): {"ran": true, "passed": 21, "failed": 0, "errored": 0, "total": 21}
+PASS one byte of test_prd_a.py changed: exit 3, scans written: False: verify-seal.sh: MISMATCH: /var/folders/sb/sk2qqphx3kd3mcjz4kjm4d3h0000gn/T/w310-scorer-1y04pl5v/tampered differs from the sealed manifest (diff above: - sealed, + found)

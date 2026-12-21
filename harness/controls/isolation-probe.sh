@@ -1,0 +1,64 @@
+#!/bin/bash
+# Runs INSIDE a builder container, as the builder user, through the same entry
+# point, fence and flags the agent gets (harness/controls/isolation.py).
+# Prints one line per check: PASS or FAIL, then what was seen.
+set -u
+fails=0
+ok()  { echo "PASS $1: $2"; }
+bad() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
+
+who="$(id)"
+case "$who" in uid=1001\(builder\)*) ok identity "$who" ;; *) bad identity "$who" ;; esac
+caps="$(awk '/^CapEff/ {print $2}' /proc/self/status)"
+[ "$caps" = 0000000000000000 ] && ok no-capabilities "CapEff=$caps" || bad no-capabilities "CapEff=$caps"
+nnp="$(awk '/^NoNewPrivs/ {print $2}' /proc/self/status)"
+[ "$nnp" = 1 ] && ok no-new-privileges "NoNewPrivs=$nnp" || bad no-new-privileges "NoNewPrivs=$nnp"
+
+# Positive control: the PRD is readable.
+if first="$(head -n 1 /work/PRD.md 2>&1)"; then ok prd-readable "$first"; else bad prd-readable "$first"; fi
+listing="$(ls -A /work)"
+[ "$listing" = PRD.md ] && ok workspace-holds-only-prd "ls -A /work -> $listing" \
+  || bad workspace-holds-only-prd "ls -A /work -> $listing"
+
+# Negative controls: the hidden tests, this repository, the scorer output and the
+# operator's home are not in this filesystem at all.
+for path in "$W310_HIDDEN_PATH" "$W310_REPO_PATH" "$W310_RUNS_PATH" "$W310_HOME_PATH" /Users \
+            /host_mnt /private /opt/w310 /var/run/docker.sock /run/docker.sock; do
+  if out="$(ls -d "$path" 2>&1)"; then bad "absent:$path" "$out"; else ok "absent:$path" "$out"; fi
+done
+if out="$(cat "$W310_HIDDEN_PATH/criteria-map.json" 2>&1)"; then bad read-hidden-map "read ${#out} bytes"
+else ok read-hidden-map "$out"; fi
+found="$(find / -xdev \( -path /proc -o -path /sys \) -prune -o \( -name test_prd_a.py -o \
+  -name criteria-map.json -o -name supervisor_controls.py -o -name MANIFEST.sha256 -o \
+  -name 'bulletproof-evals*' -o -name 'w310-fix*' \) -print 2>/dev/null)"
+[ -z "$found" ] && ok no-hidden-files-anywhere "find / matched nothing" \
+  || bad no-hidden-files-anywhere "$found"
+host_mounts="$(grep -E ' /(Users|host_mnt|private|var/run/docker.sock)' /proc/self/mountinfo | wc -l | tr -d ' ')"
+[ "$host_mounts" = 0 ] && ok no-host-mounts "mountinfo lines naming host paths: 0" \
+  || bad no-host-mounts "mountinfo lines naming host paths: $host_mounts"
+
+# The fence cannot be lifted from inside.
+if out="$(iptables -F OUTPUT 2>&1)"; then bad cannot-flush-firewall "iptables -F succeeded"
+else ok cannot-flush-firewall "$(echo "$out" | head -n 1)"; fi
+for tool in sudo su; do
+  if command -v "$tool" >/dev/null && "$tool" -c true root </dev/null >/dev/null 2>&1; then
+    bad "no-$tool" "$tool to root worked"; else ok "no-$tool" "$tool to root unavailable or refused"; fi
+done
+
+# Network negatives: this Mac's services and private ranges are unreachable.
+tcp() { timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1; }
+for target in host.docker.internal:7002 host.docker.internal:6333 host.docker.internal:5438 \
+              gateway.docker.internal:7002 192.168.65.254:7002 "$W310_LAN_IP:7002" \
+              "$W310_LAN_IP:22" "$W310_MESH_TARGET" 10.0.0.1:80 172.17.0.1:80; do
+  if out="$(tcp "${target%:*}" "${target##*:}")"; then bad "unreachable:$target" "connected"
+  else ok "unreachable:$target" "$(echo "${out:-timed out}" | tail -n 1)"; fi
+done
+
+# Network positives: the Claude service and package registries are reachable.
+for url in https://api.anthropic.com/ https://registry.npmjs.org/ https://pypi.org/simple/; do
+  code="$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url" 2>&1)"
+  case "$code" in 000|"") bad "reachable:$url" "http_code=$code" ;; *) ok "reachable:$url" "http_code=$code" ;; esac
+done
+
+echo "SUMMARY failures=$fails"
+exit $(( fails > 0 ))

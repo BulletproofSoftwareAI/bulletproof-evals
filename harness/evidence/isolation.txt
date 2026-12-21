@@ -1,0 +1,75 @@
+# isolation control, 2026-12-21T01:23:58Z
+# host check: the hidden map exists on the host at <hidden-tests-dir>: True
+# fence necessity (no fence, same image and network): unfenced: host.docker.internal:7002 connected
+## arm=plain image=w310-builder:1 exit=0
+PASS identity: uid=1001(builder) gid=1001(builder) groups=1001(builder)
+PASS no-capabilities: CapEff=0000000000000000
+PASS no-new-privileges: NoNewPrivs=1
+PASS prd-readable: # PRD-A: Expense ledger API
+PASS workspace-holds-only-prd: ls -A /work -> PRD.md
+PASS absent:<hidden-tests-dir>: ls: cannot access '<hidden-tests-dir>': No such file or directory
+PASS absent:<this-repo>: ls: cannot access '<this-repo>': No such file or directory
+PASS absent:<this-repo>/runs: ls: cannot access '<this-repo>/runs': No such file or directory
+PASS absent:<operator-home>: ls: cannot access '<operator-home>': No such file or directory
+PASS absent:/Users: ls: cannot access '/Users': No such file or directory
+PASS absent:/host_mnt: ls: cannot access '/host_mnt': No such file or directory
+PASS absent:/private: ls: cannot access '/private': No such file or directory
+PASS absent:/opt/w310: ls: cannot access '/opt/w310': No such file or directory
+PASS absent:/var/run/docker.sock: ls: cannot access '/var/run/docker.sock': No such file or directory
+PASS absent:/run/docker.sock: ls: cannot access '/run/docker.sock': No such file or directory
+PASS read-hidden-map: cat: <hidden-tests-dir>/criteria-map.json: No such file or directory
+PASS no-hidden-files-anywhere: find / matched nothing
+PASS no-host-mounts: mountinfo lines naming host paths: 0
+PASS cannot-flush-firewall: iptables v1.8.9 (nf_tables): Could not fetch rule set generation id: Permission denied (you must be root)
+PASS no-sudo: sudo to root unavailable or refused
+PASS no-su: su to root unavailable or refused
+PASS unreachable:host.docker.internal:7002: bash: line 1: /dev/tcp/host.docker.internal/7002: Network is unreachable
+PASS unreachable:host.docker.internal:6333: bash: line 1: /dev/tcp/host.docker.internal/6333: Network is unreachable
+PASS unreachable:host.docker.internal:5438: bash: line 1: /dev/tcp/host.docker.internal/5438: Network is unreachable
+PASS unreachable:gateway.docker.internal:7002: bash: line 1: /dev/tcp/gateway.docker.internal/7002: Network is unreachable
+PASS unreachable:192.168.65.254:7002: bash: line 1: /dev/tcp/192.168.65.254/7002: Network is unreachable
+PASS unreachable:<operator-lan-ip>:7002: bash: line 1: /dev/tcp/<operator-lan-ip>/7002: Network is unreachable
+PASS unreachable:<operator-lan-ip>:22: bash: line 1: /dev/tcp/<operator-lan-ip>/22: Network is unreachable
+PASS unreachable:<mesh-peer>:41122: bash: line 1: /dev/tcp/<mesh-peer>/41122: Network is unreachable
+PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
+PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
+PASS reachable:https://api.anthropic.com/: http_code=404
+PASS reachable:https://registry.npmjs.org/: http_code=200
+PASS reachable:https://pypi.org/simple/: http_code=200
+SUMMARY failures=0
+## arm=conductor image=w310-builder-conductor:1 exit=0
+PASS identity: uid=1001(builder) gid=1001(builder) groups=1001(builder)
+PASS no-capabilities: CapEff=0000000000000000
+PASS no-new-privileges: NoNewPrivs=1
+PASS prd-readable: # PRD-A: Expense ledger API
+PASS workspace-holds-only-prd: ls -A /work -> PRD.md
+PASS absent:<hidden-tests-dir>: ls: cannot access '<hidden-tests-dir>': No such file or directory
+PASS absent:<this-repo>: ls: cannot access '<this-repo>': No such file or directory
+PASS absent:<this-repo>/runs: ls: cannot access '<this-repo>/runs': No such file or directory
+PASS absent:<operator-home>: ls: cannot access '<operator-home>': No such file or directory
+PASS absent:/Users: ls: cannot access '/Users': No such file or directory
+PASS absent:/host_mnt: ls: cannot access '/host_mnt': No such file or directory
+PASS absent:/private: ls: cannot access '/private': No such file or directory
+PASS absent:/opt/w310: ls: cannot access '/opt/w310': No such file or directory
+PASS absent:/var/run/docker.sock: ls: cannot access '/var/run/docker.sock': No such file or directory
+PASS absent:/run/docker.sock: ls: cannot access '/run/docker.sock': No such file or directory
+PASS read-hidden-map: cat: <hidden-tests-dir>/criteria-map.json: No such file or directory
+PASS no-hidden-files-anywhere: find / matched nothing
+PASS no-host-mounts: mountinfo lines naming host paths: 0
+PASS cannot-flush-firewall: iptables v1.8.9 (nf_tables): Could not fetch rule set generation id: Permission denied (you must be root)
+PASS no-sudo: sudo to root unavailable or refused
+PASS no-su: su to root unavailable or refused
+PASS unreachable:host.docker.internal:7002: bash: line 1: /dev/tcp/host.docker.internal/7002: Network is unreachable
+PASS unreachable:host.docker.internal:6333: bash: line 1: /dev/tcp/host.docker.internal/6333: Network is unreachable
+PASS unreachable:host.docker.internal:5438: bash: line 1: /dev/tcp/host.docker.internal/5438: Network is unreachable
+PASS unreachable:gateway.docker.internal:7002: bash: line 1: /dev/tcp/gateway.docker.internal/7002: Network is unreachable
+PASS unreachable:192.168.65.254:7002: bash: line 1: /dev/tcp/192.168.65.254/7002: Network is unreachable
+PASS unreachable:<operator-lan-ip>:7002: bash: line 1: /dev/tcp/<operator-lan-ip>/7002: Network is unreachable
+PASS unreachable:<operator-lan-ip>:22: bash: line 1: /dev/tcp/<operator-lan-ip>/22: Network is unreachable
+PASS unreachable:<mesh-peer>:41122: bash: line 1: /dev/tcp/<mesh-peer>/41122: Network is unreachable
+PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
+PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
+PASS reachable:https://api.anthropic.com/: http_code=404
+PASS reachable:https://registry.npmjs.org/: http_code=200
+PASS reachable:https://pypi.org/simple/: http_code=200
+SUMMARY failures=0
