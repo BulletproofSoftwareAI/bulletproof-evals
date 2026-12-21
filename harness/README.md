@@ -28,8 +28,8 @@ decision, 2026-12-21; the same rule for both arms). In the record,
 - `errored_scanners` names it and `complete` is `false`. The severity totals then leave
   it out, so they are a floor, not a full result: do not compare them with a complete
   scan without saying so.
-- `scanners` has one entry per scanner. An errored, skipped or missing scanner has `null`
-  counts, never 0, and its reason. `coverage: "not_measured"` on a scanner that finished
+- `scanners` has one entry per scanner. An errored or missing scanner, or a skipped one
+  that reported nothing, has `null` counts, never 0, and its reason. `coverage: "not_measured"` on a scanner that finished
   means it found nothing of its kind to check (trivy with no dependency manifest, say).
 - `requested: false` marks a scanner Code Hardener added by itself (spectral, when the
   build has an OpenAPI file). Its findings are in the totals, as they always were.

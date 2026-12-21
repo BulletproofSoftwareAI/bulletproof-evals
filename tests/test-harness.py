@@ -174,6 +174,52 @@ def breakdown_case():
           again == got and refused)
 
 
+def marker_case():
+    """Every way a phase number is written is read; a comparison or a number too long is not."""
+    def phase(name, **given):
+        return tokens._markers({"message": {"content": [{"type": "tool_use", "name": name, "input": given}]}})
+    state = "/work/conductor-state.json"
+    forms = [("Write", {"content": '{"current_phase": {\n "name": "x", "number": "2.5"}}'}, ["2.5"]),
+             ("Bash", {"command": "s['current_phase']={\"number\":1}; s['current_phase']['number'] = 3"}, ["3"]),
+             ("Bash", {"command": "jq '.current_phase.number = 4' f"}, ["4"]),
+             ("Edit", {"file_path": state, "new_string": '"number": 3,\n "name"'}, ["3"]),
+             ("Edit", {"file_path": "/work/app.py", "new_string": '"number": 3'}, []),
+             ("Bash", {"command": "if s['current_phase']['number'] == 3: pass"}, []),
+             ("Agent", {"description": "Phase 3.5 critic"}, ["3.5"]),
+             ("Agent", {"description": "Phase " + "1" * 5000}, [])]
+    wrong = [(n, g, phase(n, **g)) for n, g, want in forms if phase(n, **g) != want]
+    check("markers: every form of a phase change is read, and nothing else", not wrong, str(wrong)[:200])
+
+
+def hostile_case():
+    """The agent under test writes the transcripts: nothing in them may stop the count."""
+    good = {"input_tokens": 1, "output_tokens": 2}
+    def line(usage, **message):
+        return json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z",
+                           "message": {"id": "m", "model": "x", "usage": usage, **message}})
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        subs = root / "s/subagents"
+        subs.mkdir(parents=True)
+        (root / "s.jsonl").write_text("\n".join([
+            line(good), line({"output_tokens": -50}, id="n"), line({"output_tokens": "abc"}, id="o"),
+            line(good, id=["list"]), line(good, id="p", model=["list"]),
+            json.dumps({"type": "assistant", "message": "text"}), "[" * 200_000, "9" * 5000,
+            '{"type":"assistant","message":{"id":"q","usage":{"output_tokens":Infinity}}}']) + "\n")
+        for name, meta in (("agent-a", "[" * 200_000), ("agent-b", '{"description":' + "9" * 5000 + "}"),
+                           ("agent-c", json.dumps({"agentType": "main", "description": "x" * 95 + " Phase 12"}))):
+            (subs / f"{name}.jsonl").write_text(line(good, id=name) + "\n")
+            (subs / f"{name}.meta.json").write_text(meta)
+        (subs / "agent-link.jsonl").symlink_to(subs / "agent-a.jsonl")
+        got = tokens.count(root)
+    rows = {a["agent"]: a for a in got["by_agent"]}
+    check("hostile transcripts: counted without a crash, bad values as 0",
+          got["total"] == 3 * 5 and got["unparsed_lines"] == 2 and not tokens.breakdown_problems(got),
+          f"{got['total']}, {got['unparsed_lines']} unparsed")
+    check("hostile transcripts: a subagent cannot pose as the main session, links are not followed",
+          rows["agent-c"]["type"] != "main" and rows["agent-c"]["phase"] == "12" and "agent-link" not in rows)
+
+
 def ch_case():
     def rec(statuses, skipped, findings=(), requested=("gitleaks", "bandit", "checkov")):
         with tempfile.TemporaryDirectory() as tmp:
@@ -188,6 +234,10 @@ def ch_case():
 
     def nums(block):
         return [block[s] for s in scoring.SEVERITIES]
+    def double(statuses):
+        """bandit reported twice."""
+        return scoring.ch_scanners({"requested_scanners": ["bandit"], "skipped_scanners": [],
+            "scan": {"scannerResults": [{"scanner": "bandit", "status": s} for s in statuses]}})["bandit"]
     nofiles = [{"scanner": "checkov", "skipReason": "no_matching_files"}]
     found = [("gitleaks", "high"), ("gitleaks", "low"), ("bandit", "medium")]
     full = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped"}, nofiles, found)
@@ -216,6 +266,19 @@ def ch_case():
     check("ch: a scanner the platform added is counted and marked not requested",
           nums(extra) == [0, 2, 1, 1, 0] and extra["scanners"]["spectral"]["requested"] is False
           and extra["scanners"]["gitleaks"]["requested"] is True)
+    skip = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "spectral": "skipped",
+                "schemathesis": "skipped"}, nofiles, found + [("schemathesis", "high")])
+    check("ch: an added scanner that was skipped is listed, and its findings still count",
+          skip["scanners"]["spectral"]["high"] is None and skip["scanners"]["schemathesis"]["high"] == 1
+          and skip["high"] == 2)
+    broke = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "spectral": "error"}, nofiles)
+    check("ch: an added scanner that errored is named", broke["errored_scanners"] == ["spectral"]
+          and broke["ran"] and not broke["complete"])
+    check("ch: an error stands against a second result for the same scanner",
+          double(["error", "success"])["status"] == double(["success", "error"])["status"] == "errored")
+    check("ch: a scan that did not complete does not count", not scoring.ch_ran(
+        {"scan": {"status": "failed"}, "requested_scanners": ["bandit"], "skipped_scanners": []},
+        {"bandit": {"requested": True, "status": "success"}}))
 
 
 def build_case():
@@ -311,6 +374,14 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
           res.returncode == 0 and rec["schema_version"] == "1.1" and rec["tokens"]["total"] == 10
           and rec["tokens"]["by_agent"][0]["total"] == 10 and ch["ran"]
           and ch["errored_scanners"] == ["bandit"], f"exit {res.returncode}: {res.stderr[-200:]}")
+    zap = run_dir / "scans/zap.json"
+    kept = zap.read_bytes()
+    zap.unlink()
+    res, rec = run(10, "--write")
+    check("rescore --write: refused when raw output is missing", res.returncode == 1
+          and "is missing" in res.stdout and rec["schema_version"] == "1.0", f"exit {res.returncode}")
+    zap.write_bytes(kept)
+    run(10, "--write")
     res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
                          capture_output=True, text=True)
     check("rescore: the upgraded record reproduces and says it is partial",
@@ -356,6 +427,8 @@ def main() -> int:
     coverage_case(hidden)
     tokens_case()
     breakdown_case()
+    marker_case()
+    hostile_case()
     scanners_case()
     unscored_case(hidden)
     ch_case()

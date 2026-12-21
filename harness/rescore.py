@@ -38,6 +38,10 @@ def diff(a, b, path=""):
 
 def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     """The record under the current format: recomputed scores, and a token breakdown."""
+    gone = [s["raw_output_path"] for s in record["scores"].values()
+            if s.get("raw_output_path") and not (run_dir / s["raw_output_path"]).exists()]
+    if gone:
+        raise RuntimeError(f"raw output the record was scored from is missing: {', '.join(gone)}")
     toks = record["tokens"]
     if toks.get("total") is None:
         parts = {"by_agent": None, "by_phase": None}
@@ -84,6 +88,10 @@ def main() -> int:
             problems.append(f"record format {record['schema_version']}, not 1.1 (--write upgrades it)")
         elif record["tokens"].get("total") is not None:
             problems += token_counter.breakdown_problems(record["tokens"])
+            saved = path.parent / "build.json"
+            counted = json.loads(saved.read_text())["tokens"] if saved.exists() else {}
+            problems += [f"tokens.{part} differs from build.json" for part in ("by_agent", "by_phase")
+                         if part in counted and counted[part] != record["tokens"].get(part)]
         if problems and a.write:
             try:
                 new = rewrite(record, again, path.parent)

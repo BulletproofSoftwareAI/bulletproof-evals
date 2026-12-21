@@ -15,10 +15,16 @@ Method (fixed in PLAN task 7 and used unchanged for both arms):
     belongs to the transcript its counted entry was read from (the main session or one
     subagent). Phases come from markers in the main session, in time order: a
     `current_phase` number written to the workflow state, or "Phase N" in a subagent's
-    dispatch description. A main-session reply takes the phase in force at its time; a
-    subagent keeps one phase for its whole life, the one its own description names or
-    else the one in force when it started. Work before any marker, and every reply of a
-    build with no phases (the plain arm), is "unmarked".
+    dispatch description (N may be decimal, 2.5 say). A main-session reply takes the
+    phase in force at its time; a subagent keeps one phase for its whole life, the one
+    its own description names or else the one in force when it started. Work before any
+    marker, and every reply of a build with no markers, is "unmarked". The markers are
+    read from text, so a phase change written some other way is noticed only at the next
+    marker: the total is exact, the split by phase is as good as the markers.
+
+The agent under test writes the transcripts, so nothing in them is trusted: a line that
+does not parse is counted in unparsed_lines, and a token count that is not a non-negative
+integer counts as 0.
 
 The stream-json `result` event's modelUsage is reported beside it as a cross-check;
 it is not the source.
@@ -44,8 +50,25 @@ FIELDS = {
 
 
 UNMARKED = "unmarked"
-STATE_PHASE = re.compile(r"""current_phase\\?["']?\]?\s*[:=]\s*\{\s*\\?["']number\\?["']\s*:\s*(\d+)""")
-NAMED_PHASE = re.compile(r"\bphase\s*(\d+)\b", re.I)
+_N = r"(\d{1,3}(?:\.\d{1,2})?)(?![\d])"
+# {"current_phase": {..."number": N, or current_phase.number = N, ['current_phase']['number'] = N
+STATE_PHASE = re.compile(
+    r"""current_phase\W{0,8}[:=]\s*\{[^{}]{0,300}?\bnumber\W{1,6}""" + _N
+    + r"""|current_phase\W{1,8}number\W{0,4}(?<![=!<>])=(?!=)\s*\W?""" + _N)
+STATE_EDIT = re.compile(r"""["']number["']\s*:\s*["']?""" + _N)  # an Edit of the state file
+NAMED_PHASE = re.compile(r"\bphase\s*" + _N, re.I)
+
+
+def _load(text: str):
+    """The JSON value, or None if it does not parse (too deep or a too-long number included)."""
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _amount(value) -> int:
+    return value if type(value) is int and value >= 0 else 0
 
 
 def _markers(entry: dict) -> list[str]:
@@ -61,26 +84,29 @@ def _markers(entry: dict) -> list[str]:
         if block.get("name") in ("Agent", "Task"):
             found += NAMED_PHASE.findall(str(given.get("description") or ""))[:1]
         elif block.get("name") in ("Bash", "Write", "Edit"):
-            text = " ".join(str(given.get(k) or "") for k in ("command", "content", "new_string"))
-            found += STATE_PHASE.findall(text)[-1:]
+            text = "\n".join(str(given.get(k) or "") for k in ("command", "content", "new_string"))
+            hits = [a or b for a, b in STATE_PHASE.findall(text)]
+            if not hits and str(given.get("file_path") or "").endswith("conductor-state.json"):
+                hits = STATE_EDIT.findall(str(given.get("new_string") or ""))
+            found += hits[-1:]
     return found
 
 
 def _agent(path: Path) -> dict:
     """Who a transcript belongs to: the main session, or a subagent from its .meta.json."""
     if "subagents" not in path.parts:
-        return {"agent": path.stem, "type": "main", "description": None}
+        return {"agent": path.stem, "type": "main", "description": None, "named": []}
     meta = {}
     side = path.with_name(path.stem + ".meta.json")
     if side.is_file() and not side.is_symlink():
-        try:
-            meta = json.loads(side.read_text(errors="replace"))
-        except json.JSONDecodeError:
-            pass
+        meta = _load(side.read_text(errors="replace"))
     meta = meta if isinstance(meta, dict) else {}
-    desc = meta.get("description")
-    return {"agent": path.stem, "type": str(meta.get("agentType") or "unknown")[:100],
-            "description": None if desc is None else str(desc)[:100]}
+    kind, desc = meta.get("agentType"), meta.get("description")
+    kind = kind[:100] if isinstance(kind, str) and kind else "unknown"
+    desc = desc if isinstance(desc, str) else None
+    return {"agent": path.stem, "type": "subagent named main" if kind == "main" else kind,
+            "description": None if desc is None else desc[:100],
+            "named": NAMED_PHASE.findall(desc or "")[:1]}
 
 
 def _phase_at(timeline: list[tuple[str, str]], when: str | None) -> str:
@@ -106,11 +132,7 @@ def count(transcripts: Path) -> dict:
         for line in path.read_text(errors="replace").splitlines():
             if not line.strip():
                 continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                bad += 1
-                continue
+            entry = _load(line)
             if not isinstance(entry, dict):
                 bad += 1
                 continue
@@ -120,18 +142,21 @@ def count(transcripts: Path) -> dict:
                 started[path] = when
             if entry.get("type") != "assistant":
                 continue
-            message = entry.get("message") or {}
+            message = entry.get("message")
+            if not isinstance(message, dict):
+                continue
             if when and "subagents" not in path.parts:
                 timeline += [(when, number) for number in _markers(entry)]
             usage = message.get("usage")
             if not isinstance(usage, dict):
                 continue
             key = message.get("id") or entry.get("requestId") or entry.get("uuid")
-            if not key:
+            if not key or not isinstance(key, str):
                 continue
-            model = message.get("model") or "unknown"
+            model = message.get("model")
+            model = model if isinstance(model, str) and model else "unknown"
             held = replies.get(key)
-            if held is None or (usage.get("output_tokens") or 0) > (held[0].get("output_tokens") or 0):
+            if held is None or _amount(usage.get("output_tokens")) > _amount(held[0].get("output_tokens")):
                 replies[key] = (usage, model, path, when)
     timeline.sort(key=lambda m: m[0])  # stable: markers of one reply keep their order
     totals = {name: 0 for name in FIELDS}
@@ -141,12 +166,14 @@ def count(transcripts: Path) -> dict:
     for usage, model, path, when in replies.values():
         if path not in agents:
             who = _agent(path)
-            if who["type"] == "main":
+            is_main = "subagents" not in path.parts
+            if is_main:
                 who.update(phase=None, phase_source="time")
             else:
-                named = NAMED_PHASE.findall(who["description"] or "")[:1]
+                named = who["named"]
                 who.update(phase=named[0] if named else _phase_at(timeline, started.get(path)),
                            phase_source="description" if named else "time")
+            del who["named"]
             agents[path] = {**who, "models": [], "replies": 0, "max_context": 0,
                             **{name: 0 for name in FIELDS}, "total": 0}
         agent = agents[path]
@@ -156,7 +183,7 @@ def count(transcripts: Path) -> dict:
         phase = phases.setdefault(number, {"phase": number, "replies": 0,
                                            **{name: 0 for name in FIELDS}, "total": 0})
         slot = by_model.setdefault(model, {name: 0 for name in FIELDS})
-        values = {name: int(usage.get(field) or 0) for name, field in FIELDS.items()}
+        values = {name: _amount(usage.get(field)) for name, field in FIELDS.items()}
         for name, value in values.items():
             totals[name] += value
             slot[name] += value
@@ -178,7 +205,7 @@ def count(transcripts: Path) -> dict:
         "by_model": by_model,
         "by_agent": sorted(agents.values(), key=lambda a: (-a["total"], a["agent"])),
         "by_phase": sorted(phases.values(),
-                           key=lambda p: (p["phase"] != UNMARKED, int(p["phase"])
+                           key=lambda p: (p["phase"] != UNMARKED, float(p["phase"])
                                           if p["phase"] != UNMARKED else 0)),
     }
 
@@ -206,7 +233,8 @@ def with_breakdown(toks: dict, transcripts: Path) -> dict:
     if not transcripts.is_dir():
         raise RuntimeError(f"no token breakdown saved and no transcripts at {transcripts}")
     again = count(transcripts)
-    differ = [name for name in (*FIELDS, "total", "replies") if again[name] != toks.get(name)]
+    names = (*FIELDS, "total", *(["replies"] if "replies" in toks else []))
+    differ = [name for name in names if again[name] != toks.get(name)]
     if differ:
         raise RuntimeError("the transcripts give other totals than the saved count: " + ", ".join(
             f"{name} {again[name]} != {toks.get(name)}" for name in differ))

@@ -107,7 +107,7 @@
             "additionalProperties": false,
             "required": ["phase", "replies", "input", "output", "cache_read", "cache_creation", "total"],
             "properties": {
-              "phase": { "type": "string", "pattern": "^([0-9]+|unmarked)$" },
+              "phase": { "type": "string", "pattern": "^([0-9]{1,3}(\\.[0-9]{1,2})?|unmarked)$" },
               "replies": { "type": "integer", "minimum": 0 },
               "input": { "type": "integer", "minimum": 0 },
               "output": { "type": "integer", "minimum": 0 },
@@ -220,7 +220,18 @@
         "low": { "type": ["integer", "null"], "minimum": 0 },
         "info": { "type": ["integer", "null"], "minimum": 0 },
         "raw_output_path": { "type": ["string", "null"] }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "ran": { "const": true } } },
+          "then": { "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } },
+          "else": { "properties": { "complete": { "const": false }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "complete": { "const": true } } },
+          "then": { "properties": { "errored_scanners": { "maxItems": 0 }, "scanners": { "additionalProperties": { "properties": { "status": { "not": { "const": "errored" } } } } } } }
+        }
+      ]
     },
     "scanner_result": {
       "type": "object",
@@ -237,9 +248,9 @@
         "low": { "type": ["integer", "null"], "minimum": 0 },
         "info": { "type": ["integer", "null"], "minimum": 0 }
       },
-      "if": { "properties": { "status": { "const": "success" } } },
-      "then": { "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } },
-      "else": { "properties": { "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
+      "if": { "properties": { "status": { "enum": ["errored", "missing"] } } },
+      "else": { "if": { "properties": { "status": { "const": "success" } } }, "then": { "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } } },
+      "then": { "properties": { "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
     }
   }
 }

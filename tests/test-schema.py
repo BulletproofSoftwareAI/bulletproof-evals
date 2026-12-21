@@ -45,10 +45,19 @@ def partial(errored_counts):
     return broken(mutate)
 
 
+def broken_complete():
+    record = partial(NULLS)
+    record["scores"]["code_hardener"].update(complete=True, errored_scanners=[])
+    return record
+
+
 CASES = [
     ("positive: fixture record validates", VALID, True),
     ("positive: one scanner errored, the others counted", partial(NULLS), True),
     ("negative: an errored scanner with zero counts", partial(dict.fromkeys(COUNTS, 0)), False),
+    ("negative: complete, with a scanner errored", broken_complete(), False),
+    ("negative: did not run, with zero counts",
+     broken(lambda r: r["scores"]["code_hardener"].update(COUNTS)), False),
     ("negative: errored_scanners missing",
      broken(lambda r: r["scores"]["code_hardener"].pop("errored_scanners")), False),
     ("negative: per-phase tokens missing",

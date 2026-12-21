@@ -140,15 +140,21 @@ def nuclei_counts(raw: Path, version: str) -> dict:
 
 # A requested scanner may skip only because the build has no files of its kind.
 CH_ALLOWED_SKIPS = {"no_matching_files"}
+# Skip reasons of the platform's scanners this configuration never asked for.
+CH_NOT_ASKED = {"not_in_profile", "llm_not_opted_in"}
 
 
 def ch_scanners(data: dict) -> dict:
-    """One entry per requested scanner, plus any the platform added itself that reported a
-    finding or errored. An errored, skipped or missing scanner has null counts: it is never
-    readable as zero findings. `coverage` is the platform's own word for whether a scanner
+    """One entry per requested scanner, plus any the platform added itself. An errored or
+    missing scanner has null counts, and so has a skipped one that reported nothing: none is
+    ever readable as zero findings. If a scanner has two results and one is an error, the
+    error stands. `coverage` is the platform's own word for whether a scanner
     that finished measured anything ("not_measured": it found nothing of its kind to check)."""
     requested = data.get("requested_scanners") or []
-    results = {r.get("scanner"): r for r in (data.get("scan") or {}).get("scannerResults") or []}
+    results: dict = {}
+    for r in (data.get("scan") or {}).get("scannerResults") or []:
+        if (results.get(r.get("scanner")) or {}).get("status") != "error":
+            results[r.get("scanner")] = r
     skipped = data.get("skipped_scanners")
     skips = {s.get("scanner"): s.get("skipReason") for s in skipped} if isinstance(skipped, list) else {}
     counts: dict[str, dict[str, int]] = {}
@@ -156,8 +162,9 @@ def ch_scanners(data: dict) -> dict:
         sev = (finding.get("severity") or "info").lower()
         slot = counts.setdefault(finding.get("scanner") or "unknown", {s: 0 for s in SEVERITIES})
         slot[sev if sev in SEVERITIES else "info"] += 1
-    added = {n for n in counts if n not in requested}
-    added |= {n for n, r in results.items() if n not in requested and r.get("status") == "error"}
+    # Every other scanner of the platform is listed as skipped too: those say nothing here.
+    added = {n for n, r in results.items() if r.get("skipReason") not in CH_NOT_ASKED}
+    added = (added | set(counts)) - set(requested)
     out = {}
     for name in [*requested, *sorted(added)]:
         result = results.get(name)
@@ -170,7 +177,7 @@ def ch_scanners(data: dict) -> dict:
                 reason = skips.get(name) or result.get("skipReason") or "no reason given"
         elif name not in requested:  # findings under a name the results list does not have
             status, reason = "success", None
-        ran = status == "success"
+        ran = status == "success" or (status == "skipped" and name in counts)
         out[name] = {"requested": name in requested, "status": status, "reason": reason,
                      "coverage": (result or {}).get("coverageState"),
                      **{s: (counts.get(name, {}).get(s, 0) if ran else None) for s in SEVERITIES}}
