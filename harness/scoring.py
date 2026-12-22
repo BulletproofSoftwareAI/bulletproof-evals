@@ -207,7 +207,7 @@ def ch_requested(data: dict) -> list[str]:
     if not isinstance(asked, list) or not all(isinstance(n, str) and n for n in asked):
         return []
     named = re.search(r", scanners (\S+)$", str(data.get("tool_version")))
-    if named and set(named[1].split(",")) != set(asked):
+    if not named or set(named[1].split(",")) != set(asked):
         return []
     return list(dict.fromkeys(asked))
 
@@ -240,28 +240,31 @@ def ch_findings(data: dict) -> list | None:
     ids = [f.get("id") for f in found]
     if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
         return None
+    scan = _object(data.get("scan"))
+    summary = scan.get("findingsSummary")
+    listed = [f.get("scanner") for f in (summary if isinstance(summary, list) else []) if isinstance(f, dict)]
     undelivered, unsure = 0, False
     for name, (_row, status) in ch_status(data).items():
         claims = [r["findingsCount"] for r in ch_results(data)
                   if r["scanner"] == name and _number(r.get("findingsCount"))]
+        if status == "errored":  # its row may have no count, but the platform lists what it kept
+            claims.append(listed.count(name))
         mine = [f for f in found if f["scanner"] == name]
         short = max(claims, default=0) - len(mine)
         if status != "errored" and (short > 0 or claims and max(claims) < sum(map(_open, mine))):
             return None
         undelivered += max(0, short)
         unsure = unsure or status == "success" and not claims
-    scan = _object(data.get("scan"))
+    # Open and dismissed findings are held against their own totals: one cannot stand in for
+    # the other. A gap must be the errored scanners', and no other one's by any reading.
     claimed = {s: n for s, n in _object(scan.get("findingsCount")).items() if _number(n)}
-    saved = {s: sum(f["severity"].lower() == s for f in found) for s in claimed}
-    dismissed = _object(scan.get("dispositionsSummary")).get("totalDismissed")
-    total = sum(claimed.values()) + (dismissed if _number(dismissed) else 0)
-    gap = max(total - len(found), sum(max(0, n - saved[s]) for s, n in claimed.items()))
-    # A gap must be the errored scanners', and no other scanner may be the one it belongs to.
-    if gap > undelivered or gap > 0 and unsure:
-        return None
     left = {s: sum(f["severity"].lower() == s and _open(f) for f in found) for s in claimed}
-    if any(left[s] > n for s, n in claimed.items()) \
-            or len(claimed) == len(SEVERITIES) and _number(dismissed) and len(found) > total:
+    over = [left[s] - n for s, n in claimed.items()]
+    dismissed = _object(scan.get("dispositionsSummary")).get("totalDismissed")
+    if _number(dismissed):
+        over.append(sum(not _open(f) for f in found) - dismissed)
+    gap = sum(max(0, -n) for n in over)
+    if any(n > 0 for n in over) or gap > undelivered or gap > 0 and unsure:
         return None
     return found
 

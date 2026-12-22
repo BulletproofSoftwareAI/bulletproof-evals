@@ -59,8 +59,10 @@ MAX_COUNT = 10**12  # no reply has this many tokens: a larger number is not a co
 STATE_PHASE = re.compile(
     r"""current_phase\W{0,8}[:=]\s*\{[^{}]{0,300}?\bnumber\W{1,6}(?<!-)""" + _N
     + r"""|current_phase\W{1,8}number\W{0,4}(?<![=!<>])=(?!=)\s*\W?(?<!-)""" + _N)
-# An Edit of the state file that starts at the number itself, naming no key it belongs to.
-STATE_EDIT = re.compile(r"""\s*["']number["']\s*:\s*["']?""" + _N)
+# An Edit of the state file that starts at the number: it is the phase's only if the object it
+# is in ends right before "current_step", as current_phase does in the workflow's state file.
+STATE_EDIT = re.compile(r"""\s{0,99}["']number["']\s{0,9}:\s{0,9}["']?""" + _N
+                        + r"""[^{}]{0,300}\}\s{0,99},\s{0,99}["']current_step["']""")
 STATE_FILE = "conductor-state.json"
 # In a script: open(X, 'w'), X.write_text(, Path(X).write_text( or writeFileSync(X, where X is
 # the quoted file name or a variable set to it. Every repeat is bounded or ends at a quote:
@@ -111,25 +113,34 @@ def _blocks(entry: dict, kind: str) -> list[dict]:
             if isinstance(b, dict) and b.get("type") == kind]
 
 
-def _writes_state(command: str) -> bool:
-    """Whether a shell command writes the state file. One that only reads it, or writes what
-    it read somewhere else, does not."""
-    for piece in re.split(r"[\n;&|]", command):
-        if STATE_FILE not in piece:
-            continue
-        words = [w.strip("\"'(){},") for w in piece.replace(">", " > ").split()]
-        state = [w.rsplit("/", 1)[-1] == STATE_FILE for w in words]
+def _written_text(command: str) -> str:
+    """The part of a shell command that says what it writes to the state file; "" if it only
+    reads the file, or writes what it read somewhere else."""
+    pieces = re.split(r"[\n;&]", re.sub(r"\d?>\s{0,9}/dev/null", " ", command))
+    saved: dict[str, str] = {}  # file -> the last piece that wrote it
+    for n, piece in enumerate(pieces):
+        words = [w.strip("\"'(){},") for w in piece.replace(">", " > ").replace("|", " | ").split()]
+        names = [w.rsplit("/", 1)[-1] for w in words]
         verbs = set(words)
-        if any(w == ">" and is_state for w, is_state in zip(words, state[1:])) \
-                or verbs & {"mv", "cp"} and state[-1] \
-                or any(state) and (verbs & {"tee", "sponge"}
-                                   or verbs & {"sed", "perl", "yq"} and any(map(IN_PLACE.fullmatch, words))):
-            return True
-    names = "|".join([_QUOTED, *(rf"\b{re.escape(n)}\b" for n in sorted(set(STATE_NAMED.findall(command)))[:20])])
-    return bool(re.search(
-        rf"""\bopen\(\s{{0,9}}(?:{names})\s{{0,9}},\s{{0,9}}["'](?:w|r\+)"""
-        rf"""|(?:{names})\s{{0,9}}\)?\s{{0,9}}\.(?:write_text\(|open\(\s{{0,9}}["']w)"""
-        rf"""|\bwriteFile(?:Sync)?\(\s{{0,9}}(?:{names})""", command))
+        text = "\n".join(pieces[n:]) if "<<" in piece else piece
+        written = {name for before, name in zip(words, names[1:]) if before in (">", "tee", "sponge", "-a")}
+        if verbs & {"sed", "perl", "yq"} and any(map(IN_PLACE.fullmatch, words)):
+            written.add(names[-1])
+        if STATE_FILE in written:
+            return text
+        if verbs & {"mv", "cp"} and len(names) > 2:
+            if names[-1] == STATE_FILE and names[-2] in saved:
+                return saved[names[-2]]
+            saved.pop(names[-1], None)
+        saved.update(dict.fromkeys(written, text))
+    held = "|".join([_QUOTED, *(rf"\b{re.escape(n)}\b" for n in sorted(set(STATE_NAMED.findall(command)))[:20])])
+    script = None
+    for script in re.finditer(
+            rf"""\bopen\(\s{{0,9}}(?:{held})\s{{0,9}},\s{{0,9}}["'](?:w|r\+)"""
+            rf"""|(?:{held})\s{{0,9}}\)?\s{{0,9}}\.(?:write_text\(|open\(\s{{0,9}}["']w)"""
+            rf"""|\bwriteFile(?:Sync)?\(\s{{0,9}}(?:{held})""", command):
+        pass
+    return command[:script.start()] if script else ""  # what the script did before it saved
 
 
 def _written_phase(content: str) -> list[str]:
@@ -144,7 +155,7 @@ def _written_phase(content: str) -> list[str]:
 def _events(entry: dict) -> list[tuple]:
     """What a main-session reply says about phases, as (kind, tool id, old, new): a "dispatch"
     of a subagent (new is None if it names no phase), a "state" write of the state file, or
-    an "edit" of a bare `"number": N`, which could belong to another key (current_step)."""
+    an "edit" that starts at the phase's number and does not name the key."""
     found = []
     for block in _blocks(entry, "tool_use"):
         name, given, tool = block.get("name"), block.get("input"), _text(block.get("id"))
@@ -155,10 +166,10 @@ def _events(entry: dict) -> list[tuple]:
             found.append(("dispatch", tool, None, _phase(named[1]) if named else None))
             continue
         command = COMMENT.sub("", _text(given.get("command")))
-        if name == "Bash" and _writes_state(command) \
-                or name in ("Write", "Edit") and Path(_text(given.get("file_path"))).name == STATE_FILE:
+        written = _written_text(command) if name == "Bash" else ""
+        if written or name in ("Write", "Edit") and Path(_text(given.get("file_path"))).name == STATE_FILE:
             hits = _written_phase(_text(given.get("content"))) if name == "Write" else [
-                a or b for a, b in STATE_PHASE.findall(command or _text(given.get("new_string")))]
+                a or b for a, b in STATE_PHASE.findall(written or _text(given.get("new_string")))]
             if hits:
                 # A shell command that failed may have written the file first: its id is not kept.
                 found.append(("state", "" if name == "Bash" else tool, None, _phase(hits[-1])))
@@ -184,11 +195,15 @@ def _timeline(events: list[tuple]) -> list[tuple[tuple, str]]:
     return out
 
 
+def scrubbed(text: str) -> str:
+    return re.sub(r"sk-ant-\S*", "[scrubbed]", text)
+
+
 def _label(value, default):
     """Text from a transcript that goes into a committed record: short, and no login."""
     if not isinstance(value, str) or not value:
         return default
-    return re.sub(r"sk-ant-\S*", "[scrubbed]", value)[:100]
+    return scrubbed(value)[:100]
 
 
 def _agent(path: Path, is_main: bool) -> dict:

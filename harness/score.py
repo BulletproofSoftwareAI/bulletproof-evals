@@ -202,7 +202,7 @@ def token_block(saved: dict, transcripts: Path) -> tuple[dict, str]:
     except (OSError, RuntimeError) as exc:
         if saved.get("total") is not None:
             raise
-        source = f"not measured: {exc}"[:300]
+        source = token_counter.scrubbed(f"not measured: {exc}")[:300]
         print(f"PROBLEM: tokens {source}", file=sys.stderr)
         return dict.fromkeys((*token_counter.FIELDS, "total", "by_agent", "by_phase", "by_model")), source
     return toks, (f"harness/tokens.py over every session transcript (main + {toks['subagent_files']} "

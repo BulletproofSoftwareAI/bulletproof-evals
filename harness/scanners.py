@@ -100,7 +100,7 @@ def stage_source(src: Path, name: str) -> Path:
 def ch_findings(scan_id: str) -> tuple[list, str | None]:
     """Every finding of a scan, and what went wrong if a page could not be read: scoring
     then gives no counts, since the findings kept are not all of them."""
-    findings, page, seen = [], 1, set()
+    findings, page, seen, pages = [], 1, set(), None
     while True:
         try:
             res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit={CH_PAGE}&page={page}")
@@ -112,7 +112,10 @@ def ch_findings(scan_id: str) -> tuple[list, str | None]:
             batch = batch.get("findings")
         if not isinstance(batch, list) or not isinstance(meta, dict):
             return findings, f"page {page}: no list of findings in the answer"
-        pages = meta.get("totalPages") or meta.get("pages")
+        said = meta.get("totalPages") or meta.get("pages")
+        if page > 1 and said != pages:
+            return findings, f"page {page} says there are {str(said)[:40]!r} pages, not {pages!r}"
+        pages = said
         if pages is not None and type(pages) is not int:
             return findings, f"page {page}: the number of pages is {str(pages)[:40]!r}"
         ids = {f["id"] for f in batch if isinstance(f, dict) and isinstance(f.get("id"), str)}

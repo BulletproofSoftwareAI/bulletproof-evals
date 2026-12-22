@@ -165,7 +165,7 @@ def count_tokens(transcripts: Path) -> tuple[dict, list[str]]:
         return token_counter.count(transcripts), []
     except (OSError, RuntimeError) as exc:
         return ({**dict.fromkeys((*token_counter.FIELDS, "total")), "replies": 0, "files": 0},
-                [f"the transcripts could not be counted: {exc}"])
+                [token_counter.scrubbed(f"the transcripts could not be counted: {exc}")])
 
 
 def main() -> int:

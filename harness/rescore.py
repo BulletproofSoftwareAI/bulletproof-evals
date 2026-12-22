@@ -57,6 +57,14 @@ def format_problems(record: dict) -> list[str]:
         ch = record["scores"]["code_hardener"]
         errored = sorted(n for n, s in ch["scanners"].items() if s["status"] == "errored")
         asked = [s["status"] for s in ch["scanners"].values() if s["requested"]]
+        if ch["ran"]:
+            if not asked:
+                problems.append("ran is true, but no scanner was requested")
+            problems += [f"ran is true, but {n} was skipped: {s['reason']}" for n, s in ch["scanners"].items()
+                         if s["requested"] and s["status"] == "skipped"
+                         and not set(s["reason"].split(", ")) <= scoring.CH_ALLOWED_SKIPS]
+            problems += [f"{sev} is {ch[sev]}, but the scanners add up to {total}" for sev in scoring.SEVERITIES
+                         if (total := sum(s[sev] or 0 for s in ch["scanners"].values())) != ch[sev]]
         if ch["ran"] and errored and "success" not in asked:
             problems.append("ran is true, but no requested scanner succeeded")
         if ch["errored_scanners"] != errored:
@@ -130,8 +138,9 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
             changed += diff(*({k: s.get(k) for k in ("tool_version", "raw_output_path")} for s in (old, new)), name)
             if not old.get("ran"):
                 # Only the rule for errored scanners can turn an old "did not run" into a score.
-                if new["ran"] and not new["errored_scanners"]:
-                    changed.append("code_hardener: did not run by the record, and no scanner errored")
+                if new["ran"] and not any(s["requested"] and s["status"] == "errored"
+                                          for s in again[name]["scanners"].values()):
+                    changed.append("code_hardener: did not run by the record, and no requested scanner errored")
                 continue
             old, new = ({k: s.get(k) for k in scoring.SEVERITIES} for s in (old, new))
         changed += diff(old, new, name)
@@ -191,6 +200,15 @@ def check(path: Path, hidden: Path, write: bool) -> tuple[list[str], str]:
         problems += wrong
     else:
         problems.append(f"record format {version}, not 1.1 (--write upgrades 1.0)")
+    # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
+    # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
+    # and the stream log are git-ignored and may legitimately mention the string).
+    committed = [path, run_dir / "build.json", *(run_dir / "scans").rglob("*")]
+    leaks = [f"{f.relative_to(run_dir)}: holds an sk-ant- token shape"
+             for f in committed if f.is_file() and not f.is_symlink() and b"sk-ant-" in f.read_bytes()]
+    problems += leaks
+    if leaks:
+        write = False
     if problems and write and version not in ("1.0", "1.1"):
         problems.append("not rewritten: unknown record format")
     elif problems and write:
@@ -202,12 +220,6 @@ def check(path: Path, hidden: Path, write: bool) -> tuple[list[str], str]:
             replace(path, json.dumps(new, indent=2) + "\n")
             print("\n  ".join([f"WROTE {path}", *problems]))
             problems, basis = wrong_with(new)
-    # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
-    # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
-    # and the stream log are git-ignored and may legitimately mention the string).
-    committed = [path, run_dir / "build.json", *(run_dir / "scans").rglob("*")]
-    problems += [f"{f.relative_to(run_dir)}: holds an sk-ant- token shape"
-                 for f in committed if f.is_file() and not f.is_symlink() and b"sk-ant-" in f.read_bytes()]
     ht, cov, ch = (again[k] for k in ("hidden_tests", "requirement_coverage", "code_hardener"))
     partial = "" if ch["complete"] else (
         "; Code Hardener PARTIAL" if ch["ran"] else "; Code Hardener NOT SCORED")
