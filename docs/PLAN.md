@@ -300,6 +300,20 @@ An app cannot void its own attempt: its container may use 4 processors, a quarte
 so from a 60% start only other work can bring the median below 30%. These numbers were set on
 2026-12-22, before any run was scored with the new tests.
 
+**What needs the quiet host, and what does not** (written 2026-12-22, after the plain builds
+started and before any of them was scored; the same for both arms).
+
+- *Quiet*: the whole official run of the hidden tests, by the rule above. The race tests are
+  the reason, but they are not split off: the sealed scoring code gives a score only to one
+  complete run of all tests. The tests beside the score (`harness/beside.py`) follow the same
+  rule, because two of them look for races. They change no score.
+- *Normal load*: ZAP, Nuclei, Code Hardener and writing the record. They start when at least
+  30% of the processor is idle. If the app does not answer within 30 seconds there although it
+  started in the hidden tests, or a scanner ends with an error, that step is repeated once at 60% idle.
+  This is decided without looking at the counts, and the files of the first try are kept.
+- All builds of one block are scored in the order of the table. The first valid official run
+  of a build is its score, whatever a later run shows.
+
 **The usage meter.** The runs share the subscription's weekly allowance with other work.
 The weekly percentage is read and written down before and after every run.
 
