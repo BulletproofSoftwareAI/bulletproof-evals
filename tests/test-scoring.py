@@ -116,7 +116,7 @@ def beside_score():
             (Path(tmp) / "beside.stdout.jsonl").write_text(text)
             try:
                 got = scoring.beside_score(Path(tmp))
-            except runfiles.BadRun as exc:
+            except Exception as exc:  # noqa: BLE001 - the fault this case is about
                 got = exc
             check(f"beside: total is {total}{' after a cut-off run' if total is None else ''}", got == {"passed": 1, "total": total}, str(got))
 

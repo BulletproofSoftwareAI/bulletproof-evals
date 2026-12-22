@@ -171,7 +171,7 @@
     "finding_score": {
       "type": "object",
       "if": {"required": ["state"], "properties": {"state": {"const": "measured"}}},
-      "then": {"properties": {"critical": {"type": "integer"}, "high": {"type": "integer"}, "medium": {"type": "integer"}, "low": {"type": "integer"}, "info": {"type": "integer"}, "ran": {"const": true}}},
+      "then": {"properties": {"critical": {"type": "integer"}, "high": {"type": "integer"}, "medium": {"type": "integer"}, "low": {"type": "integer"}, "info": {"type": "integer"}}},
       "else": {"if": {"required": ["state"]}, "then": {"properties": {"critical": {"type": "null"}, "high": {"type": "null"}, "medium": {"type": "null"}, "low": {"type": "null"}, "info": {"type": "null"}, "dismissed": {"type": "null"}, "reason": {"type": "string", "minLength": 1}, "ran": {"const": false}}}},
       "allOf": [{"if": {"properties": {"ran": {"const": false}}}, "then": {"properties": {"critical": {"type": "null"}, "high": {"type": "null"}, "medium": {"type": "null"}, "low": {"type": "null"}, "info": {"type": "null"}}}}, {"if": {"required": ["complete"], "properties": {"complete": {"const": true}}}, "then": {"properties": {"scanners": {"additionalProperties": {"properties": {"state": {"enum": ["measured", "nothing_to_measure"]}}}}}}}],
       "additionalProperties": false,

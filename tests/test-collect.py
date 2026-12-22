@@ -106,16 +106,17 @@ def token_count():
         (sub / "agent-4.meta.json").write_text("[]")
         usage = lambda u, mid="c": json.dumps({"type": "assistant", "message": {"id": mid, "usage": u}}) + "\n"  # noqa: E731
         for name, line, fine in (("a message that is text", '{"type": "user", "message": "hi"}\n', True), ("text as a count", usage({"output_tokens": "many"}), False),
-                                 ("a negative count", usage({"output_tokens": -5}), False), ("a list as message id", usage({"output_tokens": 1}, []), False),
+                                 ("a negative count", usage({"output_tokens": -5}), False), ("a list as message id", usage({"output_tokens": 1}, [1]), False),
                                  ("usage without an id", usage({"output_tokens": 1}, None), False)):
             (sub / "agent-1.jsonl").write_text(entry("b1", 2) + line)
             try:
-                how = tokens.count(Path(tmp))["output"] == got["output"]
+                how = "passed over" if tokens.count(Path(tmp))["output"] == got["output"] else "another total"
             except runfiles.BadRun:
-                how = False
+                how = "refused"
             except Exception as exc:  # noqa: BLE001 - the fault this case is about
                 how = type(exc).__name__
-            check(f"tokens: {name} is {'passed over' if fine else 'refused, no crash and no other total'}", how is fine, str(how))
+            want = "passed over" if fine else "refused"
+            check(f"tokens: {name} is {want}", how == want, how)
         (sub / "agent-1.jsonl").write_text(entry("b1", 2))
         stream = {"modelUsage": None}
         for name, copied, line, counts in (("whole", True, "", True), ("a failed copy", False, "", False), ("a cut file", True, '{"cut', False)):
