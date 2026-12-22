@@ -272,13 +272,17 @@ says so, with the date of each run. It also leaves the arms uneven, two plain ru
 against one Conductor run, until the second Conductor runs are made.
 
 **Versions.** PRD A's Conductor run used conductor-kernel 0.2.15 and conductor-dev 1.3.2.
-The Conductor runs above use the releases 0.2.16 and 1.4.0. The report names the version of
+The Conductor runs above use the releases 0.2.16 and 1.4.0, frozen by commit in
+`arms/conductor.json` even if newer versions are released meanwhile. The report names the version of
 each run and does not add the PRDs up as if one version had built them. Model, effort,
 Claude Code version, prompt, resources, network and time limit (16 hours) are those of the
 PRD A runs in both arms, and tokens are counted by the same `harness/tokens.py`.
 
 **One run at a time.** `start_proxy` refuses a second run: the egress proxy has one fixed
 address. So a run never competes with another, and two Conductor runs can never overlap.
+Other work may still load the machine. The load is recorded before, after and every five
+minutes during each build, in both arms. Wall-clock time is reported with that load and is
+never a headline result.
 
 **The usage meter.** The runs share the subscription's weekly allowance with other work.
 The weekly percentage is read and written down before and after every run.
