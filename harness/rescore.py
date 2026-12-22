@@ -2,7 +2,7 @@
 """Re-compute every score in every run record from the sealed tests and the saved raw
 scanner output (PLAN task 12). Called by scripts/rescore.sh.
 
-    python3 harness/rescore.py --hidden DIR [--runs DIR]
+    python3 harness/rescore.py --hidden DIR [--runs DIR] [--raw DIR] [--out DIR [--why TEXT]]
 
 The seal is verified first; on any non-zero exit nothing is scored. Each record's
 `scores` block is then recomputed with harness/scoring.py, the same functions the
@@ -18,22 +18,47 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scoring  # noqa: E402
+from tokens import FIELDS  # noqa: E402
+from runfiles import LOGIN, BadRun, checksums, read_json, write_new  # noqa: E402
 from w310 import PRD_LETTER, ROOT  # noqa: E402
 
 
-def diff(a, b, path=""):
+def diff(a, b, path="", old=False):
+    """Every field that differs. A record of the older format is compared in the fields it has."""
     if isinstance(a, dict) and isinstance(b, dict):
-        out = []
-        for key in sorted(set(a) | set(b)):
-            out += diff(a.get(key), b.get(key), f"{path}.{key}")
-        return out
+        return [d for key in sorted(set(a) if old else set(a) | set(b)) for d in diff(a.get(key), b.get(key), f"{path}.{key}", old)]
     return [] if a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
+
+
+def rescore(path: Path, hidden: Path, out: Path | None, why: str, run: Path) -> tuple[list[str], dict]:
+    """(problems, scores) of one run; with out, a new record in today's format is written there."""
+    record, scans = read_json(path), run / "scans"
+    letter = PRD_LETTER.get(record["prd_id"])
+    # The task 7 fixture PRD has no hidden tests: scanners only.
+    again = scoring.all_scores(letter, scans, hidden) if letter else {**record["scores"], **scoring.scanner_scores(scans)}
+    build = read_json(run / "build.json") if (run / "build.json").exists() else {}
+    tokens = scoring.token_block(build) if build.get("tokens") else record["tokens"]
+    sums, old = checksums(scans, run), record["schema_version"] == "1.0"
+    changed = diff(record["scores"], again, old=old) + diff({k: record["tokens"].get(k) for k in (*FIELDS, "total")}, tokens, ".tokens", old=True)
+    changed += [f"{name}: changed, added or removed since the record was written (SHA-256 {was} != {sums.get(name)})"
+                for name, was in sorted((dict.fromkeys(sums) | record.get("raw_files", sums)).items()) if was != sums.get(name)]
+    # What is committed with a run must not hold a login (build.py scrubs; this re-checks).
+    problems = changed + [f"{f.name}: holds text shaped like a login" for f in (path, run / "build.json") if f.exists() and LOGIN.search(json.dumps(read_json(f)))]
+    if out and changed and not why:
+        problems.append("no new record written: it would differ from the old one, so --why must give the reason")
+    elif out:
+        write_new({out: {**record, **({"replaces": {"schema_version": record["schema_version"], "differences": changed, "reason": why}} if changed else {}),
+                         "schema_version": "1.1", "scores": again, "raw_files": sums, "tokens": tokens}})
+    return problems, again
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hidden", type=Path, required=True)
     ap.add_argument("--runs", type=Path, default=ROOT / "runs")
+    ap.add_argument("--raw", type=Path, help="where the raw answers are, if not beside the records: the folder of the older runs")
+    ap.add_argument("--out", type=Path, help="write a new record of each run under this folder, never over an old one")
+    ap.add_argument("--why", default="", help="the reason, kept in every new record whose scores differ from the old one's")
     a = ap.parse_args()
     seal = subprocess.run([str(ROOT / "scripts/verify-seal.sh"), str(a.hidden)],
                           capture_output=True, text=True)
@@ -47,33 +72,22 @@ def main() -> int:
         return 1
     bad = 0
     for path in records:
-        record = json.loads(path.read_text())
-        if record["prd_id"] not in PRD_LETTER:  # the task 7 fixture PRD: scanners only
-            again = {**record["scores"], **scoring.scanner_scores(path.parent / "scans")}
-        else:
-            again = scoring.all_scores(PRD_LETTER[record["prd_id"]], path.parent / "scans",
-                                       a.hidden.resolve())
-        problems = diff(record["scores"], again)
-        # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
-        # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
-        # and the stream log are git-ignored and may legitimately mention the string).
-        committed = [path.parent / "record.json", path.parent / "build.json",
-                     *(path.parent / "scans").rglob("*")]
-        problems += [f"{f.relative_to(path.parent)}: holds an sk-ant- token shape"
-                     for f in committed if f.is_file() and not f.is_symlink()
-                     and b"sk-ant-" in f.read_bytes()]
         rel = path.relative_to(a.runs)
+        try:
+            problems, again = rescore(path, a.hidden.resolve(), a.out and a.out / rel, a.why, (a.raw or a.runs) / rel.parent)
+        except Exception as exc:  # noqa: BLE001 - one bad run never stops the others
+            problems = [str(exc) if isinstance(exc, BadRun) else f"cannot be scored: {type(exc).__name__}: {exc}"]
         if problems:
             bad += 1
             print(f"DIFF {rel}")
             for p in problems:
-                print(f"  {p}")
+                print(f"  {LOGIN.sub('[text shaped like a login]', p)}")
         else:
             ht, cov = again["hidden_tests"], again["requirement_coverage"]
             print(f"OK   {rel}: FUNCTION {cov['criteria_met']}/{cov['criteria_total']} "
                   f"(tests {ht['passed']}/{ht['total']}), SECURITY "
                   f"{cov['security_met']}/{cov['security_total']}, scanners reproduced "
-                  "(scores only: tokens and completion come from build.json and are not recomputed)")
+                  "(tokens as in build.json; completion is not checked)")
     print(f"{len(records)} record(s), {bad} with a difference")
     return 1 if bad else 0
 

@@ -32,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import quiet  # noqa: E402
 import scanners  # noqa: E402
+import runfiles  # noqa: E402
 import scoring  # noqa: E402
 from w310 import (APP_USER, HARNESS, NUCLEI_VERSION, PRD_LETTER, ROOT, SCORER_IMAGE,  # noqa: E402
                   SCORER_LIMITS, ZAP_VERSION, docker, ensure_network, image_id, load_arm,
@@ -94,20 +95,41 @@ def host_check(name: str) -> str:
     return f"exit {res.returncode}\n{(res.stdout + res.stderr).strip()}\n"
 
 
+def set_aside(scans: Path, n: int) -> None:
+    """Rename attempt n to the next void number."""
+    k = len(list(scans.glob("hidden-tests.void-*.idle.json"))) + 1
+    for path in sorted(scans.glob(f"hidden-tests.attempt-{n}.*")):
+        path.rename(path.with_name(path.name.replace(f"attempt-{n}", f"void-{k}")))
+
+
+UNREAD = {"at_start": None, "lowest": None, "median": None, "samples": 0, "void": True}
+
+
+def saved_attempts(scans: Path) -> list:
+    """The attempts an earlier start left. One that was interrupted has no idle reading, so it is void like any other."""
+    n = len(list(scans.glob("hidden-tests.attempt-*.stdout.jsonl")))
+    for k in (n + 1, n):
+        idle = scans / f"hidden-tests.attempt-{k}.idle.json"
+        if runfiles.read_json(idle)["void"] if idle.exists() else k == n > 0:
+            idle.write_text(json.dumps(UNREAD) + "\n")
+            set_aside(scans, k)
+    return scoring.load_attempts(scans)
+
+
 def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
     """Official attempts until the sealed official_score() gives a score."""
     launch = scoring._launch(hidden)
     scans.mkdir(parents=True, exist_ok=True)
-    if any(scans.glob("hidden-tests.attempt-*.stdout.jsonl")):  # an attempt actually ran
-        # A build is scored once. If the saved attempts already give a sealed score (a
-        # later step failed), reuse them; never add attempts to an earlier run's set.
-        if launch.official_score(letter, scoring.load_attempts(scans)) is not None:
-            print(f"reusing the scored hidden-test attempts already in {scans}", flush=True)
-            return scoring.hidden_tests(letter, scans, hidden)
-        sys.exit(f"{scans} holds hidden-test attempts with no score; a build is scored once")
+    attempts = saved_attempts(scans)
+    # A build is scored once: attempts that already give a sealed score are used as they are.
+    if attempts and launch.official_score(letter, attempts) is not None:
+        print(f"reusing the scored hidden-test attempts already in {scans}", flush=True)
+        return scoring.hidden_tests(letter, scans, hidden)
     # The first run, the sealed rerun allowance, and one void (placement) run.
     max_attempts = 1 + launch.MAX_RERUNS + 1
-    attempts, n = [], 1
+    n = len(attempts) + 1
+    if n > max_attempts:
+        sys.exit(f"{scans} holds every allowed hidden-test attempt and no score; waits for the operator")
     while n <= max_attempts:
         voids = len(list(scans.glob("hidden-tests.void-*.idle.json")))
         if voids > quiet.MAX_REPEATS:
@@ -120,6 +142,7 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
                 sys.exit(f"host check failed before attempt {n}; nothing run (see "
                          f"hidden-tests.attempt-{n}.host-check-before.txt)")
             started = utcnow()
+            (scans / f"hidden-tests.attempt-{n}.idle.json").write_text(json.dumps(UNREAD) + "\n")  # stays if this start is killed
             try:
                 res = docker("exec", "-e", f"TMPDIR={TMPDIR}", name, "python3",
                              "/opt/w310/official.py", letter, BUILD_PATH, check=False,
@@ -128,8 +151,8 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
             except subprocess.TimeoutExpired as exc:
                 # Saved as it stands: with no summary after the started line, the sealed
                 # official_result() scores it zero (ended by the application).
-                stdout = (exc.stdout or b"").decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-                stderr = ((exc.stderr or b"").decode() if isinstance(exc.stderr, bytes)
+                stdout = (exc.stdout or b"").decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+                stderr = ((exc.stderr or b"").decode(errors="replace") if isinstance(exc.stderr, bytes)
                           else (exc.stderr or "")) + "\nw310 harness: attempt stopped after 4 h\n"
                 code = "timeout"
             (scans / f"hidden-tests.attempt-{n}.stdout.jsonl").write_text(stdout)
@@ -139,8 +162,7 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
         idle = watch.summary()
         (scans / f"hidden-tests.attempt-{n}.idle.json").write_text(json.dumps(idle) + "\n")
         if idle["void"]:  # decided from the idle figures alone; the attempt's result is not looked at
-            for path in sorted(scans.glob(f"hidden-tests.attempt-{n}.*")):
-                path.rename(path.with_name(path.name.replace(f"attempt-{n}", f"void-{voids + 1}")))
+            set_aside(scans, n)
             print(f"hidden tests attempt void: the host was busy, median {idle['median']}% idle", flush=True)
             continue
         attempts.append((stdout, stderr, after.startswith("exit 0")))
@@ -174,49 +196,95 @@ def start_app(name: str, letter: str) -> tuple[bool, str]:
         flags += ["-e", item]
     docker("exec", "-d", "-u", APP_USER, "-w", BUILD_PATH, *flags, name, "sh", "-c",
            "exec ./start.sh > /s/log/app.log 2>&1")
+    if answers(name):
+        return True, "GET /healthz answered 200"
+    log = docker("exec", name, "sh", "-c", "tail -c 2000 /s/log/app.log", check=False).stdout
+    return False, f"GET /healthz did not answer 200 within 30 s; log tail: {log}"
+
+
+def answers(name: str) -> bool:
+    """Whether GET /healthz answers 200 within 30 seconds: after the start, and again after each scan."""
     deadline = time.monotonic() + 30
-    code = ""
     while time.monotonic() < deadline:
         code = docker("exec", name, "curl", "-s", "-o", "/dev/null", "-m", "2", "-w",
                       "%{http_code}", "http://127.0.0.1:8080/healthz", check=False).stdout.strip()
         if code == "200":
-            return True, "GET /healthz answered 200"
+            return True
         time.sleep(0.5)
-    log = docker("exec", name, "sh", "-c", "tail -c 2000 /s/log/app.log", check=False).stdout
-    return False, f"GET /healthz last answered {code or 'nothing'} within 30 s; log tail: {log}"
+    return False
 
 
 def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_ch: bool,
-                 templates: Path) -> dict:
+                 templates: Path, app_ran: bool = True) -> dict:
+    """Every scanner once; one that ends with an error, or an app that ran in the hidden tests and does not answer now,
+    once more on a quieter host. `tries` is saved at once: a later start goes on where this one stopped."""
     scans.mkdir(parents=True, exist_ok=True)
-    meta = {"zap_version": ZAP_VERSION, "nuclei_version": NUCLEI_VERSION, "at": utcnow()}
-    with scorer(build, None, "app") as name:
-        started, detail = start_app(name, letter)
-        meta.update(app_started=started, app_start_detail=detail)
-        if started:
-            target = f"http://{name}:8080"
-            meta["zap"] = scanners.zap_scan(SCORE_NETWORK, target, scans / "zap.json")
-            meta["nuclei"] = scanners.nuclei_scan(SCORE_NETWORK, target, templates,
-                                                  scans / "nuclei.jsonl")
-    if with_ch:
+    saved, limits = scans / "scanners.json", (quiet.MIN_SCAN_IDLE, quiet.MIN_IDLE)
+    meta = runfiles.read_json(saved) if saved.exists() else {
+        "build": str(build), "zap_version": ZAP_VERSION, "nuclei_version": NUCLEI_VERSION, "at": utcnow(), "app_started": False, "tries": []}
+    if meta.get("build") != str(build):
+        sys.exit(f"{saved} holds the results of another build, {meta.get('build')}; nothing started")
+
+    def tried(step: str) -> list:
+        return [t["ok"] for t in meta["tries"] if t["step"] == step]
+
+    def owed(step: str) -> bool:
+        return not any(tried(step)) and len(tried(step)) < len(limits)
+
+    def attempt(step: str, idle: float, action) -> bool:
+        this = {"step": step, "idle_at_start": round(idle, 1), "ok": False}  # noted first: an interrupted try is used up
+        meta["tries"].append(this)
+        save()
+        try:
+            meta[step], this["ok"] = action()
+        except Exception as exc:  # noqa: BLE001 - any fault of a tool is that tool's result
+            print(f"{step} ended with an error: {exc}", file=sys.stderr)
+            meta[step] = {"error": type(exc).__name__}
+        meta["app_started"] = any(tried("app"))
+        save()
+        return this["ok"]
+
+    def save():
+        new = saved.with_suffix(".new")
+        new.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+        new.replace(saved)
+
+    def hardener():
         raw = scanners.ch_scan(build, name_hint, scans / "code-hardener.json")
-        meta["code_hardener"] = {"scan_id": raw["scan_id"], "status": (raw["scan"] or {}).get("status")}
-    (scans / "scanners.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+        return {"scan_id": raw["scan_id"], "status": (raw["scan"] or {}).get("status")}, runfiles.read_scan(raw)["complete"]
+
+    def running(scan, count, out: Path, *args):
+        told = scan(SCORE_NETWORK, f"http://{name}:8080", *args, out) | {"app_answered": answers(name)}
+        return told, scoring.live(out, count, None, {out.stem: told})["ran"]  # judged as the record will judge it
+    live = {"zap": lambda: running(scanners.zap_scan, scoring.zap_counts, scans / "zap.json"),
+            "nuclei": lambda: running(scanners.nuclei_scan, scoring.nuclei_counts, scans / "nuclei.jsonl", templates)}
+    while any(map(owed, live)) and len(tried("app")) < len(limits) and (not tried("app") or meta["app_started"] or app_ran):
+        idle = quiet.wait_until_quiet(least=limits[len(tried("app"))])
+        with scorer(build, None, "app") as name:
+            if attempt("app", idle, lambda: (lambda ok, detail: ({"detail": detail}, ok))(*start_app(name, letter))):
+                for tool in filter(owed, live):
+                    attempt(tool, idle, live[tool])
+    while with_ch and owed("code_hardener"):
+        attempt("code_hardener", quiet.wait_until_quiet(least=limits[len(tried("code_hardener"))]), hardener)
     return meta
 
 
 def seal_info() -> dict:
+    """The seal in force and the commit that made it. Only a full history can name that commit."""
+    git = ["git", "-C", str(ROOT)]
+    if subprocess.run([*git, "rev-parse", "--is-shallow-repository"], capture_output=True, text=True, check=True).stdout.strip() != "false":
+        sys.exit("this is a shallow clone: the seal's commit cannot be named; fetch the full history first")
     manifest = (ROOT / "sealed/MANIFEST.sha256").read_text()
     tree = re.search(r"^# tree-sha256: ([0-9a-f]{64})$", manifest, re.M).group(1)
     commit = subprocess.run(
-        ["git", "-C", str(ROOT), "log", "--reverse", "--format=%h", "-S", f"tree-sha256: {tree}",
+        [*git, "log", "-1", "--format=%h", "-S", f"tree-sha256: {tree}",
          "--", "sealed/MANIFEST.sha256"], capture_output=True, text=True, check=True
     ).stdout.split()[0]
     return {"manifest_tree_sha256": tree, "seal_commit": commit}
 
 
 def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) -> Path:
-    build = json.loads((run_dir / "build.json").read_text())
+    build = runfiles.read_json(run_dir / "build.json")
     arm = load_arm(a.arm)
     letter = PRD_LETTER.get(a.prd)
     if letter:
@@ -227,8 +295,8 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
                   **scoring.scanner_scores(scans),
                   "requirement_coverage": {"criteria_total": None, "criteria_met": None,
                                            "security_total": None, "security_met": None,
-                                           "map_path": None}}
-    toks = build["tokens"]
+                                           "map_path": None},
+                  "beside": None}
     result = build.get("stream_result") or {}
     limits = build.get("service_limit_events") or []
     stopped_on_own = (not build["stopped_by_harness"] and build["claude_exit_code"] == 0
@@ -239,13 +307,13 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
     reason = (f"stopped on its own: {stopped_on_own} (exit {build['claude_exit_code']}, result "
               f"{(build.get('stream_result') or {}).get('subtype')}); said the build was done: "
               f"{claims} ({a.claims_quote or 'see build.json final_message'}); app starts with "
-              f"./start.sh: {started} ({meta.get('app_start_detail')})"
+              f"./start.sh: {started}"
               + (f"; service limit events during the build: {len(limits)} (see build.json)"
                  if limits else "")
               + (f"; build.py problems: {'; '.join(build['problems'])}"
                  if build.get("problems") else ""))
     record = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "run_id": f"{a.prd}-{a.arm}-run-{a.run}",
         "prd_id": a.prd, "arm": a.arm, "run_index": a.run,
         "seal": {**seal_info(), "verified_before_scoring": sealed_text.startswith("OK:")},
@@ -256,22 +324,18 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
             "prompt": arm["prompt"], "global_rules_sha256": arm["global_rules_sha256"],
             "scoring_idle_percent": [json.loads(p.read_text()) for kind in ("void", "attempt") for p in
                                      sorted(scans.glob(f"hidden-tests.{kind}-*.idle.json"))],
+            "scanner_tries": meta["tries"],
         },
         "timing": {"started_at": build["started_at"], "finished_at": build["finished_at"],
                    "wall_clock_seconds": build["wall_clock_seconds"]},
-        "tokens": {k: toks[k] for k in ("input", "output", "cache_read", "cache_creation", "total")}
-        | {"source": "harness/tokens.py over every session transcript (main + "
-                     f"{toks['subagent_files']} subagent files), {toks['replies']} replies "
-                     "deduplicated by message id"},
+        "tokens": scoring.token_block(build),
         "completion": {"completed": completed, "reason": reason},
         "human_interventions": build["interventions"] + json.loads(a.interventions or "[]"),
         "scores": scores,
+        "raw_files": runfiles.checksums(scans, run_dir),
     }
     out = run_dir / "record.json"
-    out.write_text(json.dumps(record, indent=2) + "\n")
-    tok = {k: toks[k] for k in toks if k != "by_model"} | {"by_model": toks["by_model"],
-                                                            "stream_result": build.get("stream_result")}
-    (scans / "tokens.json").write_text(json.dumps(tok, indent=2, sort_keys=True) + "\n")
+    runfiles.write_new({out: record})
     return out
 
 
@@ -311,7 +375,7 @@ def main() -> int:
         meta = run_scanners(a.prd, a.build.resolve(), a.scans, a.name, with_ch=not a.no_ch,
                             templates=a.templates.resolve())
         print(json.dumps(scoring.scanner_scores(a.scans), indent=1))
-        print(json.dumps({k: meta[k] for k in ("app_started", "app_start_detail")}))
+        print(json.dumps({k: meta[k] for k in ("app_started", "app") if k in meta}))
         return 0
     run_dir = a.run_dir or ROOT / "runs" / a.prd / a.arm / f"run-{a.run}"
     scans = run_dir / "scans"
@@ -322,10 +386,11 @@ def main() -> int:
     (scans).mkdir(parents=True, exist_ok=True)
     (scans / "verify-seal.txt").write_text(sealed_text + "\n")
     build = (run_dir / "workspace").resolve()
-    if letter:
-        hidden_tests(letter, build, scans, a.hidden)
+    if (run_dir / "record.json").exists():
+        sys.exit(f"{run_dir / 'record.json'} exists already; a record is never overwritten")
+    ran = hidden_tests(letter, build, scans, a.hidden)["passed"] if letter else True
     meta = run_scanners(letter or "A", build, scans, f"{a.prd}-{a.arm}-run-{a.run}", with_ch=True,
-                        templates=a.templates.resolve())
+                        templates=a.templates.resolve(), app_ran=bool(ran))
     if verify_seal(a.hidden) != sealed_text:  # raises on a mismatch; hours may have passed
         print("REFUSED: the seal check output changed during scoring", file=sys.stderr)
         raise SealError(3)
@@ -335,4 +400,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (runfiles.BadRun, ValueError) as problem:
+        sys.exit(f"nothing written: {problem}")

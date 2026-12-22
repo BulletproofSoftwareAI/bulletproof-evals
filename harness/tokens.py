@@ -22,9 +22,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from runfiles import LOGIN, BadRun, json_lines, read_json, tree_files  # noqa: E402
 
 FIELDS = {
     "input": "input_tokens",
@@ -34,52 +37,45 @@ FIELDS = {
 }
 
 
+def agent_of(path: Path) -> str:
+    """The kind of agent a transcript belongs to. Only a plain name is taken over, never a session's own words."""
+    if "subagents" not in path.parts:
+        return "main"
+    meta = path.with_name(path.name.removesuffix(".jsonl") + ".meta.json")
+    told = read_json(meta) if meta.exists() else None
+    kind = told.get("agentType") if isinstance(told, dict) else None
+    return kind if isinstance(kind, str) and not LOGIN.search(kind) and re.fullmatch(r"[\w:.-]{1,80}", kind) else "unknown"
+
+
 def count(transcripts: Path) -> dict:
-    replies: dict[str, tuple[dict, str]] = {}
-    # Never follow a link the builder may have planted in its transcripts directory.
-    files = sorted(Path(d) / f for d, _dirs, names in os.walk(transcripts, followlinks=False)
-                   for f in names if f.endswith(".jsonl")
-                   and not os.path.islink(os.path.join(d, f)) and os.path.isfile(os.path.join(d, f)))
-    bad = 0
+    """All replies of the session and its subagents. A file that cannot be read whole raises BadRun.
+    A reply that stands in two transcripts counts once, for the first in order of file name; not seen so far."""
+    replies: dict[str, tuple[dict, str, str]] = {}
+    files = tree_files(transcripts, ".jsonl")
+    kinds = {path: agent_of(path) for path in files}
     for path in files:
-        for line in path.read_text(errors="replace").splitlines():
-            if not line.strip():
+        for entry in json_lines(path):
+            message = entry.get("message")
+            if entry.get("type") != "assistant" or (isinstance(message, dict) and message.get("usage") is None):
                 continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                bad += 1
-                continue
-            if entry.get("type") != "assistant":
-                continue
-            message = entry.get("message") or {}
-            usage = message.get("usage")
-            if not isinstance(usage, dict):
-                continue
-            key = message.get("id") or entry.get("requestId") or entry.get("uuid")
-            if not key:
-                continue
-            model = message.get("model") or "unknown"
+            usage = message.get("usage") if isinstance(message, dict) else None
+            key = isinstance(message, dict) and (message.get("id") or entry.get("requestId") or entry.get("uuid"))
+            if not isinstance(usage, dict) or not key or not isinstance(key, str) or not all(
+                    type(usage.get(f) or 0) is int and (usage.get(f) or 0) >= 0 for f in FIELDS.values()):
+                raise BadRun(f"{path}: a reply has no id or a malformed token count")
             held = replies.get(key)
             if held is None or (usage.get("output_tokens") or 0) > (held[0].get("output_tokens") or 0):
-                replies[key] = (usage, model)
-    totals = {name: 0 for name in FIELDS}
-    by_model: dict[str, dict[str, int]] = {}
-    for usage, model in replies.values():
-        slot = by_model.setdefault(model, {name: 0 for name in FIELDS})
+                replies[key] = (usage, str(message.get("model") or "unknown"), kinds[path])
+    zero = dict.fromkeys([*FIELDS, "total"], 0)
+    totals, by_model = dict(zero), {}
+    by_agent = {kind: {"sessions": list(kinds.values()).count(kind), **zero} for kind in sorted(set(kinds.values()))}
+    for usage, model, kind in replies.values():
         for name, field in FIELDS.items():
-            value = int(usage.get(field) or 0)
-            totals[name] += value
-            slot[name] += value
-    totals["total"] = sum(totals[name] for name in FIELDS)
-    return {
-        **totals,
-        "replies": len(replies),
-        "files": len(files),
-        "subagent_files": sum("subagents" in p.parts for p in files),
-        "unparsed_lines": bad,
-        "by_model": by_model,
-    }
+            for slot in (totals, by_model.setdefault(model, dict(zero)), by_agent[kind]):
+                slot[name] += int(usage.get(field) or 0)
+                slot["total"] += int(usage.get(field) or 0)
+    return {**totals, "replies": len(replies), "files": len(files),
+            "subagent_files": sum("subagents" in p.parts for p in files), "by_model": by_model, "by_agent": by_agent}
 
 
 def stream_result(stream: Path) -> dict | None:

@@ -17,8 +17,10 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | `scanners.py` | 9, 10 | Fixed scanner configuration and raw output. |
 | `quiet.py` | 8 | Refuses to score on a busy host and samples the idle percentage for the record. |
 | `beside.py` | 8 | Runs the sealed tests that are reported beside the score; they change no score. |
+| `runfiles.py` | 8-12 | Reads the scans, reports and transcripts of a run, and is the only writer of its records. It refuses what is cut, linked or contradicts itself, judges each scanner, never overwrites, and never writes text shaped like a login. |
+| `compare.py` | 12 | Compares two records scanner by scanner; refuses, by name and reason, a scanner that measured in one run only. |
 | `scoring.py` | 8-12 | Pure functions from raw output to scores; used by `score.py` and `rescore.py` alike. |
-| `rescore.py` (`scripts/rescore.sh`) | 12 | Re-scores every record from the sealed tests and saved output, after the seal check. |
+| `rescore.py` (`scripts/rescore.sh`) | 12 | Re-scores every record from the sealed tests and saved output, after the seal check. One broken run does not stop the others. `--out DIR` writes new records beside the old ones; `--why TEXT` is needed where a score, a token total or a raw file differs. |
 | `controls/` | 5-10 | Positive and negative controls; their saved output is in `evidence/`. |
 
 ## Known limits
@@ -71,7 +73,7 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | `python3 harness/controls/egress.py` | `evidence/egress.txt` (no DNS channel through the proxy, with a negative control; Claude Code's tools and API path in both arms; the internal network alone) |
 | `python3 harness/controls/code-hardener.py` | `evidence/code-hardener.txt` (task 9) |
 | `python3 harness/controls/zap-nuclei.py --templates DIR` | `evidence/zap-nuclei.txt` (task 10) |
-| `python3 tests/test-harness.py DIR` | coverage (task 11), tokens, scanner counts, re-score (task 12) |
+| `python3 tests/test-harness.py DIR` | coverage (task 11), attempts on a busy host, the seal check of the re-score (task 12). Without `DIR`: `test-runfiles.py`, `test-scoring.py`, `test-attempts.py`, `test-collect.py`, `test-rescore.py` |
 
 `DIR` is the hidden-test directory, extracted with `git archive` from the sceptic's
 repository outside this one; `scripts/verify-seal.sh DIR` must exit 0. The Nuclei

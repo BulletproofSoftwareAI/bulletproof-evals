@@ -216,6 +216,8 @@ coverage matches the expected count exactly.
 
 `scripts/rescore.sh` re-computes every score in every record from the
 sealed tests and the saved scanner output, after verifying the seal.
+(Changed on 2026-12-22: the saved output stays on the operator's machine, because it can hold
+credentials or private text. The record holds its checksums.)
 
 Done when: running it on the committed records reproduces every score
 exactly (no diff), and running it with one hidden-test file changed fails
@@ -300,6 +302,8 @@ after an outside review of this text). The rules around it are left as they were
   may start below 80%. This decides when a run starts, not how it is scored.
 - *Done outside this repository:* the load readings during builds, the 30% start rule for the scanners and
   their one repeat were done by the operator's own scripts. The run record does not show them.
+  (Later on 2026-12-22 the start rule and the repeat moved into `harness/score.py`, and the record names every
+  try in `scanner_tries`. The runs made before that keep their records.)
 
 **One run at a time.** `start_proxy` refuses a second run: the egress proxy has one fixed
 address. So a run never competes with another, and two Conductor runs can never overlap.

@@ -75,6 +75,21 @@ jobs:
       - name: Seal manifest, syntax, quiet rule, the two scores, list of cases
         if: needs.changes.outputs.code != 'false'
         run: python3 tests/test-repository.py
+      - name: Reader and writer of run files
+        if: needs.changes.outputs.code != 'false'
+        run: python3 tests/test-runfiles.py
+      - name: From saved files to scores
+        if: needs.changes.outputs.code != 'false'
+        run: python3 tests/test-scoring.py
+      - name: Attempts and scanner repeats
+        if: needs.changes.outputs.code != 'false'
+        run: python3 tests/test-attempts.py
+      - name: Collecting scan answers and tokens
+        if: needs.changes.outputs.code != 'false'
+        run: python3 tests/test-collect.py
+      - name: Re-score and compare on an invented benchmark
+        if: needs.changes.outputs.code != 'false'
+        run: python3 tests/test-rescore.py
       - name: Run record schema
         if: needs.changes.outputs.code != 'false'
         run: python3 tests/test-schema.py

@@ -158,6 +158,20 @@ def model_usage_check(counted: dict, result: dict | None) -> dict:
                             if stream["total"] else None)}
 
 
+def token_result(transcripts: Path, copied: bool, result: dict | None) -> tuple[dict | None, dict | None, list]:
+    """(count, cross-check, problems). Whatever is wrong with a transcript costs the count, never the build's record."""
+    if not copied:
+        return None, None, ["no token count: the transcripts were not copied whole"]
+    try:
+        counted = token_counter.count(transcripts)
+        if not counted["replies"]:
+            raise ValueError("no assistant replies")
+        return counted, model_usage_check(counted, result), []
+    except Exception as exc:  # noqa: BLE001 - transcripts are untrusted; the detail stays on the operator's screen
+        print(f"counting the tokens failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return None, None, ["no token count: a transcript is missing, empty, cut or malformed"]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--prd", required=True, choices=sorted(PRD_FILES))
@@ -228,8 +242,11 @@ def main() -> int:
         seconds = int((parse(finished) - parse(started)).total_seconds())
         exit_code = int(docker("inspect", "--format", "{{.State.ExitCode}}", name).stdout.strip())
         docker("cp", f"{name}:/work", out / "workspace")
-        docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts")
-        keep = False
+        try:
+            docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts")
+            keep = False
+        except Exception as exc:  # noqa: BLE001 - the build itself is safe; only its token count is not
+            print(f"copying the transcripts failed: {exc}", file=sys.stderr)
     finally:
         awake.terminate()
         if proxy:
@@ -248,14 +265,10 @@ def main() -> int:
 
     too_big = []
     scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"], too_big)
-    counted = token_counter.count(out / "transcripts")
     result = token_counter.stream_result(stream)
-    cross = model_usage_check(counted, result)
-    problems = []
-    if counted["replies"] == 0:
-        problems.append("no assistant replies in the transcripts: token count impossible")
-    ratio = cross["total_ratio"]
-    if ratio is None or not 0.9 <= ratio <= 1.1:
+    counted, cross, problems = token_result(out / "transcripts", not keep, result)
+    ratio = cross and cross["total_ratio"]
+    if cross and (ratio is None or not 0.9 <= ratio <= 1.1):
         problems.append(f"transcript token total is {ratio} x the stream's modelUsage total "
                         "(outside 0.9-1.1): check before using the count")
     record = {
@@ -265,7 +278,7 @@ def main() -> int:
         "started_at": started, "finished_at": finished, "wall_clock_seconds": seconds,
         "claude_exit_code": exit_code, "stopped_by_harness": stopped_by_harness,
         "stream_result": result, "final_message": final_message(stream),
-        "tokens": counted, "token_cross_check": cross, "problems": problems,
+        "transcripts_copied": not keep, "tokens": counted, "token_cross_check": cross, "problems": problems,
         "service_limit_events": limit_events(stream),
         "egress": egress,
         "login_occurrences_scrubbed": scrubbed, "scrub_skipped_large_files": too_big,
@@ -279,11 +292,11 @@ def main() -> int:
     (out / "build.json").write_text(text)
     print(json.dumps({k: record[k] for k in ("started_at", "finished_at", "wall_clock_seconds",
                                              "claude_exit_code", "stopped_by_harness")}))
-    print(json.dumps({k: counted[k] for k in ("input", "output", "cache_read", "cache_creation",
-                                              "total", "replies", "files")}))
+    print(json.dumps(counted and {k: counted[k] for k in ("input", "output", "cache_read", "cache_creation",
+                                                          "total", "replies", "files")}))
     for problem in problems:
         print(f"PROBLEM: {problem}", file=sys.stderr)
-    return 1 if counted["replies"] == 0 else 0
+    return 0 if counted else 1
 
 
 if __name__ == "__main__":

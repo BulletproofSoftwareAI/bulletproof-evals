@@ -9,15 +9,10 @@ Usage: python3 tests/test-harness.py <hidden-tests-dir>
   tokens    duplicate reply entries count once; subagent transcripts are included
   scanners  ZAP riskcodes and Nuclei severities are counted as documented
   unscored  no scored attempt counts every test failed and 0 criteria met
-  ch        a Code Hardener record counts only if every requested scanner ran or had
-            nothing to scan (an errored or otherwise skipped scanner means ran: false)
   build     the login and token-shaped strings are scrubbed; service-limit events found
   arms      the two arm files differ only in arm-specific fields
   sealed    importing the sealed launcher writes no bytecode into the hidden directory
-  rescore   scripts/rescore.sh reproduces the committed fixture record (exit 0; with a newer
-            seal than the fixture's, only the criteria total may differ); a changed
-            score is reported as a difference (exit 1); one changed byte in a hidden-test
-            file stops it before anything is scored (exit 3)
+  rescore   scripts/rescore.sh accepts the sealed set and stops at one changed byte (exit 3)
 Exit 0 only if every case passes.
 """
 from __future__ import annotations
@@ -73,7 +68,7 @@ def coverage_case(hidden: Path):
             + json.dumps({**summary, "security": {"criteria": 2, "passed": 2}}) + "\n")
         try:
             wrong = scoring.all_scores("A", scans, made)
-        except RuntimeError as exc:
+        except scoring.BadRun as exc:
             wrong = str(exc)
     cov = got["requirement_coverage"]
     check("coverage: security is its own number", (cov["security_met"], cov["security_total"]) == (1, 2), str(cov))
@@ -123,7 +118,7 @@ def scanners_case():
         n = Path(tmp) / "nuclei.jsonl"
         n.write_text("\n".join(json.dumps({"info": {"severity": s}}) for s in
                                ["critical", "high", "medium", "low", "info", "unknown"]) + "\n")
-        zc, nc = scoring.zap_counts(z, "v"), scoring.nuclei_counts(n, "v")
+        zc, nc = scoring.zap_counts(z), scoring.nuclei_counts(n)
     check("scanners: ZAP riskcodes", [zc[s] for s in scoring.SEVERITIES] == [0, 1, 1, 2, 1])
     check("scanners: Nuclei severities", [nc[s] for s in scoring.SEVERITIES] == [1, 1, 1, 1, 2])
 
@@ -139,26 +134,6 @@ def unscored_case(hidden: Path):
           (h["ran"], h["passed"], h["failed"], h["total"], cov["criteria_met"], cov["criteria_total"],
            cov["security_met"], cov["security_total"])
           == (False, 0, tests, tests, 0, len(cmap) - security, 0, security), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
-
-
-def ch_case():
-    req = ["gitleaks", "checkov"]
-    def rec(statuses, skipped):
-        return {"requested_scanners": req, "skipped_scanners": skipped,
-                "scan": {"status": "completed",
-                         "scannerResults": [{"scanner": k, "status": v} for k, v in statuses.items()]}}
-    nofiles = [{"scanner": "checkov", "skipReason": "no_matching_files"}]
-    check("ch: success plus no-files skip counts", scoring.ch_complete(
-        rec({"gitleaks": "success", "checkov": "skipped"}, nofiles)))
-    check("ch: an errored scanner does not count", not scoring.ch_complete(
-        rec({"gitleaks": "error", "checkov": "skipped"}, nofiles)))
-    check("ch: a skip for another reason does not count", not scoring.ch_complete(
-        rec({"gitleaks": "success", "checkov": "skipped"},
-            [{"scanner": "checkov", "skipReason": "timeout"}])))
-    check("ch: a missing scanner or unreadable skip list does not count",
-          not scoring.ch_complete(rec({"gitleaks": "success"}, nofiles))
-          and not scoring.ch_complete(rec({"gitleaks": "success", "checkov": "success"},
-                                          "dispositions unavailable")))
 
 
 def build_case():
@@ -225,7 +200,7 @@ def quiet_case(hidden: Path):
         stopped = ""
     except SystemExit as exc:
         stopped = str(exc)
-    check("quiet: a busy host is refused", "nothing run" in stopped, stopped)
+    check("quiet: a busy host is refused", "nothing started" in stopped, stopped)
     with quiet.Watch(70, iter([40, 10, 30]).__next__, every=0.01) as watch:
         watch.thread.join(0.3)
     got = watch.summary()
@@ -350,51 +325,23 @@ def seal_commit_case():
 
 
 def rescore_case(hidden: Path):
-    runs = ROOT / "tests/fixtures/rescore-runs"
-    res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
-                         capture_output=True, text=True)
-    last = res.stdout.strip().splitlines()[-1] if res.stdout.strip() else res.stderr[-200:]
-    first_set = "c1be3e5e45bb1d05299af131616315a895a293fb4564922b85b21b0205540c7e"  # tree hash, commit 14b40ff
-    if f"# tree-sha256: {first_set}\n" in (ROOT / "sealed/MANIFEST.sha256").read_text():
-        check("rescore: committed fixture record reproduces", res.returncode == 0, last)
-    else:
-        # EXPECTED until the scoring redesign: the fixture was scored with the first hidden set,
-        # which had no security criteria. A new fixture would publish hidden test ids while the
-        # benchmark is open. The security number must be the only difference; anything else fails.
-        total = sum("-S" in c for c in json.loads((hidden / "criteria-map.json").read_text())["PRD-A"])
-        diffs = [line.strip() for line in res.stdout.splitlines() if " != recomputed " in line]
-        check("rescore: EXPECTED difference, the fixture is from the replaced seal (security number only)",
-              res.returncode == 1
-              and diffs == [".requirement_coverage.security_met: record None != recomputed 0",
-                            f".requirement_coverage.security_total: record None != recomputed {total}"],
-              f"{last}; {diffs}")
+    """The real seal guards the scoring. Everything else of rescore.py is in tests/test-rescore.py."""
     with tempfile.TemporaryDirectory() as tmp:
-        copy = Path(tmp) / "runs"
-        shutil.copytree(runs, copy)
-        rec_path = copy / "prd-a/plain/run-1/record.json"
-        rec = json.loads(rec_path.read_text())
-        rec["scores"]["zap"]["high"] += 1
-        rec_path.write_text(json.dumps(rec))
-        res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(copy)],
-                             capture_output=True, text=True)
-        check("rescore: a changed score is a difference", res.returncode == 1 and "DIFF" in res.stdout,
-              f"exit {res.returncode}")
-        bad = Path(tmp) / "hidden"
-        shutil.copytree(hidden, bad)
-        target = bad / "test_prd_a.py"
-        data = bytearray(target.read_bytes())
-        data[100] ^= 1
-        target.write_bytes(bytes(data))
-        res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(bad), str(runs)],
-                             capture_output=True, text=True)
-        check("rescore: one changed hidden-test byte refuses before scoring",
-              res.returncode == 3 and "nothing was scored" in res.stdout and "OK   " not in res.stdout,
-              f"exit {res.returncode}: {res.stdout.strip().splitlines()[-1] if res.stdout.strip() else ''}")
+        bad, runs = Path(tmp) / "hidden", Path(tmp) / "runs"
+        runs.mkdir()
+        for label, code, words in (("the sealed set is accepted", 1, "no run records"), ("one changed byte refuses before scoring", 3, "nothing was scored")):
+            res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(bad if code == 3 else hidden), str(runs)], capture_output=True, text=True)
+            if code == 1:
+                shutil.copytree(hidden, bad)
+                data = bytearray((bad / "test_prd_a.py").read_bytes())
+                data[100] ^= 1
+                (bad / "test_prd_a.py").write_bytes(bytes(data))
+            check(f"rescore: {label}", res.returncode == code and words in res.stdout, f"exit {res.returncode}")
 
 
 # In the order they run. A case with True needs the hidden tests, which are not in this repository.
 CASES = [(coverage_case, True), (tokens_case, False), (scanners_case, False), (unscored_case, True),
-         (ch_case, False), (build_case, False), (arms_case, False), (sealed_case, True), (quiet_case, True),
+         (build_case, False), (arms_case, False), (sealed_case, True), (quiet_case, True),
          (busy_attempt_case, True), (seal_commit_case, False), (rescore_case, True)]
 
 

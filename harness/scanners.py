@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from runfiles import keep_earlier
 from w310 import (NUCLEI_IMAGE, NUCLEI_VERSION, ZAP_IMAGE, ZAP_VERSION, docker, require_w310,
                   remove_container, run)
 
@@ -110,28 +111,27 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
         if status.get("status") in ("completed", "failed", "cancelled"):
             break
         time.sleep(10)
-    findings, page = [], 1
-    while True:
-        res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit=500&page={page}")
-        batch = res.get("data") or []
-        if isinstance(batch, dict):
-            batch = batch.get("findings") or []
-        findings.extend(batch)
-        meta = res.get("meta") or {}
-        pages = meta.get("totalPages") or meta.get("pages") or 1
-        if page >= pages or not batch:
-            break
-        page += 1
+    # Saved as it came, whole: runfiles.py judges it. An answer that fails is saved as its error text.
+    findings, page, pages = [], 1, 1
     try:
-        skipped = [s for s in (_ch("GET", f"/scans/{scan_id}/dispositions").get("data") or {})
-                   .get("skippedScanners") or [] if s.get("scanner") in CH_SCANNERS]
-    except RuntimeError as exc:
+        while page <= pages:
+            res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit=500&page={page}")
+            batch = res.get("data") or []
+            findings.extend(batch.get("findings") or [] if isinstance(batch, dict) else batch)
+            meta = res.get("meta") or {}
+            pages, page = meta.get("totalPages") or meta.get("pages") or 1, page + 1
+    except (OSError, RuntimeError, ValueError) as exc:
+        findings = f"findings unavailable: {exc}"
+    try:
+        skipped = (_ch("GET", f"/scans/{scan_id}/dispositions").get("data") or {}).get("skippedScanners")
+    except (OSError, RuntimeError, ValueError) as exc:
         skipped = f"dispositions unavailable: {exc}"
     raw = {"tool_version": ch_version(), "project_id": project["id"], "scan_id": scan_id,
            "repository_url": url, "requested_scanners": CH_SCANNERS, "profile": CH_PROFILE,
            "scan": status, "skipped_scanners": skipped,
            "findings": findings}
     out.parent.mkdir(parents=True, exist_ok=True)
+    keep_earlier(out)
     out.write_text(json.dumps(raw, indent=1, sort_keys=True) + "\n")
     return raw
 
@@ -140,6 +140,7 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
 def zap_scan(network: str, target: str, out: Path) -> dict:
     """ZAP baseline (passive) scan; saves zap.json and zap.log beside out."""
     require_w310(network)
+    keep_earlier(out, out.with_suffix(".log"))
     work = Path(tempfile.mkdtemp(prefix="w310-zap-"))
     os.chmod(work, 0o777)
     name = "w310-zap-" + os.urandom(4).hex()
@@ -163,6 +164,7 @@ def zap_scan(network: str, target: str, out: Path) -> dict:
 def nuclei_scan(network: str, target: str, templates: Path, out: Path) -> dict:
     """Nuclei with the pinned template release, http templates only, no update checks."""
     require_w310(network)
+    keep_earlier(out, out.with_suffix(".log"))
     work = Path(tempfile.mkdtemp(prefix="w310-nuclei-"))
     os.chmod(work, 0o777)
     name = "w310-nuclei-" + os.urandom(4).hex()
