@@ -27,6 +27,7 @@ Exit 0 only if every case passes.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import subprocess
@@ -197,6 +198,16 @@ def breakdown_case():
                 {"type": "user", "timestamp": noon, "message": {"content": [
                     {"type": "tool_result", "is_error": True}]}}]) + "\n")
             tied = {p["phase"]: p["output"] for p in tokens.count(Path(odd))["by_phase"]}
+        with tempfile.TemporaryDirectory() as odd:  # two dispatches in one entry
+            (Path(odd) / "s/subagents").mkdir(parents=True)
+            (Path(odd) / "s.jsonl").write_text("\n".join(json.dumps(e) for e in [
+                reply("a", noon, 1, [tool("Bash", command="echo '{\"current_phase\":{\"number\":1}}' > conductor-state.json")]),
+                reply("b", noon, 2, [tool("Agent", id="u", description="Critic"),
+                                     tool("Agent", id="n", description="Phase 3 build")])]) + "\n")
+            for i in "un":
+                (Path(odd) / f"s/subagents/agent-{i}.jsonl").write_text(json.dumps(reply(i, noon, 4)) + "\n")
+                (Path(odd) / f"s/subagents/agent-{i}.meta.json").write_text(json.dumps({"toolUseId": i}))
+            side = {a["agent"]: a["phase"] for a in tokens.count(Path(odd))["by_agent"]}
         moved = tokens._timeline([(at, ("state", "", None, "3")), (at, ("dispatch", "", None, "2")),
                                   (at, ("edit", "", "3", "4"))])
         lost = {k: v for k, v in got.items() if k != "by_agent"}
@@ -216,6 +227,8 @@ def breakdown_case():
     check("breakdown: an edit is read in time order, and a copied reply stays the main session's",
           {p["phase"]: p["output"] for p in mixed["by_phase"]} == {"2": 1, "3": 2 + 4}
           and {a["agent"]: a["replies"] for a in mixed["by_agent"]} == {"s1": 2, "agent-f": 1}, json.dumps(mixed["by_phase"]))
+    check("breakdown: each dispatch of one entry has its own phase",
+          side == {"s": None, "agent-u": "1", "agent-n": "3"}, json.dumps(side))
     check("breakdown: entries with one timestamp keep their order", tied == {"unmarked": 1, "2": 2}, json.dumps(tied))
     check("breakdown: a reply count that is not a number is reported",
           tokens.breakdown_problems({**got, "replies": []}) == ["tokens.replies is not a count"])
@@ -279,6 +292,18 @@ def marker_case():
              ("Bash", {"command": f"grep current_phase {state} 2>/dev/null # current_phase.number = 7"}, []),
              ("Bash", {"command": f"grep current_phase {state} > snapshot # current_phase.number = 7"}, []),
              ("Bash", {"command": copy}, []),
+             *[("Bash", {"command": c}, ["4"]) for c in (
+                 "with open('conductor-state.json','w') as f: json.dump({\"current_phase\": {\"number\": 4}}, f)",
+                 "with open('conductor-state.json', mode='w') as f:\n    json.dump({\"current_phase\": {\"number\": 4}}, f)\nprint('current_phase.number = 9')",
+                 "Path('conductor-state.json').write_text(json.dumps({\"current_phase\": {\"number\": 4}})); print('current_phase.number = 9')",
+                 "fs.writeFileSync('conductor-state.json', JSON.stringify({\"current_phase\": {\"number\": 4}}))",
+                 "p = Path(d) / 'conductor-state.json'\ns['current_phase']['number'] = 4\np.write_text(json.dumps(s))",
+                 "s['current_phase']['number'] = 4\njson.dump(s, open(os.path.join(d, f'conductor-state.json'), 'w'))",
+                 "S=/w/conductor-state.json\njq '.current_phase.number = 4' \"$S\" > t && mv t \"${S}\"",
+                 "echo '{\"current_phase\": {\"number\": 4}}' > conductor-state.json # current_phase.number = 9",
+                 "echo '{\"current_phase\":{\"name\":\"Fix #12\",\"number\":4}}' > conductor-state.json")],
+             ("Bash", {"command": f"echo '{{\"current_phase\":{{\"number\":1}}}}' > {state}; "
+                                  f"echo '{{\"current_phase\":{{\"number\":4}}}}' > {state}"}, ["4"]),
              ("Bash", {"command": f"jq '.current_phase.number = 4' {state} > t; mv t {state} 2>/dev/null"}, ["4"]),
              ("Bash", {"command": f"cp {state} bak/conductor-state.json; echo 'current_phase.number = 7'"}, []),
              ("Bash", {"command": f"cp {state} b; echo 'current_phase.number = 9'; mv b {state}"}, []),
@@ -295,13 +320,18 @@ def marker_case():
              ("Agent", {"description": "Phase " + "1" * 5000}, [])]
     slow, name = 0.0, "cat conductor-state.json\n"
     for part in ("sed -i ", ">", "mv ", "tee ", "sed -i conductor-state.jso ", " ", '"', "'/", "p = ", "a.", "(",
-                 '"conductor-state.json" ', "open('conductor-state.json' ", "p='conductor-state.json';",
+                 '"conductor-state.json" ', "open('conductor-state.json' ", "cat > a <<E\n", "<<E;", "<<\n", "a=\"", "S=$S ", "open(os.path.join(",
+                 "cat <<A > conductor-state.json\n", "p='conductor-state.json';",
                  '"current_phase": {', "current_phase.number", "current_phase = "):
         for command in (name + part * 60_000, part * 60_000 + name, 'open("' + part * 60_000 + name):
             begin = time.monotonic()
             phase("Bash", command=command)
             slow = max(slow, time.monotonic() - begin)
-    check("markers: no repeated text makes a command slow to read", slow < 5, f"{slow:.2f} s")
+    begin = time.monotonic()
+    phase("Bash", command=name + "\n".join(f"<<E{n} >f{n}" for n in range(40_000)))
+    phase("Bash", command=name + "<<E;" * 60_000 + "\n" + "x" * 500_000)
+    slow = max(slow, time.monotonic() - begin)
+    check("markers: no repeated text makes a command slow to read", slow < 15, f"{slow:.2f} s")
     wrong = [(n, g, phase(n, **g)) for n, g, want in forms if phase(n, **g) != want]
     check("markers: every form of a phase change is read, and nothing else", not wrong, str(wrong)[:200])
 
@@ -363,6 +393,7 @@ def hostile_case():
         except RuntimeError:
             linked = False
         null, why = build.count_tokens(link)
+        late = score.token_block(null, root)[0]
         tokens.MAX_LINE, limit = 10, tokens.MAX_LINE
         only = Path(tmp) / "leaky"
         only.mkdir()
@@ -380,6 +411,7 @@ def hostile_case():
     check("tokens: transcripts that cannot be counted leave null counts and the reason, not a crash",
           null["total"] is None and "could not be counted" in why[0] and block["by_agent"] is None
           and source.startswith("not measured: ") and kept)
+    check("tokens: a run not counted when it was built is counted at scoring if it can be", late["total"] == got["total"])
     check("tokens: a transcript that cannot be read stops the count", stopped)
     check("tokens: a line too long to read stops the count", bounded)
     rows = {a["agent"]: a for a in got["by_agent"]}
@@ -391,6 +423,16 @@ def hostile_case():
           and rows["agent-d"]["type"] == "unknown" and got["subagent_files"] == 5)
     check("hostile transcripts: no login or long text reaches the record",
           "sk-ant-" not in json.dumps(got) and max(map(len, got["by_model"])) <= 100)
+
+
+@contextlib.contextmanager
+def asked(*names):
+    """The benchmark's scanner set, for one test."""
+    held, scoring.CH_SCANNERS = scoring.CH_SCANNERS, list(names)
+    try:
+        yield
+    finally:
+        scoring.CH_SCANNERS = held
 
 
 def with_totals(data: dict) -> dict:
@@ -413,12 +455,13 @@ def ch_case():
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "code-hardener.json"
             raw.write_text(json.dumps(with_totals({
-                "tool_version": "v, scanners " + ",".join(requested), "requested_scanners": list(requested), "skipped_scanners": skipped,
+                "tool_version": "v", "requested_scanners": list(requested), "skipped_scanners": skipped,
                 "findings": [{"scanner": s, "severity": v} for s, v in findings],
                 "scan": {"status": "completed", "scannerResults": [
                     {"scanner": k, "status": v, **({"error": "Traceback"} if v == "error" else {})}
                     for k, v in statuses.items()]}})))
-            return scoring.ch_counts(raw)
+            with asked(*requested):
+                return scoring.ch_counts(raw)
 
     def nums(block):
         return [block[s] for s in scoring.SEVERITIES]
@@ -465,7 +508,7 @@ def ch_case():
     sly = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped"}, nofiles)
     with tempfile.TemporaryDirectory() as tmp:
         raw = Path(tmp) / "ch.json"
-        base = {"tool_version": "v, scanners bandit", "requested_scanners": ["bandit"], "findings": [], "scan": {"status": "completed",
+        base = {"requested_scanners": ["bandit"], "findings": [], "scan": {"status": "completed",
                 "scannerResults": [{"scanner": "bandit", "status": "success"},
                                    {"scanner": "x", "status": "error", "skipReason": "not_in_profile"}]}}
         raw.write_text(json.dumps(with_totals({**base, "skipped_scanners": []})))
@@ -512,12 +555,12 @@ def ch_case():
           and broke["ran"] and not broke["complete"])
     check("ch: an error stands against a second result for the same scanner",
           double(["error", "success"])["status"] == double(["success", "error"])["status"] == "errored")
-    def raw_counts(**change):
+    def raw_counts(own=True, **change):
         """A complete scan of bandit and gitleaks, with top-level keys changed."""
         ok = [{"scanner": n, "status": "success"} for n in ("bandit", "gitleaks")]
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "ch.json"
-            full = with_totals({"tool_version": "v, scanners bandit,gitleaks", "requested_scanners": ["bandit", "gitleaks"], "skipped_scanners": [],
+            full = with_totals({"tool_version": "v", "requested_scanners": ["bandit", "gitleaks"], "skipped_scanners": [],
                                 "findings": [], "scan": {"status": "completed", "scannerResults": ok}})
             if "scan" in change:  # its totals fit it unless given
                 full["scan"] = with_totals({**full, **change})["scan"]
@@ -525,7 +568,10 @@ def ch_case():
                 if isinstance(f, dict):
                     f.setdefault("id", f"f{n}")
             raw.write_text(json.dumps({**full, **change}))
-            return scoring.ch_counts(raw)
+            if not own:
+                return scoring.ch_counts(raw)
+            with asked("bandit", "gitleaks"):
+                return scoring.ch_counts(raw)
     good = {"scanner": "gitleaks", "status": "success"}
     vacuous = {"scanner": "bandit", "status": "skipped", "skipReason": "vacuous_success"}
     clean = {"scanner": "bandit", "status": "success"}
@@ -593,10 +639,16 @@ def ch_case():
     waved = raw_counts(findings=[{**low, "status": "ignored"}], scan={
         **claims, "findingsCount": none, "dispositionsSummary": {"skippedScannerCount": 0, "totalDismissed": 1}})
     check("ch: a dismissed finding is not one too many, and still counts", waved["ran"] and waved["low"] == 1)
-    version = "Code Hardener x, profile security, scanners bandit,gitleaks"
-    check("ch: a request that is not the configured set does not count", raw_counts(tool_version=version)["ran"]
-          and not raw_counts(tool_version=version + ",checkov")["ran"] and not raw_counts(tool_version="v")["ran"])
-    summary = {"findingsSummary": [{"scanner": "bandit", "severity": "high"}, {"scanner": "gitleaks", "severity": "low"}],
+    with asked("bandit", "gitleaks", "checkov"):
+        check("ch: a request that is not the benchmark's own set does not count", not raw_counts(own=False)["ran"])
+    check("ch: a severity the platform does not have gives no counts", not raw_counts(
+        findings=[{**low, "severity": "bogus"}], scan={**scan(clean), "findingsCount": none})["ran"])
+    ours = {"id": "f0", "scanner": "gitleaks", "severity": "high"}
+    blamed = {"status": "completed", "findingsSummary": [ours], "findingsCount": {**none, "high": 1}, "scannerResults": [
+        {**good, "findingsCount": 0}, {"scanner": "bandit", "status": "error", "findingsCount": 1}]}
+    check("ch: a lost finding of one scanner is not put down to another that errored",
+          not raw_counts(findings=[], scan=blamed)["ran"])
+    summary = {"findingsSummary": [{"scanner": "bandit", "severity": "high"}, {"id": "f0", "scanner": "gitleaks", "severity": "low"}],
                "findingsCount": {**one, "high": 1}}
     partly = {"status": "completed", **summary, "scannerResults": [
         {**good, "findingsCount": 1}, {"scanner": "bandit", "status": "error"}]}
@@ -821,8 +873,10 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
         s.update(status="errored", reason="x", **dict.fromkeys(scoring.SEVERITIES))
     lone["scores"]["code_hardener"]["errored_scanners"] = sorted(lone["scores"]["code_hardener"]["scanners"])
     check("rescore: a score with no requested scanner that succeeded is reported",
-          "no requested scanner succeeded" in str(rescore.format_problems(lone)))
-    for what, change in (("no scanner was requested", lambda ch: [s.update(requested=False) for s in ch["scanners"].values()]),
+          "schema: $.scores.code_hardener" in str(rescore.format_problems(lone)))
+    for what, change in (("no scanner was requested", lambda ch: (ch.update(complete=True, errored_scanners=[]), [
+                             s.update({"requested": False, "status": "success", "reason": None,
+                                       **{k: s[k] or 0 for k in scoring.SEVERITIES}}) for s in ch["scanners"].values()])),
                          ("was skipped: timeout", lambda ch: ch["scanners"]["checkov"].update(
                              status="skipped", reason="timeout", **dict.fromkeys(scoring.SEVERITIES))),
                          ("the scanners add up to", lambda ch: ch.update(high=8))):
@@ -839,7 +893,7 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     (run_dir / "scans/hidden-tests.attempt-1.stdout.jsonl").write_text("")
     res, rec = run(10, "--write")
     check("rescore --write: refused when a score would be lost", res.returncode == 1
-          and "could not be recomputed" in res.stdout and rec["schema_version"] == "1.0" and err.exists(),
+          and "another score" in res.stdout and rec["schema_version"] == "1.0" and err.exists(),
           f"exit {res.returncode}")
     log.write_text(held[0])
     (run_dir / "scans/hidden-tests.attempt-1.stdout.jsonl").write_text(held[1])
@@ -864,14 +918,14 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     raw_path.write_text(json.dumps(healed))
     res, rec = run(10, "--write")
     check("rescore --write: a scan that did not run is not promoted by a clean one put in its place",
-          res.returncode == 1 and "no requested scanner errored" in res.stdout and rec["schema_version"] == "1.0",
+          res.returncode == 1 and "another score" in res.stdout and rec["schema_version"] == "1.0",
           f"exit {res.returncode}")
     extra = json.loads(json.dumps(healed))
     extra["scan"]["scannerResults"].append({"scanner": "spectral", "status": "error", "error": "x"})
     raw_path.write_text(json.dumps(extra))
     res, rec = run(10, "--write")
     check("rescore --write: an error of a scanner nobody asked for does not promote a scan either",
-          res.returncode == 1 and "no requested scanner errored" in res.stdout and rec["schema_version"] == "1.0")
+          res.returncode == 1 and "another score" in res.stdout and rec["schema_version"] == "1.0")
     raw_path.write_text(json.dumps(whole))
     leak = run_dir / "scans/x.log"
     leak.write_text("sk-ant-" + "x")

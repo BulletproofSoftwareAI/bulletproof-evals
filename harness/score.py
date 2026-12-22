@@ -198,7 +198,11 @@ def token_block(saved: dict, transcripts: Path) -> tuple[dict, str]:
     transcripts could not be counted when the run was built, all null: the scores do not
     depend on them. A count that was made and cannot be made again is an error."""
     try:
-        toks = token_counter.with_breakdown(saved, transcripts)
+        if saved.get("total") is None and transcripts.is_dir():  # not counted then; countable now?
+            saved = {}
+            toks = token_counter.count(transcripts)
+        else:
+            toks = token_counter.with_breakdown(saved, transcripts)
     except (OSError, RuntimeError) as exc:
         if saved.get("total") is not None:
             raise

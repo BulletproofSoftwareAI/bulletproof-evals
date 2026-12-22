@@ -7,6 +7,7 @@ configuration for every build, saving raw output that scoring.py counts.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import shutil
@@ -18,8 +19,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from w310 import (NUCLEI_IMAGE, NUCLEI_VERSION, ZAP_IMAGE, ZAP_VERSION, docker, require_w310,
-                  remove_container, run)
+from w310 import (CH_SCANNERS, NUCLEI_IMAGE, NUCLEI_VERSION, ZAP_IMAGE, ZAP_VERSION, docker,
+                  remove_container, require_w310, run)
 
 # ---------------------------------------------------------------- Code Hardener
 CH_API = os.environ.get("W310_CH_API", "http://localhost:7002/api/v1")
@@ -29,7 +30,6 @@ CH_USER = os.environ.get("W310_CH_USER", "")
 # same list for every build: secrets, SAST, SCA and IaC.
 # grype is left out: on this platform it "printed no report for the filesystem scan" (an
 # errored core scanner, seen on the reference build); trivy covers dependency CVEs.
-CH_SCANNERS = ["gitleaks", "trivy", "opengrep", "bandit", "eslint-security", "checkov"]
 CH_PROFILE = "security"
 # The host directory Code Hardener's scanner sees read-only as /host-code/bulletproof/_scan.
 CH_SCAN_ROOT = Path(os.environ.get("W310_CH_SCAN_ROOT",
@@ -61,7 +61,7 @@ def _ch(method: str, path: str, body: dict | None = None, timeout: int = 60) -> 
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"Code Hardener {method} {path} -> {exc.code}: "
                            f"{exc.read().decode(errors='replace')[:800]}") from exc
-    except (OSError, ValueError) as exc:  # no answer in time, or one that is not JSON
+    except (OSError, ValueError, http.client.HTTPException) as exc:  # no answer in time, or one that is not JSON
         raise RuntimeError(f"Code Hardener {method} {path} -> {type(exc).__name__}: {exc}") from exc
 
 

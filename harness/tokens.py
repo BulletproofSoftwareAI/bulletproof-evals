@@ -67,9 +67,12 @@ STATE_FILE = "conductor-state.json"
 # In a script: open(X, 'w'), X.write_text(, Path(X).write_text( or writeFileSync(X, where X is
 # the quoted file name or a variable set to it. Every repeat is bounded or ends at a quote:
 # the text is not trusted, and a slow pattern would hang the count.
-_QUOTED = r"""["'](?:[^"'\n]{0,300}/)?conductor-state\.json["']"""
-STATE_NAMED = re.compile(r"\b(\w{1,60})\s{0,9}=\s{0,9}(?:[\w.]{1,60}\(\s{0,9})?" + _QUOTED + r"\s{0,9}\)?\s{0,9}(?:$|[\n;,)])")
-COMMENT = re.compile(r"(?:^|(?<=\s))#[^\n]*", re.M)
+_QUOTED = r"""[fr]?["'](?:[^"'\n]{0,300}/)?conductor-state\.json["']"""
+STATE_NAMED = re.compile(r"\b(\w{1,60})\s{0,9}=(?!=)[^=;\n]{0,100}?" + _QUOTED + r"\s{0,9}\)?\s{0,9}(?:$|[\n;,)])")
+SHELL_NAMED = re.compile(r"""\b(\w{1,60})=["']?(?:[^\s"';&=]{0,300}/)?conductor-state\.json\b""")
+# A quoted string (kept), or a comment.
+COMMENT = re.compile(r"""("[^"\n]*"|'[^'\n]*')|(?:^|(?<=\s))#[^\n]*""", re.M)
+HEREDOC = re.compile(r"""<<-?\s{0,9}["']?(\w{1,60})""")
 IN_PLACE = re.compile(r"-[A-Za-z]{0,9}i(?:\.\w{1,9})?|--in-place\S{0,20}")
 MAX_LINE = 64 * 2**20  # bytes; a longer line or sidecar is not read
 NAMED_PHASE = re.compile(r"\bphase\s*" + _N, re.I)
@@ -113,34 +116,71 @@ def _blocks(entry: dict, kind: str) -> list[dict]:
             if isinstance(b, dict) and b.get("type") == kind]
 
 
+def _pieces(command: str):
+    """The simple commands of a shell command in order, each with the here-document it reads."""
+    lines, n = command.split("\n"), 0
+    while n < len(lines):
+        line, body = lines[n], []
+        n += 1
+        ends = HEREDOC.search(line)
+        if ends:
+            while n < len(lines) and lines[n].strip() != ends[1]:
+                body.append(lines[n])
+                n += 1
+            n += 1
+        text = "\n" + "\n".join(body) if ends else ""
+        for piece in re.split(r"[;&]", line):
+            if "<<" in piece:
+                yield piece, text
+                text = ""  # one reader each, so that a line of many "<<" copies nothing
+            else:
+                yield piece, ""
+
+
 def _written_text(command: str) -> str:
     """The part of a shell command that says what it writes to the state file; "" if it only
-    reads the file, or writes what it read somewhere else."""
-    pieces = re.split(r"[\n;&]", re.sub(r"\d?>\s{0,9}/dev/null", " ", command))
+    reads the file, or writes what it read somewhere else. It reads the text and does not run
+    it: a write behind a condition counts, and a path or number built at run time is missed."""
+    shell = set(SHELL_NAMED.findall(command))
+    last = ""  # what the last write of the state file wrote
     saved: dict[str, str] = {}  # file -> the last piece that wrote it
-    for n, piece in enumerate(pieces):
+    for piece, body in _pieces(re.sub(r"\d?>\s{0,9}/dev/null", " ", command)):
         words = [w.strip("\"'(){},") for w in piece.replace(">", " > ").replace("|", " | ").split()]
-        names = [w.rsplit("/", 1)[-1] for w in words]
+        names = [STATE_FILE if w[:1] == "$" and w.lstrip("${") in shell else w.rsplit("/", 1)[-1] for w in words]
         verbs = set(words)
-        text = "\n".join(pieces[n:]) if "<<" in piece else piece
+        text = piece + body
         written = {name for before, name in zip(words, names[1:]) if before in (">", "tee", "sponge", "-a")}
         if verbs & {"sed", "perl", "yq"} and any(map(IN_PLACE.fullmatch, words)):
             written.add(names[-1])
         if STATE_FILE in written:
-            return text
+            last = text
         if verbs & {"mv", "cp"} and len(names) > 2:
             if names[-1] == STATE_FILE and names[-2] in saved:
-                return saved[names[-2]]
+                last = saved[names[-2]]
             saved.pop(names[-1], None)
         saved.update(dict.fromkeys(written, text))
     held = "|".join([_QUOTED, *(rf"\b{re.escape(n)}\b" for n in sorted(set(STATE_NAMED.findall(command)))[:20])])
     script = None
     for script in re.finditer(
-            rf"""\bopen\(\s{{0,9}}(?:{held})\s{{0,9}},\s{{0,9}}["'](?:w|r\+)"""
+            rf"""\bopen\(\s{{0,9}}(?:os\.path\.join\([^()\n]{{0,100}}?)?(?:{held})\s{{0,9}}\)?\s{{0,9}},"""
+            rf"""\s{{0,9}}(?:mode\s{{0,9}}=\s{{0,9}})?["'](?:w|r\+)"""
             rf"""|(?:{held})\s{{0,9}}\)?\s{{0,9}}\.(?:write_text\(|open\(\s{{0,9}}["']w)"""
             rf"""|\bwriteFile(?:Sync)?\(\s{{0,9}}(?:{held})""", command):
         pass
-    return command[:script.start()] if script else ""  # what the script did before it saved
+    if not script:
+        return last
+    # What the script did before it saved, and the statement that saves: the rest of its line
+    # and the lines indented under it.
+    start = command.rfind("\n", 0, script.start()) + 1
+    first, *more = command[start:].split("\n")
+    margin = len(first) - len(first.lstrip())
+    end = script.end() - start
+    kept = [command[:script.end()], *re.split(r";", first[end:], maxsplit=1)[:1]]
+    for line in more:
+        if line.strip() and len(line) - len(line.lstrip()) <= margin:
+            break
+        kept.append("\n" + line)
+    return "".join(kept)
 
 
 def _written_phase(content: str) -> list[str]:
@@ -165,7 +205,7 @@ def _events(entry: dict) -> list[tuple]:
             named = NAMED_PHASE.search(_text(given.get("description")))
             found.append(("dispatch", tool, None, _phase(named[1]) if named else None))
             continue
-        command = COMMENT.sub("", _text(given.get("command")))
+        command = COMMENT.sub(lambda m: m[1] or "", _text(given.get("command")))
         written = _written_text(command) if name == "Bash" else ""
         if written or name in ("Write", "Edit") and Path(_text(given.get("file_path"))).name == STATE_FILE:
             hits = _written_phase(_text(given.get("content"))) if name == "Write" else [
@@ -235,6 +275,8 @@ def _session(path: Path, root: Path) -> Path:
 
 
 def _phase_at(timeline: list[tuple[tuple, str]], when: tuple | None) -> str:
+    if when and len(when) == 2:
+        when = (*when, float("inf"))
     at = bisect.bisect_right(timeline, when, key=lambda m: m[0]) if when else 0
     return timeline[at - 1][1] if at else UNMARKED
 
@@ -299,7 +341,8 @@ def count(transcripts: Path) -> dict:
             if not message:
                 continue
             if when and path not in subagents:
-                said += [(when, event) for event in _events(entry)]
+                # The calls of one entry keep their order too; its own reply comes after them.
+                said += [((*when, n), event) for n, event in enumerate(_events(entry))]
             usage = message.get("usage")
             if not isinstance(usage, dict):
                 continue

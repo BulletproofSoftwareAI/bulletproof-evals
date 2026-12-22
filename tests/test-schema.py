@@ -51,6 +51,11 @@ def complete_into(record):
     ch["scanners"]["bandit"].update(status="success", reason=None, critical=0, high=0, medium=0, low=0, info=0)
 
 
+def only_bandit(record):
+    ch = record["scores"]["code_hardener"]
+    ch["scanners"] = {"bandit": ch["scanners"]["bandit"]}
+
+
 def missing_into(record, requested=False):
     ch = record["scores"]["code_hardener"]
     ch.update(complete=True, errored_scanners=[])
@@ -110,6 +115,7 @@ CASES = [
         r["scores"]["code_hardener"].update(high=None))), False),
     ("negative: ran with no scanners", broken(lambda r: (partial_into(r), complete_into(r),
         r["scores"]["code_hardener"].update(scanners={}))), False),
+    ("negative: ran with only an errored scanner", broken(lambda r: (partial_into(r), only_bandit(r))), False),
     ("negative: complete but not run", broken(lambda r: (partial_into(r), complete_into(r),
         r["scores"]["code_hardener"].update(ran=False, **NULLS))), False),
     ("negative: a finished scanner with no counts", broken(lambda r: (partial_into(r), complete_into(r),

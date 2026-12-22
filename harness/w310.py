@@ -56,6 +56,8 @@ APP_USER = "w310app"
 BUILDER_LIMITS = ["--cpus", "6", "--memory", "12g", "--pids-limit", "8192"]
 SCORER_LIMITS = ["--cpus", "4", "--memory", "8g", "--pids-limit", "8192"]
 
+# The Code Hardener scanners every build is scanned with, in both arms.
+CH_SCANNERS = ["gitleaks", "trivy", "opengrep", "bandit", "eslint-security", "checkov"]
 ZAP_IMAGE = "zaproxy/zap-stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c"
 ZAP_VERSION = "ZAP 2.17.1 (zaproxy/zap-stable:2.17.1, baseline scan, 1 min spider)"
 NUCLEI_IMAGE = "projectdiscovery/nuclei@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb"

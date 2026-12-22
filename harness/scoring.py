@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import importlib
 import json
-import re
 import sys
 from pathlib import Path
+
+from w310 import CH_SCANNERS
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 
@@ -201,13 +202,12 @@ def _open(finding: dict) -> bool:
 
 
 def ch_requested(data: dict) -> list[str]:
-    """The scanners asked for; none if the list cannot be read, or is not the configured set
-    that the tool version names, and then no scan counts."""
+    """The scanners asked for; none if the list cannot be read or is not the benchmark's own
+    set, and then no scan counts."""
     asked = data.get("requested_scanners")
     if not isinstance(asked, list) or not all(isinstance(n, str) and n for n in asked):
         return []
-    named = re.search(r", scanners (\S+)$", str(data.get("tool_version")))
-    if not named or set(named[1].split(",")) != set(asked):
+    if set(asked) != set(CH_SCANNERS):
         return []
     return list(dict.fromkeys(asked))
 
@@ -235,16 +235,22 @@ def ch_findings(data: dict) -> list | None:
     found = data.get("findings")
     if data.get("findings_error") or not isinstance(found, list) or not all(
             isinstance(f, dict) and all(isinstance(f.get(k), str) and f[k] for k in ("severity", "scanner"))
-            for f in found):
+            and f["severity"].lower() in SEVERITIES for f in found):
         return None
     ids = [f.get("id") for f in found]
     if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
         return None
     scan = _object(data.get("scan"))
     summary = scan.get("findingsSummary")
-    listed = [f.get("scanner") for f in (summary if isinstance(summary, list) else []) if isinstance(f, dict)]
+    summary = [f for f in (summary if isinstance(summary, list) else []) if isinstance(f, dict)]
+    listed, statuses = [f.get("scanner") for f in summary], ch_status(data)
+    # Every finding the platform lists is here as it lists it, unless its scanner errored.
+    here = {(f["id"], f["scanner"], f["severity"].lower()) for f in found}
+    if any((f.get("id"), f.get("scanner"), str(f.get("severity")).lower()) not in here for f in summary
+           if statuses.get(f.get("scanner"), ({}, ""))[1] != "errored"):
+        return None
     undelivered, unsure = 0, False
-    for name, (_row, status) in ch_status(data).items():
+    for name, (_row, status) in statuses.items():
         claims = [r["findingsCount"] for r in ch_results(data)
                   if r["scanner"] == name and _number(r.get("findingsCount"))]
         if status == "errored":  # its row may have no count, but the platform lists what it kept
@@ -295,7 +301,7 @@ def ch_scanners(data: dict) -> dict:
     for finding in found or []:
         sev = finding["severity"].lower()
         slot = counts.setdefault(finding["scanner"], {s: 0 for s in SEVERITIES})
-        slot[sev if sev in SEVERITIES else "info"] += 1
+        slot[sev] += 1
     # Every other scanner of the platform is listed as skipped too: those say nothing here.
     added = {n for n, (_row, status) in results.items()
              if status != "skipped"
@@ -370,6 +376,22 @@ def ch_counts(raw: Path) -> dict:
             out[sev] = sum(s[sev] or 0 for s in scanners.values())
     return {**out, "complete": ran and not errored and not unread, "errored_scanners": errored,
             "scanners": scanners}
+
+
+def ch_counts_1_0(raw: Path) -> dict:
+    """The score a 1.0 record has for this output: every requested scanner had to succeed or
+    have no files, and every finding counted. Only for checking a record before an upgrade."""
+    data = json.loads(raw.read_text())
+    scan, requested, skipped = data.get("scan") or {}, data.get("requested_scanners"), data.get("skipped_scanners")
+    status = {r.get("scanner"): r.get("status") for r in scan.get("scannerResults") or []}
+    ran = scan.get("status") == "completed" and bool(requested) and isinstance(skipped, list)
+    no_files = {s.get("scanner") for s in skipped if s.get("skipReason") in CH_ALLOWED_SKIPS} if ran else set()
+    ran = ran and all(status.get(n) == "success" or status.get(n) == "skipped" and n in no_files for n in requested)
+    out = _empty(ran, data.get("tool_version"), f"scans/{raw.name}")
+    for finding in data.get("findings", []) if ran else []:
+        sev = (finding.get("severity") or "info").lower()
+        out[sev if sev in SEVERITIES else "info"] += 1
+    return out
 
 
 def ch_not_run() -> dict:

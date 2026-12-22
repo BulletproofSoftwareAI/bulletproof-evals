@@ -65,8 +65,6 @@ def format_problems(record: dict) -> list[str]:
                          and not set(s["reason"].split(", ")) <= scoring.CH_ALLOWED_SKIPS]
             problems += [f"{sev} is {ch[sev]}, but the scanners add up to {total}" for sev in scoring.SEVERITIES
                          if (total := sum(s[sev] or 0 for s in ch["scanners"].values())) != ch[sev]]
-        if ch["ran"] and errored and "success" not in asked:
-            problems.append("ran is true, but no requested scanner succeeded")
         if ch["errored_scanners"] != errored:
             problems.append(f"errored_scanners is {ch['errored_scanners']}, but the entries say {errored}")
     return problems
@@ -126,24 +124,18 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
             if s.get("raw_output_path") and not (run_dir / s["raw_output_path"]).exists()]
     if gone:
         raise RuntimeError(f"raw output the record was scored from is missing: {', '.join(gone)}")
+    # An upgrade adds fields and applies the Code Hardener rule for errored scanners. It never
+    # changes a score otherwise: saved output that was cut short would do exactly that. So the
+    # saved output must still give the record's own scores, by the rule the record was made with.
+    then = dict(again)
+    raw = run_dir / "scans/code-hardener.json"
+    if record["schema_version"] == "1.0" and raw.exists():
+        then["code_hardener"] = scoring.ch_counts_1_0(raw)
+    changed = [line for name, old in record["scores"].items() for line in diff(
+        old, {k: v for k, v in then[name].items() if k in old or record["schema_version"] != "1.0"}, name)]
     lost = [name for name, s in record["scores"].items() if s.get("ran") and not again[name].get("ran")]
     if lost:
-        raise RuntimeError(f"a score the record has could not be recomputed: {', '.join(lost)}")
-    # An upgrade adds fields and applies the Code Hardener rule for errored scanners. It never
-    # changes a score the record has: saved output that was cut short would do exactly that.
-    changed = []
-    for name, old in record["scores"].items():
-        new = again[name]
-        if name == "code_hardener" and record["schema_version"] == "1.0":
-            changed += diff(*({k: s.get(k) for k in ("tool_version", "raw_output_path")} for s in (old, new)), name)
-            if not old.get("ran"):
-                # Only the rule for errored scanners can turn an old "did not run" into a score.
-                if new["ran"] and not any(s["requested"] and s["status"] == "errored"
-                                          for s in again[name]["scanners"].values()):
-                    changed.append("code_hardener: did not run by the record, and no requested scanner errored")
-                continue
-            old, new = ({k: s.get(k) for k in scoring.SEVERITIES} for s in (old, new))
-        changed += diff(old, new, name)
+        changed.append(f"could not be recomputed: {', '.join(lost)}")
     if changed:
         raise RuntimeError("the saved output gives another score than the record's: " + "; ".join(changed))
     toks = record["tokens"]
