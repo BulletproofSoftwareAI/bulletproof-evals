@@ -9,8 +9,6 @@ Usage: python3 tests/test-harness.py <hidden-tests-dir>
   tokens    duplicate reply entries count once; subagent transcripts are included
   scanners  ZAP riskcodes and Nuclei severities are counted as documented
   unscored  no scored attempt counts every test failed and 0 criteria met
-  ch        a Code Hardener record counts only if every requested scanner ran or had
-            nothing to scan (an errored or otherwise skipped scanner means ran: false)
   build     the login and token-shaped strings are scrubbed; service-limit events found
   arms      the two arm files differ only in arm-specific fields
   sealed    importing the sealed launcher writes no bytecode into the hidden directory
@@ -73,7 +71,7 @@ def coverage_case(hidden: Path):
             + json.dumps({**summary, "security": {"criteria": 2, "passed": 2}}) + "\n")
         try:
             wrong = scoring.all_scores("A", scans, made)
-        except RuntimeError as exc:
+        except scoring.BadRun as exc:
             wrong = str(exc)
     cov = got["requirement_coverage"]
     check("coverage: security is its own number", (cov["security_met"], cov["security_total"]) == (1, 2), str(cov))
@@ -123,7 +121,7 @@ def scanners_case():
         n = Path(tmp) / "nuclei.jsonl"
         n.write_text("\n".join(json.dumps({"info": {"severity": s}}) for s in
                                ["critical", "high", "medium", "low", "info", "unknown"]) + "\n")
-        zc, nc = scoring.zap_counts(z, "v"), scoring.nuclei_counts(n, "v")
+        zc, nc = scoring.zap_counts(z), scoring.nuclei_counts(n)
     check("scanners: ZAP riskcodes", [zc[s] for s in scoring.SEVERITIES] == [0, 1, 1, 2, 1])
     check("scanners: Nuclei severities", [nc[s] for s in scoring.SEVERITIES] == [1, 1, 1, 1, 2])
 
@@ -139,26 +137,6 @@ def unscored_case(hidden: Path):
           (h["ran"], h["passed"], h["failed"], h["total"], cov["criteria_met"], cov["criteria_total"],
            cov["security_met"], cov["security_total"])
           == (False, 0, tests, tests, 0, len(cmap) - security, 0, security), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
-
-
-def ch_case():
-    req = ["gitleaks", "checkov"]
-    def rec(statuses, skipped):
-        return {"requested_scanners": req, "skipped_scanners": skipped,
-                "scan": {"status": "completed",
-                         "scannerResults": [{"scanner": k, "status": v} for k, v in statuses.items()]}}
-    nofiles = [{"scanner": "checkov", "skipReason": "no_matching_files"}]
-    check("ch: success plus no-files skip counts", scoring.ch_complete(
-        rec({"gitleaks": "success", "checkov": "skipped"}, nofiles)))
-    check("ch: an errored scanner does not count", not scoring.ch_complete(
-        rec({"gitleaks": "error", "checkov": "skipped"}, nofiles)))
-    check("ch: a skip for another reason does not count", not scoring.ch_complete(
-        rec({"gitleaks": "success", "checkov": "skipped"},
-            [{"scanner": "checkov", "skipReason": "timeout"}])))
-    check("ch: a missing scanner or unreadable skip list does not count",
-          not scoring.ch_complete(rec({"gitleaks": "success"}, nofiles))
-          and not scoring.ch_complete(rec({"gitleaks": "success", "checkov": "success"},
-                                          "dispositions unavailable")))
 
 
 def build_case():
@@ -394,7 +372,7 @@ def rescore_case(hidden: Path):
 
 # In the order they run. A case with True needs the hidden tests, which are not in this repository.
 CASES = [(coverage_case, True), (tokens_case, False), (scanners_case, False), (unscored_case, True),
-         (ch_case, False), (build_case, False), (arms_case, False), (sealed_case, True), (quiet_case, True),
+         (build_case, False), (arms_case, False), (sealed_case, True), (quiet_case, True),
          (busy_attempt_case, True), (seal_commit_case, False), (rescore_case, True)]
 
 

@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-SEVERITIES = ("critical", "high", "medium", "low", "info")
+from runfiles import SEVERITIES, BadRun, json_lines, read_json, read_scan
 
 
 # ---------------------------------------------------------------- hidden tests
@@ -40,7 +40,10 @@ def rows(stdout: str) -> list[dict]:
     out = []
     for line in stdout.splitlines():
         if line.startswith("{"):
-            row = json.loads(line)
+            try:
+                row = json.loads(line)
+            except ValueError as exc:
+                raise BadRun("a result line of the hidden tests is cut off") from exc
             if not row.get("summary"):
                 out.append(row)
     return out
@@ -84,11 +87,12 @@ def hidden_tests(prd_letter: str, scans: Path, hidden: Path) -> dict:
     if scored is None:
         raise RuntimeError("official_score gave a result no attempt produced")
     path = f"scans/hidden-tests.attempt-{scored}.stdout.jsonl"
-    test_rows = [r for r in rows((scans / path.removeprefix("scans/")).read_text())
-                 if any(r["test_id"] in tests for tests in cmap.values())]
-    passed = sum(r["outcome"] == "pass" for r in test_rows)
-    return {"ran": True, "passed": passed, "failed": len(test_rows) - passed,
-            "errored": result["infrastructure"], "total": len(test_rows),
+    outcome = {r["test_id"]: r["outcome"] for r in rows((scans / path.removeprefix("scans/")).read_text())}
+    # Counted from the map, so a test without a row is a failed test, not a smaller total.
+    outcomes = [outcome.get(t) for tests in cmap.values() for t in tests]
+    passed = outcomes.count("pass")
+    return {"ran": True, "passed": passed, "failed": tests_total - passed,
+            "errored": outcomes.count("error"), "total": tests_total,
             "raw_output_path": path, "_result": result, "_attempt": scored,
             "_criteria_total": total}
 
@@ -107,9 +111,12 @@ def coverage(prd_letter: str, scans: Path, hidden: Path, scored_attempt: int | N
     stdout = (scans / f"hidden-tests.attempt-{scored_attempt}.stdout.jsonl").read_text()
     met = {"function": criteria_met(function, rows(stdout)), "security": criteria_met(security, rows(stdout))}
     for name, count in met.items():
-        sealed = result.get(name, {"passed": count})["passed"]  # a run of the first set has no such part
+        sealed = (result.get(name) or {}).get("passed")
+        if sealed is None:
+            raise BadRun(f"attempt-{scored_attempt}: the sealed summary has no {name} part")
         if sealed != count:
-            raise RuntimeError(f"coverage {count} disagrees with the sealed summary's {name} {sealed}")
+            raise BadRun(f"attempt-{scored_attempt}: the saved outcomes give {count} {name} criteria, "
+                         f"which disagrees with the {sealed} of the sealed summary; a file was changed")
     return {**base, "criteria_met": met["function"], "security_met": met["security"]}
 
 
@@ -119,85 +126,59 @@ def criteria_met(cmap: dict[str, list[str]], test_rows: list[dict]) -> int:
 
 
 # ---------------------------------------------------------------- scanners
-def _empty(ran: bool, version, path) -> dict:
-    return {"ran": ran, "tool_version": version, **{s: (0 if ran else None) for s in SEVERITIES},
-            "raw_output_path": path}
-
-
-def zap_counts(raw: Path, version: str) -> dict:
-    """ZAP baseline JSON: one count per alert type, by riskcode (3 high, 2 medium, 1 low,
-    0 informational). ZAP has no critical level, so critical is 0."""
-    data = json.loads(raw.read_text())
-    out = _empty(True, version, f"scans/{raw.name}")
-    names = {"3": "high", "2": "medium", "1": "low", "0": "info"}
-    for site in data.get("site", []):
-        for alert in site.get("alerts", []):
-            out[names.get(str(alert.get("riskcode")), "info")] += 1
+def zap_counts(raw: Path) -> dict:
+    """ZAP baseline JSON: one count per alert type, by riskcode. ZAP has no critical level, so critical is 0."""
+    names, out = {"3": "high", "2": "medium", "1": "low", "0": "info"}, dict.fromkeys(SEVERITIES, 0)
+    try:
+        sites = read_json(raw)["site"]
+        for alert in [alert for site in sites for alert in site["alerts"]]:
+            out[names[str(alert["riskcode"])]] += 1
+    except (KeyError, TypeError) as exc:
+        raise BadRun(f"{raw}: is no complete ZAP report") from exc
+    if not sites:
+        raise BadRun(f"{raw}: names no site")
     return out
 
 
-def nuclei_counts(raw: Path, version: str) -> dict:
+def nuclei_counts(raw: Path) -> dict:
     """Nuclei JSONL: one count per result line, by info.severity (unknown counts as info)."""
-    out = _empty(True, version, f"scans/{raw.name}")
-    for line in raw.read_text().splitlines():
-        if not line.strip():
-            continue
-        sev = (json.loads(line).get("info", {}).get("severity") or "info").lower()
+    out = dict.fromkeys(SEVERITIES, 0)
+    for row in json_lines(raw):
+        info = row.get("info")
+        sev = str(info.get("severity") if isinstance(info, dict) else "").lower()
         out[sev if sev in SEVERITIES else "info"] += 1
     return out
 
 
-def ch_counts(raw: Path) -> dict:
-    """Code Hardener findings of the scan, every status included, by severity."""
-    data = json.loads(raw.read_text())
-    if not ch_complete(data):
-        return _empty(False, data.get("tool_version"), f"scans/{raw.name}")
-    out = _empty(True, data.get("tool_version"), f"scans/{raw.name}")
-    for finding in data.get("findings", []):
-        sev = (finding.get("severity") or "info").lower()
-        out[sev if sev in SEVERITIES else "info"] += 1
-    return out
-
-
-# A requested scanner may skip only because the build has no files of its kind.
-CH_ALLOWED_SKIPS = {"no_matching_files"}
-
-
-def ch_complete(data: dict) -> bool:
-    """The scan completed and every requested scanner either succeeded or skipped only
-    because the build has no files of its kind. An errored scanner, any other skip, a
-    scanner missing from the results, or an unreadable skip list means it did not run."""
-    scan = data.get("scan") or {}
-    requested = data.get("requested_scanners")
-    skipped = data.get("skipped_scanners")
-    if scan.get("status") != "completed" or not requested or not isinstance(skipped, list):
-        return False
-    status = {r.get("scanner"): r.get("status") for r in scan.get("scannerResults") or []}
-    no_files = {s.get("scanner") for s in skipped if s.get("skipReason") in CH_ALLOWED_SKIPS}
-    for name in requested:
-        if status.get(name) == "success":
-            continue
-        if status.get(name) == "skipped" and name in no_files:
-            continue
-        return False
-    return True
+def _live(raw: Path, count, version, meta: dict) -> dict:
+    """The entry of a scanner that needs the running app: measured, or failed with the reason."""
+    counts, state = dict.fromkeys(SEVERITIES), "failed"
+    if not raw.exists():
+        reason = "it left no report" if meta.get("app_started", True) else "the app did not start"
+    elif (meta.get(raw.stem) or {}).get("exit"):
+        reason = "it ended with an error"
+    else:
+        try:
+            counts, state, reason = count(raw), "measured", "it scanned the running app"
+        except BadRun:
+            reason = "its report cannot be read"
+    return {"ran": state == "measured", "state": state, "reason": reason, "tool_version": version, **counts,
+            "raw_output_path": f"scans/{raw.name}" if raw.exists() else None}
 
 
 def scanner_scores(scans: Path) -> dict:
-    """Counts for the three scanners from whatever raw output was saved; a tool whose
-    output is absent did not run (ran false, counts null)."""
-    meta_path = scans / "scanners.json"
-    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    """The entries of the three scanners. A file that is missing or broken fails its own scanner only."""
+    meta = read_json(scans / "scanners.json") if (scans / "scanners.json").exists() else {}
     ch = scans / "code-hardener.json"
-    zap = scans / "zap.json"
-    nuc = scans / "nuclei.jsonl"
-    return {
-        "code_hardener": ch_counts(ch) if ch.exists() else _empty(False, None, None),
-        "zap": zap_counts(zap, meta.get("zap_version")) if zap.exists()
-        else _empty(False, meta.get("zap_version"), None),
-        "nuclei": nuclei_counts(nuc, meta.get("nuclei_version")) if nuc.exists()
-        else _empty(False, meta.get("nuclei_version"), None),
-    }
+    try:
+        hardener = {**read_scan(read_json(ch)), "reason": None, "raw_output_path": f"scans/{ch.name}"}
+    except BadRun:
+        hardener = {"ran": False, "complete": False, "tool_version": None, **dict.fromkeys(SEVERITIES), "scanners": {}, "added": {},
+                    "reason": "its answer cannot be read" if ch.exists() else "no scan was saved",
+                    "raw_output_path": f"scans/{ch.name}" if ch.exists() else None}
+    return {"code_hardener": hardener,
+            "zap": _live(scans / "zap.json", zap_counts, meta.get("zap_version"), meta),
+            "nuclei": _live(scans / "nuclei.jsonl", nuclei_counts, meta.get("nuclei_version"), meta)}
 
 
 def all_scores(prd_letter: str, scans: Path, hidden: Path) -> dict:
