@@ -8,7 +8,7 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | File | Task | What it does |
 |---|---|---|
 | `images/builder.Dockerfile`, `images/builder-entry.sh` | 5, 7 | Builder and scorer image: Claude Code 2.1.353 on node:24-bookworm (pinned digest), users `builder` (the agent) and `w310app` (the app while scored). The entry point fences egress to the egress proxy only, then drops to `builder` with no capabilities (all five capability sets 0, probed). `squid.conf` is the egress allow-list. |
-| `images/conductor.Dockerfile` | 6 | The same image plus conductor-kernel 0.2.15 and conductor-dev 1.3.2 from the BulletproofSoftwareAI marketplace at a pinned commit. |
+| `images/conductor.Dockerfile` | 6 | The same image plus conductor-kernel 0.2.16 and conductor-dev 1.4.0 from the BulletproofSoftwareAI marketplace at a pinned commit. |
 | `images/global-rules.md` | 6 | The global rules file of both arms (installed as the builder's `~/.claude/CLAUDE.md`). |
 | `build.py`, `run-slot.sh` | 7 | One build: PRD in, one prompt, no human; records timing, exit, final message and tokens. Signs in with the Max subscription (`claude setup-token` login from the vault, passed by name); refuses to start if `ANTHROPIC_API_KEY` is set. |
 | `tokens.py` | 7 | Token counts from the session transcripts, main and subagents, each reply counted once (method in its docstring). |

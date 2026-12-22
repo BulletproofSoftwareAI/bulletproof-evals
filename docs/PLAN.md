@@ -251,6 +251,61 @@ the one earlier reference Conductor build took 6h09m [relayed].
 
 Done when: twelve records exist and all pass the schema.
 
+#### 13a. The next seven runs (written 2026-12-21, before any of them started)
+
+Nothing here starts until the extended hidden tests are sealed. No result of these runs was
+known when these rules were written, and they are the same for both arms.
+
+| Order | PRD | Arm | Run |
+|---|---|---|---|
+| 1 | A | plain | 2 |
+| 2 | B | plain | 1 |
+| 3 | B | plain | 2 |
+| 4 | C | plain | 1 |
+| 5 | C | plain | 2 |
+| 6 | B | conductor | 1 |
+| 7 | C | conductor | 1 |
+
+This replaces the slot order above for these runs. It gives up spreading the arms over time:
+the plain runs come first, so drift in the model service could favour one arm. The report
+says so, with the date of each run. It also leaves the arms uneven, two plain runs per PRD
+against one Conductor run, until the second Conductor runs are made.
+
+**Versions.** PRD A's Conductor run used conductor-kernel 0.2.15 and conductor-dev 1.3.2.
+The Conductor runs above use the releases 0.2.16 and 1.4.0. The report names the version of
+each run and does not add the PRDs up as if one version had built them. Model, effort,
+Claude Code version, prompt, resources, network and time limit (16 hours) are those of the
+PRD A runs in both arms, and tokens are counted by the same `harness/tokens.py`.
+
+**One run at a time.** `start_proxy` refuses a second run: the egress proxy has one fixed
+address. So a run never competes with another, and two Conductor runs can never overlap.
+
+**The usage meter.** The runs share the subscription's weekly allowance with other work.
+The weekly percentage is read and written down before and after every run.
+
+- At 80% or above, nothing starts.
+- Above 60%, no Conductor run starts.
+- A meter that cannot be read, or a reading older than 15 minutes, counts as 80%.
+- A run that is already going is not stopped because of the meter.
+- A stop by these rules is a scheduling stop, not a result. The remaining runs wait for the
+  operator, and the report lists them as not run.
+
+**A run that hits a usage limit is void, in both arms.** It is void if the service refused a
+request because of a usage limit: a `rate_limit_event` with status `rejected`, or an error
+that names the usage limit. This holds even if the build finished afterwards. It is decided
+from the stream alone, before the build is scored.
+
+- A void run is never resumed: a resumed session is a second prompt, and it would have a
+  different context from an uninterrupted one.
+- It is never scored. Its directory is kept, renamed to `run-<n>.void-<k>`, and the report
+  lists it with its arm, time and tokens.
+- It is repeated once from the start, with a fresh container, when the rules above allow it.
+  If the repeat is void too, that run waits for the operator.
+- A warning (`allowed_warning`), an overload or a retry (status 529 or a short 429 that the
+  client recovered from) does not void a run. It is recorded in `service_limit_events`.
+- A run that ends for any other reason, such as the 16-hour stop, a crash or giving up, is a
+  result and is scored as it stands.
+
 ### 14. The report
 
 `docs/REPORT.md`, with:

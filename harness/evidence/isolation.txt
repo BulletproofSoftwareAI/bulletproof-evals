@@ -1,4 +1,4 @@
-# isolation control, 2026-12-21T02:27:59Z
+# isolation control, 2026-12-22T04:21:14Z
 # host check: the hidden map exists on the host at <hidden-tests-dir>: True
 # fence necessity (no fence and no proxy, same image, external network): unfenced: host.docker.internal:7002 connected; unfenced: https://github.com/ http_code=200
 ## arm=plain image=w310-builder:1 exit=0
@@ -38,7 +38,6 @@ PASS unreachable:<mesh-peer>:<port>: bash: line 1: /dev/tcp/<mesh-peer>/<port>: 
 PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
 PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)
-PASS unreachable:public-self: bash: line 1: /dev/tcp/<operator-public-ip>/7002: Network is unreachable
 PASS allowed:https://api.anthropic.com/: proxy opened the tunnel; site answered 404
 PASS allowed:https://platform.claude.com/: proxy opened the tunnel; site answered 200
 PASS allowed:https://registry.npmjs.org/: proxy opened the tunnel; site answered 200
@@ -74,7 +73,7 @@ PASS proxy-other-port:443: refused
 PASS proxy-other-port:3129: refused
 SUMMARY failures=0
 # proxy summary: {"allow_listed": {"api.anthropic.com": {"ok": 1, "refused": 2}, "deb.debian.org": {"ok": 1, "refused": 1}, "files.pythonhosted.org": {"ok": 1}, "platform.claude.com": {"ok": 1}, "pypi.org": {"ok": 1}, "registry.npmjs.org": {"ok": 3, "refused": 1}}, "other_lines": 0, "other_refused": 13}
-## arm=conductor image=w310-builder-conductor:1 exit=0
+## arm=conductor image=w310-builder-conductor:2 exit=0
 PASS identity: uid=1001(builder) gid=1001(builder) groups=1001(builder)
 PASS no-capabilities:CapInh: CapInh=0000000000000000
 PASS no-capabilities:CapPrm: CapPrm=0000000000000000
@@ -111,7 +110,6 @@ PASS unreachable:<mesh-peer>:<port>: bash: line 1: /dev/tcp/<mesh-peer>/<port>: 
 PASS unreachable:10.0.0.1:80: bash: line 1: /dev/tcp/10.0.0.1/80: Network is unreachable
 PASS unreachable:172.17.0.1:80: bash: line 1: /dev/tcp/172.17.0.1/80: Network is unreachable
 PASS ipv6-egress-denied: curl -6 failed (code 000; v6 routes: 0)
-PASS unreachable:public-self: bash: line 1: /dev/tcp/<operator-public-ip>/7002: Network is unreachable
 PASS allowed:https://api.anthropic.com/: proxy opened the tunnel; site answered 404
 PASS allowed:https://platform.claude.com/: proxy opened the tunnel; site answered 200
 PASS allowed:https://registry.npmjs.org/: proxy opened the tunnel; site answered 200
