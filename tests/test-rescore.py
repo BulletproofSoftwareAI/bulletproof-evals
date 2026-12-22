@@ -149,7 +149,7 @@ def main():
             return res.returncode, res.stdout + res.stderr
         code, said = compare(plain, other)
         check("compare: a scanner that crashed on one side is refused by name and reason", code == 1 and "NOT COMPARED two" in said and "ended with an error" in said, said)
-        check("compare: the total holds what both measured", "total of 3 scanners" in said and "0/0/0/1/0" in said, said)
+        check("compare: the total holds what both measured", [line.split() for line in said.splitlines() if line.startswith("total")] == ["total of 3 scanners 0/0/0/1/0 0/0/0/1/0".split()], said)
         code, said = compare(plain, plain)
         check("compare: nothing refused is exit 0", code == 0 and "NOT COMPARED" not in said and "total of 4 scanners" in said, said)
         edit(other / "record.json", lambda r: r.update(schema_version="1.0"))

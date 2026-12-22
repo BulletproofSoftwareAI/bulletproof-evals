@@ -82,26 +82,27 @@ def scan_cases():
     check("scan: trivy without a list or Dockerfile had nothing to measure", bare["state"] == "nothing_to_measure" and bare["critical"] is None, str(bare))
     blind = edited(lambda r: results(r, "one").pop("filesScanned") and results(r, "one").update(coverageState="not_measured"))["scanners"]["one"]
     check("scan: success without a word on what was read is no clean zero", blind["state"] == "failed" and blind["high"] is None, str(blind))
-    everything = {  # faults of the whole answer: no scanner keeps a number
-        "another scan's status": lambda r: r["scan"].update(id="s2"),
-        "another scan's finding": lambda r: r["findings"][0].update(scanId="s2"),
-        "findings missing from the list": lambda r: r["findings"].pop(0),
-        "a finding twice": lambda r: r["findings"].append(r["findings"][0]),
-        "an unknown severity": lambda r: r["findings"][0].update(severity="bad"),
-        "a finding that is no object": lambda r: r["findings"].append(None),
-        "a dismissed finding missing": lambda r: r["findings"].pop(1),
-        "a scan that did not complete": lambda r: r["scan"].update(status="failed"),
-        "a skip list that is text": lambda r: r.update(skipped_scanners="corrupt"),
-        "an empty skip entry": lambda r: r["skipped_scanners"].append({}),
-        "a null skip entry": lambda r: r["skipped_scanners"].append(None),
-        "a skip entry without a reason": lambda r: r["skipped_scanners"].append({"scanner": "one"}),
-        "a scanner with two results": lambda r: r["scan"]["scannerResults"].append(results(r, "one")),
-        "results that are no list": lambda r: r["scan"].update(scannerResults={}),
+    # Faults of the whole answer: no scanner keeps a number, and the reason names this fault, not another one.
+    everything = {
+        "another scan's status": ("belongs to another scan", lambda r: r["scan"].update(id="s2")),
+        "another scan's finding": ("malformed or belongs", lambda r: r["findings"][0].update(scanId="s2")),
+        "findings missing from the list": ("do not add up to its own summary", lambda r: r["findings"].pop(0)),
+        "a finding twice": ("listed twice", lambda r: r["findings"].append(r["findings"][0])),
+        "an unknown severity": ("a finding is malformed", lambda r: r["findings"][0].update(severity="bad")),
+        "a finding that is no object": ("a finding is malformed", lambda r: r["findings"].append(None)),
+        "a dismissed finding missing": ("dismissed findings do not add up", lambda r: r["findings"].pop(1)),
+        "a scan that did not complete": ("did not complete", lambda r: r["scan"].update(status="failed")),
+        "a skip list that is text": ("skipped scanners is malformed", lambda r: r.update(skipped_scanners="corrupt")),
+        "an empty skip entry": ("skipped scanners is malformed", lambda r: r["skipped_scanners"].append({})),
+        "a null skip entry": ("skipped scanners is malformed", lambda r: r["skipped_scanners"].append(None)),
+        "a skip entry without a reason": ("skipped scanners is malformed", lambda r: r["skipped_scanners"].append({"scanner": "one"})),
+        "a scanner with two results": ("scanner results is malformed", lambda r: r["scan"]["scannerResults"].append(results(r, "one"))),
+        "results that are no list": ("scanner results is malformed", lambda r: r["scan"].update(scannerResults={})),
     }
-    for name, edit in everything.items():
+    for name, (words, edit) in everything.items():
         got = edited(edit)
         check(f"scan: {name} leaves no number", got["complete"] is False and got["ran"] is False and got["high"] is None
-              and all(x["state"] == "failed" and x["reason"] for x in got["scanners"].values()), str(got)[:300])
+              and all(x["state"] == "failed" and words in x["reason"] for x in got["scanners"].values()), str(got)[:300])
         if name == "an empty skip entry":
             check("scan: a broken answer still names the added scanner", "extra" in got["added"], str(got["added"]))
     one = {  # faults of one scanner

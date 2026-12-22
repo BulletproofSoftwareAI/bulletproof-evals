@@ -93,7 +93,7 @@ def attempts():
                 except SystemExit as exc:
                     how = str(exc)
             return how, len(ran), sorted(p.name for p in scans.glob("*.stdout.jsonl"))
-    got = run([(SCORED, True)], [])
+    got = run([(SCORED, True)], [SCORED])
     check("attempts: a scored build is not scored again", got[:2] == ("scored", 0), str(got))
     got = run([(SCORED, False)], [SCORED])
     check("attempts: an interrupted attempt without an idle reading is void", got[:2] == ("scored", 1)
