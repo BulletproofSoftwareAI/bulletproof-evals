@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -263,21 +264,74 @@ def app_during_a_scan():
             time.sleep(0.05)
         check(f"app: {'a silence' if silent else 'no silence'} during a scan is seen", bool(gaps) is silent and set(asked) == {10}, f"{gaps} {asked[:5]}")
         check(f"app: the questions end with the scan ({silent})", len(asked) == ended, f"{ended} {len(asked)}")
+    for broken in ("the question", "the scan"):
+        asked, said = [], ""
+
+        def fails(_name, seconds=30):
+            asked.append(seconds)
+            if broken == "the question":
+                raise BlockingIOError("no process")
+            return True
+        with replaced((score, "answers", fails), (score, "ASK_EVERY", 0.01)):
+            try:
+                with score.watched("name"):
+                    while not asked:
+                        time.sleep(0.01)
+                    if broken == "the scan":
+                        raise ValueError("scan broke")
+            except (RuntimeError, ValueError) as exc:
+                said = str(exc)
+            ended = len(asked)
+            time.sleep(0.05)
+        check(f"app: an error in {broken} ends the scan with an error, and the questions", len(asked) == ended and said == (
+            "scan broke" if broken == "the scan" else "the app could not be asked during the scan"), f"{said} {ended} {len(asked)}")
+    given = {}
+    with replaced((score, "docker", lambda *a, **k: given.update(k) or subprocess.CompletedProcess(a, 0, "200", ""))):
+        score.answers("name")
+    check("app: a question to Docker itself has a time limit", (given.get("timeout") or 999) <= 60, str(given))
+    clock, begin = [0], []
+
+    def later(seconds):
+        clock[0] += seconds
+    with replaced((score, "docker", lambda *a, **k: subprocess.CompletedProcess(a, 0, "000", "")), (score, "time", type("Clock", (), {"monotonic": lambda: clock[0], "sleep": later}))):
+        for seconds in (10, 30):
+            begin.append(clock[0])
+            score.answers("name", seconds)
+            check(f"app: {seconds} seconds are {seconds} seconds", clock[0] - begin[-1] == seconds, str(clock))
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "build").mkdir()
-        done, states = [], []
+        done, states, waits = [], [], []
+
+        def silent_during(_n, seconds=30):
+            waits.append(seconds)
+            return threading.current_thread() is threading.main_thread()
 
         def scan(*args):
             done.append(1)
             args[-1].write_text('{"site": [{"alerts": []}]}' if "zap" in args[-1].name else "")
             time.sleep(0.1)
             return {"exit": 0}
-        with replaced((score, "answers", lambda _n, seconds=30: seconds == 30), (score, "ASK_EVERY", 0.01), (scanners, "zap_scan", scan), (scanners, "nuclei_scan", scan),
+        with replaced((score, "answers", silent_during), (score, "ASK_EVERY", 0.01), (scanners, "zap_scan", scan), (scanners, "nuclei_scan", scan),
                       (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")), (score.quiet, "wait_until_quiet", lambda **k: 70)):
             score.run_scanners("A", Path(tmp) / "build", Path(tmp), "n", with_ch=False, templates=Path(tmp))
         states = score.scoring.scanner_scores(Path(tmp))
         check("scanners: an app that hung and recovered gives no numbers, after one repeat", len(done) == 4 and all(
             states[t]["state"] == "failed" and "stopped answering" in states[t]["reason"] for t in ("zap", "nuclei")), f"{len(done)} {states['zap']}")
+        check("scanners: every question during and after a scan has 10 seconds", set(waits) == {10}, str(set(waits)))
+        saved = Path(tmp) / "scanners.json"
+        check("scanners: the times of a silence are kept", all(json.loads(saved.read_text())[t].get("app_silent_at") for t in ("zap", "nuclei")), saved.read_text()[:300])
+        (Path(tmp) / "build").rename(Path(tmp) / "moved")
+
+        def again(build):
+            try:
+                return str(score.run_scanners("A", build, Path(tmp), "n", with_ch=False, templates=Path(tmp)))
+            except SystemExit as exc:
+                return f"refused: {exc}"
+        said = again(Path(tmp) / "moved")
+        check("scanners: a build that was only moved is accepted", not said.startswith("refused"), said[:200])
+        saved.write_text(json.dumps({k: v for k, v in json.loads(saved.read_text()).items() if k != "build_sha256"}))
+        said = again(Path(tmp) / "moved")
+        check("scanners: results of an older format are refused", said.startswith("refused") and "older format" in said, said[:200])
 
 
 def record():

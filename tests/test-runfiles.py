@@ -6,6 +6,7 @@ Each case is a fault that an earlier version of the harness let through. Exit 0 
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -153,6 +154,15 @@ def file_cases():
         check("files: a missing tree is refused", refused(lambda: rf.tree_files(root / "gone", ".jsonl"), "gone"))
 
 
+@contextlib.contextmanager
+def odd_link(target):
+    real, rf.os.readlink = rf.os.readlink, lambda _path: target
+    try:
+        yield
+    finally:
+        rf.os.readlink = real
+
+
 def digest_cases():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -164,10 +174,30 @@ def digest_cases():
         for name, change in (("changed content", lambda: (root / "b").write_text("3")), ("a new name", lambda: (root / "b").rename(root / "c")),
                              ("a new empty file", lambda: (root / "d").write_text("")), ("a link instead of a file", lambda: ((root / "d").unlink(), (root / "d").symlink_to("nowhere"))),
                              ("a link that points elsewhere", lambda: ((root / "d").unlink(), (root / "d").symlink_to("sub"))),
-                             ("a file with the text of the link", lambda: ((root / "d").unlink(), (root / "d").write_text("sub")))):
+                             ("a file with the text of the link", lambda: ((root / "d").unlink(), (root / "d").write_text("sub"))),
+                             ("a file moved to another folder", lambda: (root / "d").rename(root / "sub/d")), ("a file that can now be run", lambda: (root / "c").chmod(0o755)),
+                             ("a new empty folder", lambda: (root / "empty").mkdir())):
             change()
             seen.append(rf.digest(root))
             check(f"digest: {name} is another digest", len(set(seen)) == len(seen))
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "x").write_text("1")
+            (root / "out").symlink_to(other)
+            before = rf.digest(root)
+            (Path(other) / "x").write_text("2")
+            check("digest: no link is followed out of the build", rf.digest(root) == before)
+        with odd_link("caf\udce9"):
+            try:
+                said = rf.digest(root)
+            except UnicodeError as exc:
+                said = type(exc).__name__
+        check("digest: a link target that is not UTF-8 is no crash", len(said) == 64, said)
+        check("digest: a missing build is refused", refused(lambda: rf.digest(root / "gone"), "gone"))
+        (root / "sub").chmod(0)
+        try:
+            check("digest: a folder that cannot be listed is refused", refused(lambda: rf.digest(root), "sub"))
+        finally:
+            (root / "sub").chmod(0o755)
 
 
 def writer_cases():
