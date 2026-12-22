@@ -6,7 +6,7 @@ repository while the benchmark is open. Only their sha256 hashes are.
 
 ## What is in it
 
-- `MANIFEST.sha256`: the slot. Right now it says `# STATUS: UNSEALED` and
+- `MANIFEST.sha256`: the slot. An empty slot says `# STATUS: UNSEALED` and
   lists nothing. After sealing it lists one `<sha256>  <path>` line per
   hidden-test file, plus a header with the file count and a tree hash (the
   sha256 of all the entry lines together).

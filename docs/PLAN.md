@@ -280,6 +280,27 @@ each run and does not add the PRDs up as if one version had built them. Model, e
 Claude Code version, prompt, resources, network and time limit (16 hours) are those of the
 PRD A runs in both arms, and tokens are counted by the same `harness/tokens.py`.
 
+**Corrections to this section** (written 2026-12-22, after the last run had ended and been scored, and
+after an outside review of this text). The rules around it are left as they were written.
+
+- *The first two PRD A builds are void* (plain run 1 and Conductor run 1, made and scored under the first
+  seal). The owner decided this on 2026-12-22. They are kept, but enter no table. So PRD A has one valid
+  plain run and no valid Conductor run, and there is no comparison of the arms on PRD A. The sentence
+  "two plain runs per PRD against one Conductor run" holds for PRD B only.
+- *Run 7 was cancelled* by the owner before it started. So PRD C has no Conductor run either.
+- *What was known when the hidden tests were changed.* Both PRD A builds had been made, and scored with the
+  first set, before work on the new set began. While it was being drafted, a trial scoring of those
+  builds was started and stopped; its numbers are void. So the new tests were not written in ignorance
+  of the PRD A builds. No PRD B or PRD C build existed when the new set was sealed.
+- *What changed in the files of the first set.* No existing test of a PRD was changed, removed or
+  added to: each `test_prd_*.py` only loads the new security tests as well, and the function criteria are
+  the same. `common.py` and `launch.py` now give two scores instead of one, wait 90 instead of 60
+  seconds for the port to become free, and let a request skip the check of the error format.
+- *Not the same for both arms:* the usage meter. Above 60% no Conductor run starts, while a plain run
+  may start below 80%. This decides when a run starts, not how it is scored.
+- *Done outside this repository:* the load readings during builds, the 30% start rule for the scanners and
+  their one repeat were done by the operator's own scripts. The run record does not show them.
+
 **One run at a time.** `start_proxy` refuses a second run: the egress proxy has one fixed
 address. So a run never competes with another, and two Conductor runs can never overlap.
 Other work may still load the machine. The load is recorded before, after and every five
