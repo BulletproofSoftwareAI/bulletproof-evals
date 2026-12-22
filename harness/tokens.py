@@ -122,7 +122,7 @@ def _label(value, default):
 def _agent(path: Path, is_main: bool) -> dict:
     """Who a transcript belongs to: the main session, or a subagent from its .meta.json."""
     if is_main:
-        return {"agent": path.stem, "type": "main", "description": None, "named": []}
+        return {"agent": _label(path.stem, "unnamed"), "type": "main", "description": None, "named": []}
     meta = {}
     side = path.with_name(path.stem + ".meta.json")
     if side.is_file() and not side.is_symlink():
@@ -134,7 +134,7 @@ def _agent(path: Path, is_main: bool) -> dict:
     kind, desc = meta.get("agentType"), meta.get("description")
     kind = _label(kind, "unknown")
     desc = desc if isinstance(desc, str) else None
-    return {"agent": path.stem, "type": "subagent named main" if kind == "main" else kind,
+    return {"agent": _label(path.stem, "unnamed"), "type": "subagent named main" if kind == "main" else kind,
             "description": _label(desc, None),
             "named": NAMED_PHASE.findall(desc or "")[:1]}
 
@@ -191,8 +191,9 @@ def count(transcripts: Path) -> dict:
             usage = message.get("usage")
             if not isinstance(usage, dict):
                 continue
-            key = message.get("id") or entry.get("requestId") or entry.get("uuid")
-            if not key or not isinstance(key, str):
+            key = next((k for k in (message.get("id"), entry.get("requestId"), entry.get("uuid"))
+                        if isinstance(k, str) and k), None)
+            if key is None:
                 continue
             model = _label(message.get("model"), "unknown")
             held = replies.get(key)
@@ -251,6 +252,19 @@ def count(transcripts: Path) -> dict:
     }
 
 
+def _row_text_ok(row: dict, part: str) -> bool:
+    phase = row["phase"]
+    if part == "by_agent" and row["type"] == "main":
+        phase_ok = phase is None  # the main session runs through every phase
+    else:
+        phase_ok = isinstance(phase, str) and (phase == UNMARKED or bool(re.fullmatch(_N, phase)))
+    return phase_ok and (part == "by_phase" or (
+        all(isinstance(row[k], str) and row[k] for k in ("agent", "type"))
+        and isinstance(row["description"], (str, type(None)))
+        and row["phase_source"] in ("description", "time")
+        and isinstance(row["models"], list) and all(isinstance(m, str) for m in row["models"])))
+
+
 def breakdown_problems(toks: dict) -> list[str]:
     """Why a token block's per-agent and per-phase parts do not account for its total."""
     problems = []
@@ -262,7 +276,8 @@ def breakdown_problems(toks: dict) -> list[str]:
         extra = ("agent", "type", "description", "phase_source", "models") if part == "by_agent" else ()
         counts = ("replies", *FIELDS, "total", *(("max_context",) if part == "by_agent" else ()))
         if not all(isinstance(row, dict) and set(row) == {*counts, *extra, "phase"}
-                   and all(type(row[k]) is int and row[k] >= 0 for k in counts) for row in rows):
+                   and all(type(row[k]) is int and row[k] >= 0 for k in counts)
+                   and _row_text_ok(row, part) for row in rows):
             problems.append(f"tokens.{part} has a row this counter does not write")
             continue
         if any(sum(row[name] for name in FIELDS) != row["total"] for row in rows):
@@ -271,6 +286,10 @@ def breakdown_problems(toks: dict) -> list[str]:
             got = sum(row[name] for row in rows)
             if got != toks.get(name):
                 problems.append(f"tokens.{part} {name} adds up to {got}, not {toks.get(name)}")
+    if not problems:
+        replies = {part: sum(row["replies"] for row in toks[part]) for part in ("by_agent", "by_phase")}
+        if len({*replies.values(), toks.get("replies", replies["by_agent"])}) != 1:
+            problems.append(f"the reply counts differ: {replies}")
     return problems
 
 

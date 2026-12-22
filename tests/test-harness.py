@@ -173,6 +173,10 @@ def breakdown_case():
           "inside a string does not split its line", both == {**phases, "unmarked": 1 + 32}, json.dumps(both))
     check("breakdown: a saved breakdown with a malformed row is reported, not a crash",
           len(tokens.breakdown_problems({**got, "by_agent": [{}]})) == 1)
+    for part, key, value in (("by_phase", "phase", "two"), ("by_agent", "models", 17), ("by_phase", "replies", 100)):
+        off = json.loads(json.dumps(got))
+        off[part][0][key] = value
+        check(f"breakdown: a wrong {part} {key} is reported", len(tokens.breakdown_problems(off)) == 1)
     agents = {a["agent"]: (a["phase"], a["phase_source"], a["total"]) for a in got["by_agent"]}
     check("breakdown: each agent named with its phase and tokens",
           agents == {"s1": (None, "time", 79), "agent-x": ("3", "description", 32),
@@ -224,7 +228,8 @@ def hostile_case():
         (root / "s.jsonl").write_text("\n".join([
             line(good), line({"output_tokens": -50}, id="n"), line({"output_tokens": "abc"}, id="o"),
             line({"output_tokens": 10**400}, id="big"),
-            line(good, id=["list"]), line(good, id="p", model="m sk-ant-api03-" + "x" * 500),
+            line(good, id=["list"]), json.dumps({"type": "assistant", "requestId": "r", "message": {"id": ["bad"], "usage": good}}),
+            line(good, id="p", model="m sk-ant-api03-" + "x" * 500),
             json.dumps({"type": "assistant", "message": "text"}), "[" * 200_000, "9" * 5000,
             '{"type":"assistant","message":{"id":"q","usage":{"output_tokens":Infinity}}}']) + "\n")
         for name, meta in (("agent-a", "[" * 200_000), ("agent-b", '{"description":' + "9" * 5000 + "}"),
@@ -232,6 +237,7 @@ def hostile_case():
             (subs / f"{name}.jsonl").write_text(line(good, id=name) + "\n")
             (subs / f"{name}.meta.json").write_text(meta)
         (root / "elsewhere.txt").write_text(line(good, id="linked", model="sk-ant-" + "x" * 500) + "\n")
+        (subs / "sk-ant-name.jsonl").write_text(line({"input_tokens": 0}, id="named") + "\n")
         (subs / "agent-link.jsonl").symlink_to(root / "elsewhere.txt")
         (root / "real.json").write_text(json.dumps({"agentType": "linked"}))
         (subs / "agent-d.jsonl").write_text(line(good, id="d") + "\n")
@@ -239,11 +245,11 @@ def hostile_case():
         got = tokens.count(root)
     rows = {a["agent"]: a for a in got["by_agent"]}
     check("hostile transcripts: counted without a crash, bad values as 0",
-          got["total"] == 3 * 6 and got["unparsed_lines"] == 2 and not tokens.breakdown_problems(got),
+          got["total"] == 3 * 7 and got["unparsed_lines"] == 2 and not tokens.breakdown_problems(got),
           f"{got['total']}, {got['unparsed_lines']} unparsed")
     check("hostile transcripts: a subagent cannot pose as the main session, links are not followed",
           rows["agent-c"]["type"] != "main" and rows["agent-c"]["phase"] == "12" and "agent-link" not in rows
-          and rows["agent-d"]["type"] == "unknown" and got["subagent_files"] == 4)
+          and rows["agent-d"]["type"] == "unknown" and got["subagent_files"] == 5)
     check("hostile transcripts: no login or long text reaches the record",
           "sk-ant-" not in json.dumps(got) and max(map(len, got["by_model"])) <= 100)
 
@@ -327,6 +333,26 @@ def ch_case():
     quiet = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "llm-x": "skipped"},
                 nofiles + [{"scanner": "llm-x", "skipReason": "llm_not_opted_in"}])
     check("ch: a scanner never asked for is not listed", "llm-x" not in quiet["scanners"])
+    base = {"gitleaks": "success", "bandit": "success", "checkov": "skipped"}
+    for reason, whole in (("vacuous_success", False), ("file_inventory_failed", False), ("no_target_url", True),
+                          ("tool_not_installed", True), ("some_new_reason", False)):
+        got = rec({**base, "spectral": "skipped"}, nofiles + [{"scanner": "spectral", "skipReason": reason}])
+        check(f"ch: an added scanner skipped as {reason} {'leaves' if whole else 'ends'} completeness",
+              got["ran"] and got["complete"] is whole
+              and (got["errored_scanners"] == ["spectral"]) is (reason == "vacuous_success"))
+    pair = rec({**base, "x": "skipped"}, nofiles + [{"scanner": "x", "skipReason": r} for r in
+                                                    ("file_inventory_truncated", "unreadable_api_spec")])
+    listed = rec(base, nofiles + [{"scanner": "file-inventory", "skipReason": "file_inventory_truncated"}])
+    check("ch: two reasons, or one only in the skip list, still end completeness",
+          not pair["complete"] and not listed["complete"] and "file-inventory" in listed["scanners"])
+    clash = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped"},
+                nofiles + [{"scanner": "gitleaks", "skipReason": "timeout"}])
+    odd_reason = rec(base, [{"scanner": "checkov", "skipReason": []}])
+    check("ch: success with a disposition that says otherwise, or an unreadable reason, does not count",
+          not clash["ran"] and not odd_reason["ran"])
+    no_list = {"requested_scanners": ["bandit"], "skipped_scanners": [], "findings": None,
+               "scan": {"status": "completed", "scannerResults": [{"scanner": "bandit", "status": "success"}]}}
+    check("ch: no findings list means no counts", not scoring.ch_ran(no_list, scoring.ch_scanners(no_list)))
     broke = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "spectral": "error"}, nofiles)
     check("ch: an added scanner that errored is named", broke["errored_scanners"] == ["spectral"]
           and broke["ran"] and not broke["complete"])
@@ -442,6 +468,13 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
                          capture_output=True, text=True)
     check("rescore --write: an unknown record format is refused", res.returncode == 1
           and "unknown record format" in res.stdout and '"2.0"' in rec_path.read_text(), f"exit {res.returncode}")
+    rec["schema_version"] = "1.1"
+    rec["tokens"] = dict.fromkeys(rec["tokens"], None) | {"source": "s"}
+    rec_path.write_text(json.dumps(rec))
+    res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs), "--write"],
+                         capture_output=True, text=True)
+    check("rescore: null tokens beside a measured build are a difference", res.returncode == 1
+          and "the run was measured" in res.stdout, f"exit {res.returncode}")
     check("rescore: a missing count is a difference from null",
           rescore.diff({"high": None}, {}) != [] and rescore.diff({"high": None}, {"high": None}) == [])
     err = run_dir / "scans/hidden-tests.attempt-1.host-check-after.txt"

@@ -142,19 +142,34 @@ def nuclei_counts(raw: Path, version: str) -> dict:
 CH_ALLOWED_SKIPS = {"no_matching_files"}
 # Skip reasons of the platform's scanners this configuration never asked for.
 CH_NOT_ASKED = {"not_in_profile", "llm_not_opted_in"}
-# Skips of a scanner the platform added that say part of the build was not looked at.
-CH_PARTIAL_SKIPS = {"file_inventory_truncated", "unreadable_api_spec"}
+# Skips of a scanner the platform added by itself that take nothing from the configured
+# scan: nothing of its kind in the build, or a tool this platform or configuration lacks.
+# Any other reason (a truncated file inventory, say) means part of the build went unread.
+CH_HARMLESS_SKIPS = CH_NOT_ASKED | CH_ALLOWED_SKIPS | {
+    "no_api_spec", "no_target_url", "tool_not_installed", "binary_not_found"}
+# The platform's word for a scanner that produced no evidence that it ran: a failure.
+CH_VACUOUS = "vacuous_success"
 
 
 def ch_skips(data: dict) -> dict | None:
     """Every skip reason given per scanner, or None if the skip list cannot be read."""
     skipped = data.get("skipped_scanners")
     if not isinstance(skipped, list) or not all(
-            isinstance(s, dict) and isinstance(s.get("scanner"), str) for s in skipped):
+            isinstance(s, dict) and isinstance(s.get("scanner"), str)
+            and isinstance(s.get("skipReason"), (str, type(None))) for s in skipped):
         return None
     out: dict[str, set] = {}
     for s in skipped:
         out.setdefault(s["scanner"], set()).add(s.get("skipReason"))
+    return out
+
+
+def ch_reasons(data: dict) -> dict[str, set]:
+    """Every skip reason per scanner, from the skip list and the scanner's own result."""
+    out = {name: {r for r in given if r} for name, given in (ch_skips(data) or {}).items()}
+    for r in (data.get("scan") or {}).get("scannerResults") or []:
+        if isinstance(r, dict) and isinstance(r.get("scanner"), str) and r.get("skipReason"):
+            out.setdefault(r["scanner"], set()).add(str(r["skipReason"]))
     return out
 
 
@@ -172,7 +187,7 @@ def ch_scanners(data: dict) -> dict:
         held = results.get(r["scanner"])
         if held is None or held.get("status") in ("success", "skipped"):
             results[r["scanner"]] = r
-    skips = ch_skips(data) or {}
+    reasons = ch_reasons(data)
     counts: dict[str, dict[str, int]] = {}
     for finding in data.get("findings") or []:
         sev = (finding.get("severity") or "info").lower()
@@ -181,7 +196,8 @@ def ch_scanners(data: dict) -> dict:
     # Every other scanner of the platform is listed as skipped too: those say nothing here.
     added = {n for n, r in results.items()
              if r.get("status") != "skipped"
-             or not CH_NOT_ASKED & {r.get("skipReason"), *skips.get(n, ())}}
+             or not CH_NOT_ASKED & reasons.get(n, set())}
+    added |= {n for n, given in reasons.items() if given - CH_HARMLESS_SKIPS}
     added = (added | set(counts)) - set(requested)
     out = {}
     for name in [*requested, *sorted(added)]:
@@ -189,12 +205,15 @@ def ch_scanners(data: dict) -> dict:
         status, reason = "missing", "no result for this scanner in the scan"
         if result is not None:
             status, reason = result.get("status"), None
-            if status not in ("success", "skipped"):  # error, or any other way of not finishing
+            if status == "skipped" and CH_VACUOUS in reasons.get(name, ()):
+                status, reason = "errored", str(result.get("error") or CH_VACUOUS)[:300]
+            elif status not in ("success", "skipped"):  # error, or another way of not finishing
                 reason = str(result.get("error") or f"no reason given (status {status})")[:300]
                 status = "errored"
             elif status == "skipped":
-                given = {r for r in (*skips.get(name, ()), result.get("skipReason")) if r}
-                reason = ", ".join(sorted(given)) or "no reason given"
+                reason = ", ".join(sorted(reasons.get(name, ()))) or "no reason given"
+        elif name in reasons and name not in requested:  # named only in the skip list
+            status, reason = "skipped", ", ".join(sorted(reasons[name]))
         elif name not in requested:  # findings under a name the results list does not have
             status, reason = "success", None
         ran = status == "success" or (status == "skipped" and name in counts)
@@ -208,20 +227,21 @@ def ch_ran(data: dict, scanners: dict) -> bool:
     """Whether the scan counts. A requested scanner that errored does not stop the others
     from counting (operator's decision, 2026-12-21; the same rule for both arms). The scan
     does not count if it did not complete, if a requested scanner is missing or skipped for
-    any reason but having no files of its kind, if the skip list is unreadable, or if a
+    any reason but having no files of its kind, if the findings or the skip list are unreadable, or if a
     scanner errored and none of the requested ones succeeded (a scanner the platform added
     cannot stand in for the configured set)."""
-    skips = ch_skips(data)
     if (data.get("scan") or {}).get("status") != "completed" \
             or not data.get("requested_scanners") \
-            or skips is None:
+            or ch_skips(data) is None or not isinstance(data.get("findings"), list):
         return False
-    listed = {name for name, reasons in skips.items() if reasons <= CH_ALLOWED_SKIPS}
+    reasons = ch_reasons(data)
     asked = {n: s for n, s in scanners.items() if s["requested"]}
     for name, s in asked.items():
-        if s["status"] in ("success", "errored") or (s["status"] == "skipped" and name in listed):
-            continue
-        return False
+        given = reasons.get(name, set())
+        if s["status"] == "missing" or (s["status"] == "skipped" and not given):
+            return False
+        if s["status"] != "errored" and not given <= CH_ALLOWED_SKIPS:
+            return False
     return (all(s["status"] != "errored" for s in scanners.values())
             or any(s["status"] == "success" for s in asked.values()))
 
@@ -234,7 +254,7 @@ def ch_counts(raw: Path) -> dict:
     scanners = ch_scanners(data)
     ran = ch_ran(data, scanners)
     errored = sorted(n for n, s in scanners.items() if s["status"] == "errored")
-    unread = any(s["status"] == "skipped" and s["reason"] in CH_PARTIAL_SKIPS for s in scanners.values())
+    unread = any(given - CH_HARMLESS_SKIPS for given in ch_reasons(data).values())
     out = _empty(ran, data.get("tool_version"), f"scans/{raw.name}")
     if ran:
         for sev in SEVERITIES:

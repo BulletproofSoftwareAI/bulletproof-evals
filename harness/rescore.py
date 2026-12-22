@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -39,8 +40,31 @@ def diff(a, b, path=""):
     return [] if a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
 
 
+def token_problems(record: dict, run_dir: Path) -> tuple[list[str], str]:
+    """What is wrong with a record's token block, and what it was checked against."""
+    toks = record["tokens"]
+    saved = run_dir / "build.json"
+    known = (json.loads(saved.read_text()).get("tokens") if saved.exists() else None) or {}
+    logs = run_dir / "transcripts"
+    counted = token_counter.count(logs) if logs.is_dir() else {}
+    if toks.get("total") is None:
+        problems = [f"tokens.{k} is set but the total is null" for k, v in toks.items()
+                    if k != "source" and v is not None]
+        if known.get("total") is not None or counted.get("replies"):
+            problems.append("the record has no token total but the run was measured")
+    else:
+        problems = token_counter.breakdown_problems(toks)
+        for name, source in (("build.json", known), ("the transcripts", counted)):
+            problems += [f"tokens.{part} differs from {name}"
+                         for part in (*token_counter.FIELDS, "total", "by_agent", "by_phase")
+                         if part in source and source[part] != toks.get(part)]
+    return problems, ("recounted from the transcripts" if counted else
+                      "checked against build.json" if known else "checked only to add up")
+
+
 def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
-    """The record under the current format: recomputed scores, and a token breakdown."""
+    """The record under the current format: recomputed scores, and a token breakdown. Raises
+    RuntimeError if anything the record says cannot be backed by what is saved with it."""
     gone = [s["raw_output_path"] for s in record["scores"].values()
             if s.get("raw_output_path") and not (run_dir / s["raw_output_path"]).exists()]
     if gone:
@@ -49,21 +73,31 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     if lost:
         raise RuntimeError(f"a score the record has could not be recomputed: {', '.join(lost)}")
     toks = record["tokens"]
-    saved = run_dir / "build.json"
-    known = (json.loads(saved.read_text()).get("tokens") if saved.exists() else None) or toks
-    if toks.get("total") is None:
-        if known.get("total") is not None or (run_dir / "transcripts").is_dir():
-            raise RuntimeError("the record has no token total but the run was measured")
-        parts = {"by_agent": None, "by_phase": None}
-    else:
+    parts = {"by_agent": None, "by_phase": None}
+    if toks.get("total") is not None:
+        saved = run_dir / "build.json"
+        known = (json.loads(saved.read_text()).get("tokens") if saved.exists() else None) or toks
         full = token_counter.with_breakdown(known, run_dir / "transcripts")
-        if any(full[k] != toks[k] for k in (*token_counter.FIELDS, "total")):
-            raise RuntimeError("the saved token count differs from the record's")
-        parts = {k: full[k] for k in ("by_agent", "by_phase")}
-    source = toks["source"]
-    return {**record, "schema_version": "1.1", "scores": again,
-            "tokens": {**{k: v for k, v in toks.items() if k != "source"}, **parts,
-                       "source": source}}
+        parts = {k: full[k] for k in parts}
+    new = {**record, "schema_version": "1.1", "scores": again,
+           "tokens": {**{k: v for k, v in toks.items() if k != "source"}, **parts,
+                      "source": toks["source"]}}
+    problems = token_problems(new, run_dir)[0]
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    if "sk-ant-" in json.dumps(new):
+        raise RuntimeError("the new record would hold an sk-ant- token shape")
+    return new
+
+
+def replace(path: Path, text: str) -> None:
+    """Write text beside path and move it into place, so a failed write loses nothing."""
+    fresh = path.with_name(path.name + ".new")
+    with open(fresh, "w") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(fresh, path)
 
 
 def main() -> int:
@@ -91,26 +125,12 @@ def main() -> int:
         else:
             again = scoring.all_scores(PRD_LETTER[record["prd_id"]], path.parent / "scans",
                                        a.hidden.resolve())
-        problems, notes = diff(record["scores"], again), []
-        if record["schema_version"] != "1.1":
-            problems.append(f"record format {record['schema_version']}, not 1.1 (--write upgrades it)")
-        elif record["tokens"].get("total") is None:
-            problems += [f"tokens.{k} is set but the total is null" for k, v in record["tokens"].items()
-                         if k != "source" and v is not None]
+        problems = diff(record["scores"], again)
+        if record["schema_version"] == "1.1":
+            wrong, basis = token_problems(record, path.parent)
+            problems += wrong
         else:
-            problems += token_counter.breakdown_problems(record["tokens"])
-            saved = path.parent / "build.json"
-            counted = (json.loads(saved.read_text()).get("tokens") if saved.exists() else None) or {}
-            problems += [f"tokens.{part} differs from build.json"
-                         for part in (*token_counter.FIELDS, "total", "by_agent", "by_phase")
-                         if part in counted and counted[part] != record["tokens"].get(part)]
-            logs = path.parent / "transcripts"
-            if logs.is_dir():
-                counted = token_counter.count(logs)
-                problems += [f"tokens.{part} differs from the transcripts" for part in
-                             ("by_agent", "by_phase", "total") if counted[part] != record["tokens"].get(part)]
-            else:
-                notes.append("token breakdown not recounted: no transcripts here")
+            problems.append(f"record format {record['schema_version']}, not 1.1 (--write upgrades 1.0)")
         if problems and a.write and record["schema_version"] not in ("1.0", "1.1"):
             problems.append("not rewritten: unknown record format")
         elif problems and a.write:
@@ -119,15 +139,11 @@ def main() -> int:
             except RuntimeError as exc:
                 problems.append(f"not rewritten: {exc}")
             else:
-                text = json.dumps(new, indent=2) + "\n"
-                if "sk-ant-" in text:
-                    problems.append("not rewritten: the new record would hold an sk-ant- token shape")
-                else:
-                    path.write_text(text)
-                    print(f"WROTE {path.relative_to(a.runs)}")
-                    for p in problems:
-                        print(f"  {p}")
-                    problems = []
+                replace(path, json.dumps(new, indent=2) + "\n")
+                print(f"WROTE {path.relative_to(a.runs)}")
+                for p in problems:
+                    print(f"  {p}")
+                problems, basis = token_problems(new, path.parent)
         # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
         # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
         # and the stream log are git-ignored and may legitimately mention the string).
@@ -151,8 +167,7 @@ def main() -> int:
                 partial += f", errored and not counted: {', '.join(ch['errored_scanners'])}"
             print(f"OK   {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
                   f"{cov['criteria_met']}/{cov['criteria_total']}, scanners reproduced "
-                  "(scores only: tokens and completion come from build.json and are not recomputed)"
-                  + partial + "".join(f"; {note}" for note in notes))
+                  f"(completion comes from build.json and is not recomputed), tokens {basis}{partial}")
     print(f"{len(records)} record(s), {bad} with a difference")
     return 1 if bad else 0
 

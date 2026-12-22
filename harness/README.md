@@ -38,8 +38,11 @@ decision, 2026-12-21; the same rule for both arms). In the record,
 no requested one succeeded, the platform's skip list is unreadable, or a requested scanner
 is missing or was skipped for any reason but having no files of its kind.
 
-`complete` is also `false` if a scanner the platform added says part of the build was not
-read (a truncated file inventory, an API spec it could not parse).
+`complete` is also `false` if a scanner the platform added was skipped for a reason that
+leaves part of the build unread (a truncated file inventory, an API spec it could not
+parse). A skip because the build has nothing of its kind, no target URL was given or the
+tool is not installed does not count against a build. A skip the platform calls
+`vacuous_success` (no evidence that the scanner ran) is an error.
 
 Known case: bandit 1.9.4 exits with a traceback and no report when a string it quotes in
 a finding holds a lone surrogate (a `"\ud800"` escape in a test, for example), because it
