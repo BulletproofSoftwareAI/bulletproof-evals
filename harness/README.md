@@ -40,7 +40,8 @@ decision, 2026-12-21; the same rule for both arms). In the record,
 - the scan did not complete, or a scanner errored and no requested one succeeded;
 - a requested scanner is missing, or was skipped for any reason but having no files of its kind;
 - the platform's skip list cannot be read, or the scanners asked for are not the configured set;
-- the findings cannot be read (one has no id, scanner or severity) or are not what the scan
+- the findings cannot be read (one has no id or scanner, or no
+  severity the platform has) or are not what the scan
   found: a page was lost, a finding is there twice, or there are more or fewer than the
   platform's own counts. Only a scanner that errored may have claimed more than it delivered.
 
@@ -51,17 +52,21 @@ decision, 2026-12-21; the same rule for both arms). In the record,
   this harness does not know. A skip because the build has nothing of its kind, no target URL
   was given or the tool is not installed does not count against a build;
 - the saved output cannot show that it is whole: the platform's totals are not in it, or it
-  counts more skipped scanners than are named.
+  counts more skipped scanners, or more tools run, than are named.
 
-A skip the platform calls `vacuous_success` (no evidence that the scanner ran) is an error.
+A skip the platform calls `vacuous_success` (no evidence that the scanner ran) is an error,
+and so are two results for one scanner that disagree.
 
 Known case: bandit 1.9.4 exits with a traceback and no report when a string it quotes in
 a finding holds a lone surrogate (a `"\ud800"` escape in a test, for example), because it
 cannot encode it as UTF-8. No file of that build is then checked by bandit.
 
 A record written before this rule (`schema_version` 1.0) is upgraded from its saved raw
-output and transcripts with `scripts/rescore.sh DIR [RUNS] --write`; it is refused if the
-transcripts do not give the token totals already recorded.
+output and transcripts with `scripts/rescore.sh DIR [RUNS] --write`. It is refused if the raw output
+does not give the recorded scores by the old rule, or the transcripts do not give the
+recorded token totals. If the run has no transcripts directory, a count saved in
+`build.json` or `scans/tokens.json` that has both breakdowns and the recorded totals
+serves; transcripts that are there but cannot be read stop the upgrade.
 
 ## Known limits
 

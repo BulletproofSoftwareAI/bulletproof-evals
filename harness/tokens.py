@@ -73,6 +73,11 @@ SHELL_NAMED = re.compile(r"""\b(\w{1,60})=["']?(?:[^\s"';&=]{0,300}/)?conductor-
 # A quoted string (kept), or a comment.
 COMMENT = re.compile(r"""("[^"\n]*"|'[^'\n]*')|(?:^|(?<=\s))#[^\n]*""", re.M)
 HEREDOC = re.compile(r"""<<-?\s{0,9}["']?(\w{1,60})""")
+# A redirect, pipe or separator inside quotes is text. Each is held as another character
+# while the command is cut up, and put back in what comes out.
+QUOTED = re.compile(r""""(?:[^"\\\n]|\\.)*"|'[^'\n]*'""")
+MASK = str.maketrans("<>|;&", "\ue001\ue002\ue003\ue004\ue005")
+UNMASK = str.maketrans("\ue001\ue002\ue003\ue004\ue005", "<>|;&")
 IN_PLACE = re.compile(r"-[A-Za-z]{0,9}i(?:\.\w{1,9})?|--in-place\S{0,20}")
 MAX_LINE = 64 * 2**20  # bytes; a longer line or sidecar is not read
 NAMED_PHASE = re.compile(r"\bphase\s*" + _N, re.I)
@@ -144,7 +149,8 @@ def _written_text(command: str) -> str:
     shell = set(SHELL_NAMED.findall(command))
     last = ""  # what the last write of the state file wrote
     saved: dict[str, str] = {}  # file -> the last piece that wrote it
-    for piece, body in _pieces(re.sub(r"\d?>\s{0,9}/dev/null", " ", command)):
+    plain = QUOTED.sub(lambda m: m[0].translate(MASK), command)
+    for piece, body in _pieces(re.sub(r"\d?>\s{0,9}/dev/null", " ", plain)):
         words = [w.strip("\"'(){},") for w in piece.replace(">", " > ").replace("|", " | ").split()]
         names = [STATE_FILE if w[:1] == "$" and w.lstrip("${") in shell else w.rsplit("/", 1)[-1] for w in words]
         verbs = set(words)
@@ -167,7 +173,8 @@ def _written_text(command: str) -> str:
             rf"""|(?:{held})\s{{0,9}}\)?\s{{0,9}}\.(?:write_text\(|open\(\s{{0,9}}["']w)"""
             rf"""|\bwriteFile(?:Sync)?\(\s{{0,9}}(?:{held})""", command):
         pass
-    if not script:
+    last = last.translate(UNMASK)
+    if not script or last and command.find(last, script.end()) >= 0:  # the shell wrote it later
         return last
     # What the script did before it saved, and the statement that saves: the rest of its line
     # and the lines indented under it.
@@ -192,15 +199,18 @@ def _written_phase(content: str) -> list[str]:
     return [text] if re.fullmatch(_N, text) else []
 
 
-def _events(entry: dict) -> list[tuple]:
+def _events(entry: dict, seen: set[str]) -> list[tuple]:
     """What a main-session reply says about phases, as (kind, tool id, old, new): a "dispatch"
     of a subagent (new is None if it names no phase), a "state" write of the state file, or
-    an "edit" that starts at the phase's number and does not name the key."""
+    an "edit" that starts at the phase's number and does not name the key. A call whose id
+    is in seen was read before: a transcript may repeat an entry later."""
     found = []
     for block in _blocks(entry, "tool_use"):
         name, given, tool = block.get("name"), block.get("input"), _text(block.get("id"))
-        if not isinstance(given, dict):
+        if not isinstance(given, dict) or tool in seen:
             continue
+        if tool:
+            seen.add(tool)
         if name in ("Agent", "Task"):
             named = NAMED_PHASE.search(_text(given.get("description")))
             found.append(("dispatch", tool, None, _phase(named[1]) if named else None))
@@ -303,6 +313,8 @@ def count(transcripts: Path) -> dict:
     # Never follow a link the builder may have planted, the directory itself included.
     if transcripts.is_symlink():
         raise RuntimeError(f"{transcripts} is a link, not a run's transcripts")
+    if not transcripts.is_dir():
+        raise RuntimeError(f"{transcripts} is not a directory")
     files = sorted(Path(d) / f for d, _dirs, names in os.walk(transcripts, onerror=_stop, followlinks=False)
                    for f in names if f.endswith(".jsonl")
                    and not os.path.islink(os.path.join(d, f)) and os.path.isfile(os.path.join(d, f)))
@@ -310,6 +322,7 @@ def count(transcripts: Path) -> dict:
     files.sort(key=lambda p: p in subagents)  # a reply copied into a subagent's file stays main's
     bad = 0
     events: dict[Path, list[tuple]] = {}  # per main session
+    read: dict[Path, set[str]] = {}  # ids of the calls already read, per main session
     failed: set[tuple] = set()  # (session, tool id) of calls that came back as an error
     known: set[str] = set()  # ids of main-session entries: a subagent's file may start with copies
     started: dict[Path, tuple] = {}
@@ -342,7 +355,7 @@ def count(transcripts: Path) -> dict:
                 continue
             if when and path not in subagents:
                 # The calls of one entry keep their order too; its own reply comes after them.
-                said += [((*when, n), event) for n, event in enumerate(_events(entry))]
+                said += [((*when, n), event) for n, event in enumerate(_events(entry, read.setdefault(_session(path, transcripts), set())))]
             usage = message.get("usage")
             if not isinstance(usage, dict):
                 continue
@@ -378,11 +391,10 @@ def count(transcripts: Path) -> dict:
                 who.update(phase=named or _phase_at(timeline, when),
                            phase_source="description" if named else "time")
             del who["dispatch"]
-            agents[path] = {**who, "models": [], "replies": 0, "max_context": 0,
+            agents[path] = {**who, "models": set(), "replies": 0, "max_context": 0,
                             **{name: 0 for name in FIELDS}, "total": 0}
         agent = agents[path]
-        if model not in agent["models"]:
-            agent["models"].append(model)
+        agent["models"].add(model)
         number = _phase_at(timeline, when) if agent["type"] == "main" else agent["phase"]
         phase = phases.setdefault(number, {"phase": number, "replies": 0,
                                            **{name: 0 for name in FIELDS}, "total": 0})
@@ -398,7 +410,7 @@ def count(transcripts: Path) -> dict:
         agent["max_context"] = max(agent["max_context"], sum(values.values()) - values["output"])
     totals["total"] = sum(totals[name] for name in FIELDS)
     for agent in agents.values():
-        agent["models"].sort()
+        agent["models"] = sorted(agent["models"])
     return {
         **totals,
         "replies": len(replies),
@@ -423,7 +435,7 @@ def _row_text_ok(row: dict, part: str) -> bool:
         all(isinstance(row[k], str) and row[k] for k in ("agent", "type"))
         and isinstance(row["description"], (str, type(None)))
         and row["phase_source"] in (("time",) if row["type"] == "main" else ("description", "time"))
-        and isinstance(row["models"], list) and all(isinstance(m, str) for m in row["models"])))
+        and isinstance(row["models"], list) and all(isinstance(m, str) and m for m in row["models"])))
 
 
 def breakdown_problems(toks: dict) -> list[str]:
@@ -461,7 +473,7 @@ def breakdown_problems(toks: dict) -> list[str]:
 def with_breakdown(toks: dict, transcripts: Path) -> dict:
     """toks with by_agent and by_phase. If the transcripts are there they are counted again
     and must give the same totals; without them a saved breakdown must add up."""
-    if not transcripts.is_dir():
+    if not transcripts.is_symlink() and not transcripts.exists():
         if not breakdown_problems(toks):
             return toks
         raise RuntimeError(f"no token breakdown saved and no transcripts at {transcripts}")

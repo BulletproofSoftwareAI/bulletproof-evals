@@ -31,6 +31,8 @@ def broken(mutate):
 
 COUNTS = {"critical": 0, "high": 1, "medium": 0, "low": 0, "info": 0}
 NULLS = dict.fromkeys(COUNTS)
+sys.path.insert(0, str(ROOT / "harness"))
+from w310 import CH_SCANNERS  # noqa: E402
 
 
 def partial(errored_counts):
@@ -40,6 +42,8 @@ def partial(errored_counts):
             ran=True, complete=False, errored_scanners=["bandit"], **COUNTS, scanners={
                 "gitleaks": {"requested": True, "status": "success", "reason": None,
                              "coverage": "measured", **COUNTS},
+                **{n: {"requested": True, "status": "skipped", "reason": "no_matching_files",
+                       "coverage": None, **NULLS} for n in CH_SCANNERS if n not in ("bandit", "gitleaks")},
                 "bandit": {"requested": True, "status": "errored", "reason": "Traceback",
                            "coverage": "not_measured", **errored_counts}})
     return broken(mutate)
@@ -51,9 +55,14 @@ def complete_into(record):
     ch["scanners"]["bandit"].update(status="success", reason=None, critical=0, high=0, medium=0, low=0, info=0)
 
 
-def only_bandit(record):
-    ch = record["scores"]["code_hardener"]
-    ch["scanners"] = {"bandit": ch["scanners"]["bandit"]}
+def without(record, name):
+    """The scanner's entry gone, everything else as it was."""
+    del record["scores"]["code_hardener"]["scanners"][name]
+
+
+def skip(record, name, **change):
+    record["scores"]["code_hardener"]["scanners"][name].update(
+        {"status": "skipped", "reason": "no_matching_files", "coverage": None, **NULLS, **change})
 
 
 def missing_into(record, requested=False):
@@ -98,6 +107,8 @@ CASES = [
     ("positive: one scanner errored, the others counted", partial(NULLS), True),
     ("negative: an errored scanner with zero counts", partial(dict.fromkeys(COUNTS, 0)), False),
     ("negative: complete, with a scanner errored", broken_complete(), False),
+    ("negative: complete, with a scanner errored and named",
+     broken(lambda r: (partial_into(r), r["scores"]["code_hardener"].update(complete=True))), False),
     ("negative: did not run, with zero counts",
      broken(lambda r: r["scores"]["code_hardener"].update(COUNTS)), False),
     ("negative: errored_scanners missing",
@@ -106,16 +117,18 @@ CASES = [
      broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(reason=None))),
      False),
     ("negative: complete with a scanner missing", broken(lambda r: (partial_into(r), missing_into(r))), False),
+    ("positive: a scanner skipped for a reason", broken(lambda r: (partial_into(r), complete_into(r), skip(r, "bandit"))), True),
     ("negative: a skipped scanner with no reason",
-     broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(
-         status="skipped", reason=None), r["scores"]["code_hardener"].update(errored_scanners=["x"]))), False),
+     broken(lambda r: (partial_into(r), complete_into(r), skip(r, "bandit", reason=None))), False),
+    *[(f"negative: a scan that ran without {n}",
+       broken(lambda r, n=n: (partial_into(r), complete_into(r), without(r, n))), False) for n in CH_SCANNERS],
     ("negative: complete with a scanner named as errored", broken(lambda r: (partial_into(r), complete_into(r),
         r["scores"]["code_hardener"].update(errored_scanners=["x"]))), False),
     ("negative: ran with no counts", broken(lambda r: (partial_into(r), complete_into(r),
         r["scores"]["code_hardener"].update(high=None))), False),
     ("negative: ran with no scanners", broken(lambda r: (partial_into(r), complete_into(r),
         r["scores"]["code_hardener"].update(scanners={}))), False),
-    ("negative: ran with only an errored scanner", broken(lambda r: (partial_into(r), only_bandit(r))), False),
+    ("negative: ran with only an errored scanner", broken(lambda r: (partial_into(r), skip(r, "gitleaks"))), False),
     ("negative: an errored scanner named twice", broken(lambda r: (partial_into(r), r["scores"]["code_hardener"].update(errored_scanners=["bandit"] * 2))), False),
     ("negative: errored_scanners names one that did not", broken(lambda r: r["scores"]["code_hardener"].update(complete=False, errored_scanners=["bandit"])), False),
     ("negative: complete but not run", broken(lambda r: (partial_into(r), complete_into(r),
@@ -129,8 +142,10 @@ CASES = [
      broken(lambda r: (partial_into(r), complete_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(
          status="skipped", reason="x"))), False),
     ("negative: a skipped scanner with some counts",
-     broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(
-         status="skipped", reason="x", high=0))), False),
+     broken(lambda r: (partial_into(r), complete_into(r), skip(r, "bandit", high=0))), False),
+    ("negative: a success with a reason it failed", broken(lambda r: (partial_into(r), complete_into(r),
+        r["scores"]["code_hardener"]["scanners"]["bandit"].update(reason="Traceback"))), False),
+    ("negative: a model named twice", with_agent(models=["m", "m"]), False),
     ("negative: a token total with no breakdown", counted(by_agent=None, by_phase=None), False),
     ("negative: per-phase tokens missing",
      broken(lambda r: r["tokens"].pop("by_phase")), False),

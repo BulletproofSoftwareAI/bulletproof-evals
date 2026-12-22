@@ -26,10 +26,6 @@ from w310 import (CH_SCANNERS, NUCLEI_IMAGE, NUCLEI_VERSION, ZAP_IMAGE, ZAP_VERS
 CH_API = os.environ.get("W310_CH_API", "http://localhost:7002/api/v1")
 # The Code Hardener account every call uses (its dev-mode X-User-Id), set by the operator.
 CH_USER = os.environ.get("W310_CH_USER", "")
-# Source-side scanners only (ZAP and Nuclei run separately against the live app), the
-# same list for every build: secrets, SAST, SCA and IaC.
-# grype is left out: on this platform it "printed no report for the filesystem scan" (an
-# errored core scanner, seen on the reference build); trivy covers dependency CVEs.
 CH_PROFILE = "security"
 # The host directory Code Hardener's scanner sees read-only as /host-code/bulletproof/_scan.
 CH_SCAN_ROOT = Path(os.environ.get("W310_CH_SCAN_ROOT",
@@ -107,16 +103,16 @@ def ch_findings(scan_id: str) -> tuple[list, str | None]:
         except RuntimeError as exc:
             return findings, f"page {page}: {exc}"
         res = res if isinstance(res, dict) else {}
-        batch, meta = res.get("data"), res.get("meta") or {}
+        batch, meta = res.get("data"), {} if res.get("meta") is None else res["meta"]
         if isinstance(batch, dict):
             batch = batch.get("findings")
         if not isinstance(batch, list) or not isinstance(meta, dict):
             return findings, f"page {page}: no list of findings in the answer"
-        said = meta.get("totalPages") or meta.get("pages")
+        said = meta.get("pages") if meta.get("totalPages") is None else meta["totalPages"]
         if page > 1 and said != pages:
             return findings, f"page {page} says there are {str(said)[:40]!r} pages, not {pages!r}"
         pages = said
-        if pages is not None and (type(pages) is not int or pages < 0):
+        if pages is not None and (type(pages) is not int or pages < bool(batch)):
             return findings, f"page {page}: the number of pages is {str(pages)[:40]!r}"
         ids = {f["id"] for f in batch if isinstance(f, dict) and isinstance(f.get("id"), str)}
         if ids & seen or page > CH_MAX_PAGES or (batch and not ids and page > 1):
@@ -126,7 +122,7 @@ def ch_findings(scan_id: str) -> tuple[list, str | None]:
         if not batch and pages and pages > 1:
             return findings, f"page {page} of {pages} is empty"
         # With no page count, a full page may have another after it.
-        if page >= (pages or 1) and (pages or len(batch) < CH_PAGE):
+        if page >= (pages or 1) and (pages is not None or len(batch) < CH_PAGE):
             return findings, None
         page += 1
 

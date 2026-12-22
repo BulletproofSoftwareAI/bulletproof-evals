@@ -162,7 +162,10 @@ def count_tokens(transcripts: Path) -> tuple[dict, list[str]]:
     """The token count, or null counts and the reason: the rest of a run's record is saved
     whether or not its transcripts can be counted."""
     try:
-        return token_counter.count(transcripts), []
+        counted = token_counter.count(transcripts)
+        if not counted["replies"]:
+            raise RuntimeError("no assistant replies in them")
+        return counted, []
     except (OSError, RuntimeError) as exc:
         return ({**dict.fromkeys((*token_counter.FIELDS, "total")), "replies": 0, "files": 0},
                 [token_counter.scrubbed(f"the transcripts could not be counted: {exc}")])
@@ -261,8 +264,6 @@ def main() -> int:
     result = token_counter.stream_result(stream)
     counted, problems = count_tokens(out / "transcripts")
     cross = model_usage_check(counted, result) if not problems else {"total_ratio": None}
-    if not problems and counted["replies"] == 0:
-        problems.append("no assistant replies in the transcripts: token count impossible")
     ratio = cross["total_ratio"]
     if ratio is None or not 0.9 <= ratio <= 1.1:
         problems.append(f"transcript token total is {ratio} x the stream's modelUsage total "

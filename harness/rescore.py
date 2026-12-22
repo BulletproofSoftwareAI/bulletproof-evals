@@ -56,10 +56,10 @@ def format_problems(record: dict) -> list[str]:
     if not problems:
         ch = record["scores"]["code_hardener"]
         errored = sorted(n for n, s in ch["scanners"].items() if s["status"] == "errored")
-        asked = [s["status"] for s in ch["scanners"].values() if s["requested"]]
+        asked = {n for n, s in ch["scanners"].items() if s["requested"]}
         if ch["ran"]:
-            if not asked:
-                problems.append("ran is true, but no scanner was requested")
+            if asked != set(scoring.CH_SCANNERS):
+                problems.append(f"ran is true, but the scanners requested were {sorted(asked)}")
             problems += [f"ran is true, but {n} was skipped: {s['reason']}" for n, s in ch["scanners"].items()
                          if s["requested"] and s["status"] == "skipped"
                          and not set(s["reason"].split(", ")) <= scoring.CH_ALLOWED_SKIPS]
@@ -83,16 +83,16 @@ def token_evidence(run_dir: Path) -> tuple[list[tuple[str, dict]], str | None]:
     then what was counted from them when the run was built and scored. Then why the
     transcripts could not be counted, if they are there and could not."""
     logs, again, unread = run_dir / "transcripts", {}, None
-    if logs.is_dir():
+    if logs.is_symlink() or logs.exists():  # a link, or no directory, is refused by the count
         try:
             again = token_counter.count(logs)
         except (OSError, RuntimeError) as exc:
-            unread = str(exc)
+            unread = token_counter.scrubbed(str(exc))
     found = [("the transcripts", again),
              ("build.json", _json(run_dir / "build.json").get("tokens") or {}),
              ("scans/tokens.json", _json(run_dir / "scans/tokens.json"))]
     return [(name, count) for name, count in found
-            if count.get("replies") or count.get("total") is not None], unread
+            if count.get("replies") or count.get("total")], unread
 
 
 def split_evidence(evidence: list[tuple[str, dict]]) -> dict | None:
@@ -133,10 +133,10 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     # saved output must still give the record's own scores, by the rule the record was made with.
     then = dict(again)
     raw = run_dir / "scans/code-hardener.json"
-    if record["schema_version"] == "1.0" and raw.exists():
-        then["code_hardener"] = scoring.ch_counts_1_0(raw)
-    changed = [line for name, old in record["scores"].items() for line in diff(
-        old, {k: v for k, v in then[name].items() if k in old or record["schema_version"] != "1.0"}, name)]
+    if record["schema_version"] == "1.0":
+        then["code_hardener"] = (scoring.ch_counts_1_0(raw) if raw.exists() else
+                                 {k: again["code_hardener"][k] for k in scoring._empty(False, None, None)})
+    changed = diff(record["scores"], then)
     lost = [name for name, s in record["scores"].items() if s.get("ran") and not again[name].get("ran")]
     if lost:
         changed.append(f"could not be recomputed: {', '.join(lost)}")
@@ -147,7 +147,7 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     if toks.get("total") is not None:
         evidence, unread = token_evidence(run_dir)
         if unread:
-            raise RuntimeError(f"the transcripts cannot be counted: {token_counter.scrubbed(unread)}")
+            raise RuntimeError(f"the transcripts cannot be counted: {unread}")
         if record["schema_version"] == "1.0" and (not evidence or set(parts) & set(toks)):
             raise RuntimeError("a 1.0 record has no breakdown of its own, and needs a saved count to get one")
         full = token_counter.with_breakdown(split_evidence(evidence) or toks, run_dir / "transcripts")

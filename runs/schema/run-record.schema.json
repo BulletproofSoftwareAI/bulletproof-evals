@@ -91,7 +91,7 @@
               "description": { "type": ["string", "null"], "description": "The dispatch description the main session gave" },
               "phase": { "type": ["string", "null"], "pattern": "^([0-9]{1,3}(\\.[0-9]{1,2})?|unmarked)$", "description": "A phase number, or unmarked; null for the main session, which spans phases" },
               "phase_source": { "enum": ["description", "time"], "description": "description: the dispatch named the phase; time: the phase in force when the agent started" },
-              "models": { "type": "array", "items": { "type": "string" } },
+              "models": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
               "replies": { "type": "integer", "minimum": 0 },
               "max_context": { "type": "integer", "minimum": 0, "description": "Largest input of one reply, cached or not" },
               "input": { "type": "integer", "minimum": 0 },
@@ -235,7 +235,7 @@
         },
         {
           "if": { "properties": { "ran": { "const": true } } },
-          "then": { "properties": { "scanners": { "minProperties": 1, "additionalProperties": { "not": { "properties": { "requested": { "const": true }, "status": { "const": "missing" } } } } } } }
+          "then": { "properties": { "scanners": { "required": ["gitleaks", "trivy", "opengrep", "bandit", "eslint-security", "checkov"], "properties": { "gitleaks": { "properties": { "requested": { "const": true }, "status": { "not": { "const": "missing" } } } }, "trivy": { "properties": { "requested": { "const": true }, "status": { "not": { "const": "missing" } } } }, "opengrep": { "properties": { "requested": { "const": true }, "status": { "not": { "const": "missing" } } } }, "bandit": { "properties": { "requested": { "const": true }, "status": { "not": { "const": "missing" } } } }, "eslint-security": { "properties": { "requested": { "const": true }, "status": { "not": { "const": "missing" } } } }, "checkov": { "properties": { "requested": { "const": true }, "status": { "not": { "const": "missing" } } } } }, "additionalProperties": { "not": { "properties": { "requested": { "const": true }, "status": { "const": "missing" } } } } } } }
         },
         {
           "if": { "properties": { "ran": { "const": true }, "errored_scanners": { "minItems": 1 } } },
@@ -271,7 +271,7 @@
         "info": { "type": ["integer", "null"], "minimum": 0 }
       },
       "if": { "properties": { "status": { "enum": ["errored", "missing"] } } },
-      "else": { "if": { "properties": { "status": { "const": "success" } } }, "then": { "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } },
+      "else": { "if": { "properties": { "status": { "const": "success" } } }, "then": { "properties": { "reason": { "type": "null" }, "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } },
         "else": { "properties": { "reason": { "type": "string", "minLength": 1 } }, "anyOf": [{ "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } }, "not": { "properties": { "critical": { "const": 0 }, "high": { "const": 0 }, "medium": { "const": 0 }, "low": { "const": 0 }, "info": { "const": 0 } } } }, { "properties": { "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }] } },
       "then": { "properties": { "reason": { "type": "string", "minLength": 1 }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
     }
