@@ -35,7 +35,8 @@ decision, 2026-12-21; the same rule for both arms). In the record,
   build has an OpenAPI file). Its findings are in the totals, as they always were.
 
 `ran` stays `false`, with no totals, if the scan did not complete, a scanner errored and
-no requested one succeeded, the platform's skip list is unreadable, or a requested scanner
+no requested one succeeded, the findings or the platform's skip list are unreadable or cut
+short, or a requested scanner
 is missing or was skipped for any reason but having no files of its kind.
 
 `complete` is also `false` if a scanner the platform added was skipped for a reason that

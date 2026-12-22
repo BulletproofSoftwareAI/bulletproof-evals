@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "harness"))
 import build  # noqa: E402
 import rescore  # noqa: E402
+import scanners  # noqa: E402
 import scoring  # noqa: E402
 import tokens  # noqa: E402
 
@@ -243,6 +244,20 @@ def hostile_case():
         (subs / "agent-d.jsonl").write_text(line(good, id="d") + "\n")
         (subs / "agent-d.meta.json").symlink_to(root / "real.json")
         got = tokens.count(root)
+        real = Path.read_bytes
+        def deny(path):
+            if path.name == "agent-a.jsonl":
+                raise PermissionError(path)
+            return real(path)
+        Path.read_bytes = deny
+        try:
+            tokens.count(root)
+            stopped = False
+        except OSError:
+            stopped = True
+        finally:
+            Path.read_bytes = real
+    check("tokens: a transcript that cannot be read stops the count", stopped)
     rows = {a["agent"]: a for a in got["by_agent"]}
     check("hostile transcripts: counted without a crash, bad values as 0",
           got["total"] == 3 * 7 and got["unparsed_lines"] == 2 and not tokens.breakdown_problems(got),
@@ -260,6 +275,7 @@ def ch_case():
             raw = Path(tmp) / "code-hardener.json"
             raw.write_text(json.dumps({
                 "tool_version": "v", "requested_scanners": list(requested), "skipped_scanners": skipped,
+                "skip_list": "all",
                 "findings": [{"scanner": s, "severity": v} for s, v in findings],
                 "scan": {"status": "completed", "scannerResults": [
                     {"scanner": k, "status": v, **({"error": "Traceback"} if v == "error" else {})}
@@ -270,7 +286,7 @@ def ch_case():
         return [block[s] for s in scoring.SEVERITIES]
     def double(statuses):
         """bandit reported twice."""
-        return scoring.ch_scanners({"requested_scanners": ["bandit"], "skipped_scanners": [],
+        return scoring.ch_scanners({"requested_scanners": ["bandit"], "skipped_scanners": [], "findings": [],
             "scan": {"scannerResults": [{"scanner": "bandit", "status": s} for s in statuses]}})["bandit"]
     nofiles = [{"scanner": "checkov", "skipReason": "no_matching_files"}]
     found = [("gitleaks", "high"), ("gitleaks", "low"), ("bandit", "medium")]
@@ -358,9 +374,55 @@ def ch_case():
           and broke["ran"] and not broke["complete"])
     check("ch: an error stands against a second result for the same scanner",
           double(["error", "success"])["status"] == double(["success", "error"])["status"] == "errored")
-    check("ch: a scan that did not complete does not count", not scoring.ch_ran(
-        {"scan": {"status": "failed"}, "requested_scanners": ["bandit"], "skipped_scanners": []},
-        {"bandit": {"requested": True, "status": "success"}}))
+    def raw_counts(**change):
+        """A complete scan of bandit and gitleaks, with top-level keys changed."""
+        ok = [{"scanner": n, "status": "success"} for n in ("bandit", "gitleaks")]
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "ch.json"
+            raw.write_text(json.dumps({"requested_scanners": ["bandit", "gitleaks"], "skipped_scanners": [],
+                "skip_list": "all", "findings": [], "scan": {"status": "completed", "scannerResults": ok},
+                **change}))
+            return scoring.ch_counts(raw)
+    good = {"scanner": "gitleaks", "status": "success"}
+    vacuous = {"scanner": "bandit", "status": "skipped", "skipReason": "vacuous_success"}
+    clean = {"scanner": "bandit", "status": "success"}
+    def scan(*rows):
+        return {"status": "completed", "scannerResults": [good, *rows]}
+    check("ch: a complete scan counts", raw_counts()["ran"] and raw_counts()["complete"])
+    check("ch: a scan that did not complete does not count",
+          not raw_counts(scan={**scan(clean), "status": "failed"})["ran"])
+    check("ch: no evidence of running is an error in any order, and from the skip list alone",
+          all(raw_counts(scan=scan(*rows))["errored_scanners"] == ["bandit"]
+              for rows in ((vacuous, clean), (clean, vacuous)))
+          and raw_counts(skipped_scanners=[{"scanner": "spectral", "skipReason": "vacuous_success"}])
+          ["errored_scanners"] == ["spectral"])
+    check("ch: a skip with no reason is not excused by a second one with a reason", not raw_counts(
+        scan=scan({"scanner": "bandit", "status": "skipped"}), skipped_scanners=[
+            {"scanner": "bandit", "skipReason": r} for r in (None, "no_matching_files")])["ran"])
+    check("ch: an error does not hide another reason not to count", not raw_counts(
+        scan=scan({"scanner": "bandit", "status": "error"}),
+        skipped_scanners=[{"scanner": "bandit", "skipReason": "timeout"}])["ran"])
+    check("ch: unreadable or lost findings give no counts", all(
+        not got["ran"] and got["scanners"]["bandit"]["high"] is None
+        for got in (raw_counts(findings=[None]), raw_counts(findings=None), raw_counts(findings_error="page 2"))))
+    check("ch: a scan saved without the whole skip list counts, but is not called complete",
+          raw_counts(skip_list=None)["ran"] and not raw_counts(skip_list=None)["complete"])
+
+
+def collect_case():
+    """The collector says so when it did not get every finding."""
+    def pages(*answers):
+        left, real = list(answers), scanners._ch
+        scanners._ch = lambda *_a: left.pop(0)
+        try:
+            return scanners.ch_findings("s")
+        finally:
+            scanners._ch = real
+    two = {"meta": {"totalPages": 2}}
+    check("collector: every page is read", pages({"data": [1], **two}, {"data": [2], **two}) == ([1, 2], None))
+    check("collector: a page with no list, or an empty page before the last, is reported",
+          pages({"data": None})[1] and pages({"data": [1], **two}, {"data": None})[1]
+          and pages({"data": [], **two})[1])
 
 
 def build_case():
@@ -437,6 +499,10 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     def run(total, *flags):
         rec = json.loads(rec_path.read_text())
         rec["schema_version"] = "1.0"
+        ch = rec["scores"]["code_hardener"]  # under the old rule one crash meant no counts
+        rec["scores"]["code_hardener"] = {
+            **{k: ch[k] for k in ch if k not in ("complete", "errored_scanners", "scanners")},
+            "ran": False, **dict.fromkeys(scoring.SEVERITIES)}
         rec["tokens"] = {**{k: old[k] for k in old if k != "replies"}, "total": total, "source": "s"}
         (run_dir / "build.json").write_text(json.dumps({"tokens": {**old, "total": total}}))
         rec_path.write_text(json.dumps(rec))
@@ -475,6 +541,9 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
                          capture_output=True, text=True)
     check("rescore: null tokens beside a measured build are a difference", res.returncode == 1
           and "the run was measured" in res.stdout, f"exit {res.returncode}")
+    del rec["tokens"]["by_agent"], rec["tokens"]["by_phase"]
+    check("rescore: null tokens without the breakdown keys are reported",
+          len(rescore.token_problems(rec, run_dir / "nowhere")[0]) == 2)
     check("rescore: a missing count is a difference from null",
           rescore.diff({"high": None}, {}) != [] and rescore.diff({"high": None}, {"high": None}) == [])
     err = run_dir / "scans/hidden-tests.attempt-1.host-check-after.txt"
@@ -494,6 +563,12 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     res, rec = run(10, "--write")
     check("rescore --write: refused when raw output is missing", res.returncode == 1
           and "is missing" in res.stdout and rec["schema_version"] == "1.0", f"exit {res.returncode}")
+    cut = json.loads(kept)
+    cut["site"] = []
+    zap.write_text(json.dumps(cut))
+    res, rec = run(10, "--write")
+    check("rescore --write: refused when saved output was cut short", res.returncode == 1
+          and "another score" in res.stdout and rec["schema_version"] == "1.0", f"exit {res.returncode}")
     zap.write_bytes(kept)
     run(10, "--write")
     res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
@@ -513,12 +588,14 @@ def rescore_case(hidden: Path):
         shutil.copytree(runs, copy)
         rec_path = copy / "prd-a/plain/run-1/record.json"
         rec = json.loads(rec_path.read_text())
+        untouched = rec_path.read_text()
         rec["scores"]["zap"]["high"] += 1
         rec_path.write_text(json.dumps(rec))
         res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(copy)],
                              capture_output=True, text=True)
         check("rescore: a changed score is a difference", res.returncode == 1 and "DIFF" in res.stdout,
               f"exit {res.returncode}")
+        rec_path.write_text(untouched)
         write_case(hidden, copy, rec_path)
         bad = Path(tmp) / "hidden"
         shutil.copytree(hidden, bad)
@@ -546,6 +623,7 @@ def main() -> int:
     scanners_case()
     unscored_case(hidden)
     ch_case()
+    collect_case()
     build_case()
     arms_case()
     sealed_case(hidden)

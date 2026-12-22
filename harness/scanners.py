@@ -91,6 +91,30 @@ def stage_source(src: Path, name: str) -> Path:
     return dest
 
 
+def ch_findings(scan_id: str) -> tuple[list, str | None]:
+    """Every finding of a scan, and what went wrong if a page could not be read: scoring
+    then gives no counts, since the findings kept are not all of them."""
+    findings, page = [], 1
+    while True:
+        try:
+            res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit=500&page={page}")
+        except RuntimeError as exc:
+            return findings, f"page {page}: {exc}"
+        batch = res.get("data")
+        if isinstance(batch, dict):
+            batch = batch.get("findings")
+        if not isinstance(batch, list):
+            return findings, f"page {page}: no list of findings in the answer"
+        findings.extend(batch)
+        meta = res.get("meta") or {}
+        pages = meta.get("totalPages") or meta.get("pages") or 1
+        if page >= pages:
+            return findings, None
+        if not batch:
+            return findings, f"page {page} of {pages} is empty"
+        page += 1
+
+
 def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
     """Scan src with Code Hardener; save scans/code-hardener.json; return the raw dict."""
     stage_source(src, name)
@@ -110,18 +134,7 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
         if status.get("status") in ("completed", "failed", "cancelled"):
             break
         time.sleep(10)
-    findings, page = [], 1
-    while True:
-        res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit=500&page={page}")
-        batch = res.get("data") or []
-        if isinstance(batch, dict):
-            batch = batch.get("findings") or []
-        findings.extend(batch)
-        meta = res.get("meta") or {}
-        pages = meta.get("totalPages") or meta.get("pages") or 1
-        if page >= pages or not batch:
-            break
-        page += 1
+    findings, lost = ch_findings(scan_id)
     try:
         listed = (_ch("GET", f"/scans/{scan_id}/dispositions").get("data") or {}).get("skippedScanners")
         # Kept whole: scoring reads the reasons of scanners the platform added too. Not a list
@@ -132,8 +145,8 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
         skipped = f"dispositions unavailable: {exc}"
     raw = {"tool_version": ch_version(), "project_id": project["id"], "scan_id": scan_id,
            "repository_url": url, "requested_scanners": CH_SCANNERS, "profile": CH_PROFILE,
-           "scan": status, "skipped_scanners": skipped,
-           "findings": findings}
+           "scan": status, "skipped_scanners": skipped, "skip_list": "all",
+           "findings": findings, "findings_error": lost}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(raw, indent=1, sort_keys=True) + "\n")
     return raw

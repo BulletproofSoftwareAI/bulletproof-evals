@@ -232,7 +232,7 @@
         },
         {
           "if": { "properties": { "complete": { "const": true } } },
-          "then": { "properties": { "errored_scanners": { "maxItems": 0 } } }
+          "then": { "properties": { "errored_scanners": { "maxItems": 0 }, "scanners": { "additionalProperties": { "properties": { "status": { "not": { "const": "missing" } } } } } } }
         },
         {
           "if": { "properties": { "errored_scanners": { "maxItems": 0 } } },
@@ -256,7 +256,8 @@
         "info": { "type": ["integer", "null"], "minimum": 0 }
       },
       "if": { "properties": { "status": { "enum": ["errored", "missing"] } } },
-      "else": { "if": { "properties": { "status": { "const": "success" } } }, "then": { "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } } },
+      "else": { "if": { "properties": { "status": { "const": "success" } } }, "then": { "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } },
+        "else": { "properties": { "reason": { "type": "string", "minLength": 1 } }, "anyOf": [{ "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } }, { "properties": { "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }] } },
       "then": { "properties": { "reason": { "type": "string", "minLength": 1 }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
     }
   }

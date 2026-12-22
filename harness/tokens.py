@@ -143,7 +143,8 @@ def _session(path: Path, root: Path) -> str:
     """The main session a transcript belongs to: its own, or the one a subagent ran under
     (<session>/subagents/...)."""
     parts = path.relative_to(root).parts
-    return parts[parts.index("subagents") - 1] if "subagents" in parts else path.stem
+    at = parts.index("subagents") if "subagents" in parts else None
+    return path.stem if at is None else parts[at - 1] if at else ""
 
 
 def _phase_at(timeline: list[tuple[datetime, str]], when: datetime | None) -> str:
@@ -151,11 +152,15 @@ def _phase_at(timeline: list[tuple[datetime, str]], when: datetime | None) -> st
     return timeline[at - 1][1] if at else UNMARKED
 
 
+def _stop(error: OSError):
+    raise error
+
+
 def count(transcripts: Path) -> dict:
     # key -> (usage, model, file, timestamp)
     replies: dict[str, tuple[dict, str, Path, datetime | None]] = {}
     # Never follow a link the builder may have planted in its transcripts directory.
-    files = sorted(Path(d) / f for d, _dirs, names in os.walk(transcripts, followlinks=False)
+    files = sorted(Path(d) / f for d, _dirs, names in os.walk(transcripts, onerror=_stop, followlinks=False)
                    for f in names if f.endswith(".jsonl")
                    and not os.path.islink(os.path.join(d, f)) and os.path.isfile(os.path.join(d, f)))
     subagents = {path for path in files if "subagents" in path.relative_to(transcripts).parts}
@@ -165,11 +170,8 @@ def count(transcripts: Path) -> dict:
     for path in files:
         timeline = timelines.setdefault(_session(path, transcripts), [])
         # Split at newlines only: a JSON string may hold U+2028 and its like as they are.
-        try:
-            text = path.read_bytes().decode(errors="replace")
-        except OSError:
-            bad += 1
-            continue
+        # A file that cannot be read stops the count: a total without it would look exact.
+        text = path.read_bytes().decode(errors="replace")
         for line in text.split("\n"):
             if not line.strip():
                 continue

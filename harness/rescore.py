@@ -37,7 +37,7 @@ def diff(a, b, path=""):
             else:
                 out += diff(a[key], b[key], f"{path}.{key}")
         return out
-    return [] if a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
+    return [] if type(a) is type(b) and a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
 
 
 def token_problems(record: dict, run_dir: Path) -> tuple[list[str], str]:
@@ -47,17 +47,22 @@ def token_problems(record: dict, run_dir: Path) -> tuple[list[str], str]:
     known = (json.loads(saved.read_text()).get("tokens") if saved.exists() else None) or {}
     logs = run_dir / "transcripts"
     counted = token_counter.count(logs) if logs.is_dir() else {}
+    want = {*token_counter.FIELDS, "total", "by_agent", "by_phase", "source"}
+    problems = [f"tokens.{k} is missing or not part of the format" for k in sorted(want ^ set(toks))]
     if toks.get("total") is None:
-        problems = [f"tokens.{k} is set but the total is null" for k, v in toks.items()
+        problems += [f"tokens.{k} is set but the total is null" for k, v in toks.items()
                     if k != "source" and v is not None]
         if known.get("total") is not None or counted.get("replies"):
             problems.append("the record has no token total but the run was measured")
     else:
-        problems = token_counter.breakdown_problems(toks)
-        for name, source in (("build.json", known), ("the transcripts", counted)):
-            problems += [f"tokens.{part} differs from {name}"
-                         for part in (*token_counter.FIELDS, "total", "by_agent", "by_phase")
-                         if part in source and source[part] != toks.get(part)]
+        problems += token_counter.breakdown_problems(toks)
+        totals, split = (*token_counter.FIELDS, "total"), ("by_agent", "by_phase")
+        # The transcripts settle the breakdown when they are there; build.json's was counted
+        # from them, perhaps by an earlier version of the counter.
+        for name, source, parts in (("build.json", known, totals if counted else (*totals, *split)),
+                                    ("the transcripts", counted, (*totals, *split))):
+            problems += [f"tokens.{part} differs from {name}" for part in parts
+                         if part in source and diff(source[part], toks.get(part))]
     return problems, ("recounted from the transcripts" if counted else
                       "checked against build.json" if known else "checked only to add up")
 
@@ -72,6 +77,15 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     lost = [name for name, s in record["scores"].items() if s.get("ran") and not again[name].get("ran")]
     if lost:
         raise RuntimeError(f"a score the record has could not be recomputed: {', '.join(lost)}")
+    # An upgrade adds fields and applies the Code Hardener rule for errored scanners. It never
+    # changes a count the record has: saved output that was cut short would do exactly that.
+    changed = [line for name, old in record["scores"].items()
+               if name != "code_hardener" or old.get("ran")
+               for line in diff(old, {k: again[name].get(k) for k in old
+                                      if k in again[name]}, f"{name}")
+               if not line.startswith("code_hardener.") or line.split(".")[1].split(":")[0] in scoring.SEVERITIES]
+    if changed:
+        raise RuntimeError("the saved output gives another score than the record's: " + "; ".join(changed))
     toks = record["tokens"]
     parts = {"by_agent": None, "by_phase": None}
     if toks.get("total") is not None:

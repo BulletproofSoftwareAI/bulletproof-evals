@@ -2903,6 +2903,7 @@
   "triggeredBy": "api"
  },
  "scan_id": "7068e590-0a17-4f7b-adba-cf30becfb499",
+ "skip_list": "all",
  "skipped_scanners": [
   {
    "duration": 4,

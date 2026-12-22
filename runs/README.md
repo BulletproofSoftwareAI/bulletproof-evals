@@ -27,8 +27,10 @@ Rules:
 - A record is written by the run harness and the scorers, never by the
   agent under test.
 - A value that was not measured is `null`. It is never estimated.
-- If `scores.code_hardener.complete` is `false` while `ran` is `true`, a scanner crashed:
-  its findings are not in the counts, and `errored_scanners` names it.
+- If `scores.code_hardener.complete` is `false` while `ran` is `true`, the counts are
+  partial. Either a scanner crashed (`errored_scanners` names it and its findings are not
+  in the counts), or part of the build was not read, or the saved scan cannot show that
+  all of it was (`scanners` gives the reasons there are).
 - `tokens.by_agent` and `tokens.by_phase` split the same replies two ways. Each adds up
   to `tokens.total`.
 - `completion.completed` is `false` unless the agent stopped on its own,

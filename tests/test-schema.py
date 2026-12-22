@@ -45,6 +45,12 @@ def partial(errored_counts):
     return broken(mutate)
 
 
+def missing_into(record):
+    ch = record["scores"]["code_hardener"]
+    ch.update(complete=True, errored_scanners=[])
+    ch["scanners"]["bandit"]["status"] = "missing"
+
+
 def partial_into(record):
     record["scores"] = partial(NULLS)["scores"]
 
@@ -79,6 +85,10 @@ CASES = [
     ("negative: an errored scanner with no reason",
      broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(reason=None))),
      False),
+    ("negative: complete with a scanner missing", broken(lambda r: (partial_into(r), missing_into(r))), False),
+    ("negative: a skipped scanner with no reason, or some counts",
+     broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(
+         status="skipped", reason="x", high=0))), False),
     ("negative: a token total with no breakdown", broken(lambda r: r["tokens"].update(total=10)), False),
     ("negative: per-phase tokens missing",
      broken(lambda r: r["tokens"].pop("by_phase")), False),
