@@ -24,7 +24,7 @@ Method (fixed in PLAN task 7 and used unchanged for both arms):
 
 The agent under test writes the transcripts, so nothing in them is trusted: a line that
 does not parse is counted in unparsed_lines, and a token count that is not a non-negative
-integer counts as 0.
+integer, or is over MAX_COUNT, counts as 0.
 
 The stream-json `result` event's modelUsage is reported beside it as a cross-check;
 it is not the source.
@@ -50,12 +50,14 @@ FIELDS = {
 
 
 UNMARKED = "unmarked"
-_N = r"(\d{1,3}(?:\.\d{1,2})?)(?![\d])"
+_N = r"([0-9]{1,3}(?:\.[0-9]{1,2})?)(?![0-9])"
+MAX_COUNT = 10**12  # no reply has this many tokens: a larger number is not a count
 # {"current_phase": {..."number": N, or current_phase.number = N, ['current_phase']['number'] = N
 STATE_PHASE = re.compile(
     r"""current_phase\W{0,8}[:=]\s*\{[^{}]{0,300}?\bnumber\W{1,6}""" + _N
     + r"""|current_phase\W{1,8}number\W{0,4}(?<![=!<>])=(?!=)\s*\W?""" + _N)
-STATE_EDIT = re.compile(r"""["']number["']\s*:\s*["']?""" + _N)  # an Edit of the state file
+# An Edit of the state file that starts at the number itself, naming no key it belongs to.
+STATE_EDIT = re.compile(r"""\s*["']number["']\s*:\s*["']?""" + _N)
 NAMED_PHASE = re.compile(r"\bphase\s*" + _N, re.I)
 
 
@@ -68,11 +70,13 @@ def _load(text: str):
 
 
 def _amount(value) -> int:
-    return value if type(value) is int and value >= 0 else 0
+    return value if type(value) is int and 0 <= value <= MAX_COUNT else 0
 
 
-def _markers(entry: dict) -> list[str]:
-    """Phase numbers a main-session reply sets: state writes and subagent dispatches."""
+def _markers(entry: dict, phase: str = UNMARKED) -> list[str]:
+    """Phase numbers a main-session reply sets: state writes and subagent dispatches. An
+    Edit of a bare `"number": N` could belong to another key (current_step), so it counts
+    only if it replaces the phase now in force."""
     found = []
     content = (entry.get("message") or {}).get("content")
     for block in content if isinstance(content, list) else []:
@@ -87,7 +91,8 @@ def _markers(entry: dict) -> list[str]:
             text = "\n".join(str(given.get(k) or "") for k in ("command", "content", "new_string"))
             hits = [a or b for a, b in STATE_PHASE.findall(text)]
             if not hits and str(given.get("file_path") or "").endswith("conductor-state.json"):
-                hits = STATE_EDIT.findall(str(given.get("new_string") or ""))
+                old, new = (STATE_EDIT.match(str(given.get(k) or "")) for k in ("old_string", "new_string"))
+                hits = [new[1]] if old and new and old[1] == phase else []
             found += hits[-1:]
     return found
 
@@ -146,7 +151,8 @@ def count(transcripts: Path) -> dict:
             if not isinstance(message, dict):
                 continue
             if when and "subagents" not in path.parts:
-                timeline += [(when, number) for number in _markers(entry)]
+                timeline += [(when, number) for number in
+                             _markers(entry, timeline[-1][1] if timeline else UNMARKED)]
             usage = message.get("usage")
             if not isinstance(usage, dict):
                 continue

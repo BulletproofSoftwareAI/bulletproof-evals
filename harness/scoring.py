@@ -142,6 +142,8 @@ def nuclei_counts(raw: Path, version: str) -> dict:
 CH_ALLOWED_SKIPS = {"no_matching_files"}
 # Skip reasons of the platform's scanners this configuration never asked for.
 CH_NOT_ASKED = {"not_in_profile", "llm_not_opted_in"}
+# Skips of a scanner the platform added that say part of the build was not looked at.
+CH_PARTIAL_SKIPS = {"file_inventory_truncated", "unreadable_api_spec"}
 
 
 def ch_scanners(data: dict) -> dict:
@@ -208,16 +210,17 @@ def ch_ran(data: dict, scanners: dict) -> bool:
 def ch_counts(raw: Path) -> dict:
     """Code Hardener findings by severity, every finding status included: the sum over the
     scanners that ran. `errored_scanners` names those that crashed, and `complete` is true
-    only if the scan counts and none did, so a partial total never looks like a full one."""
+    only if the scan counts, none did and nothing was left unread, so a partial total never looks like a full one."""
     data = json.loads(raw.read_text())
     scanners = ch_scanners(data)
     ran = ch_ran(data, scanners)
     errored = sorted(n for n, s in scanners.items() if s["status"] == "errored")
+    unread = any(s["status"] == "skipped" and s["reason"] in CH_PARTIAL_SKIPS for s in scanners.values())
     out = _empty(ran, data.get("tool_version"), f"scans/{raw.name}")
     if ran:
         for sev in SEVERITIES:
             out[sev] = sum(s[sev] or 0 for s in scanners.values())
-    return {**out, "complete": ran and not errored, "errored_scanners": errored,
+    return {**out, "complete": ran and not errored and not unread, "errored_scanners": errored,
             "scanners": scanners}
 
 

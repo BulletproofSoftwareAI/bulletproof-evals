@@ -166,6 +166,8 @@ def breakdown_case():
     check("breakdown: each agent named with its phase and tokens",
           agents == {"s1": (None, "time", 79), "agent-x": ("3", "description", 32),
                      "agent-y": ("1", "time", 32)}, json.dumps(agents))
+    check("breakdown: max_context is the largest input, without output",
+          {a["max_context"] for a in got["by_agent"]} == {16})
     bad = json.loads(json.dumps(got))
     bad["by_phase"][0]["output"] += 1
     check("breakdown: a part that does not add up, or is missing, is reported",
@@ -177,13 +179,18 @@ def breakdown_case():
 def marker_case():
     """Every way a phase number is written is read; a comparison or a number too long is not."""
     def phase(name, **given):
-        return tokens._markers({"message": {"content": [{"type": "tool_use", "name": name, "input": given}]}})
+        return tokens._markers({"message": {"content": [
+            {"type": "tool_use", "name": name, "input": given}]}}, "2")
     state = "/work/conductor-state.json"
     forms = [("Write", {"content": '{"current_phase": {\n "name": "x", "number": "2.5"}}'}, ["2.5"]),
              ("Bash", {"command": "s['current_phase']={\"number\":1}; s['current_phase']['number'] = 3"}, ["3"]),
              ("Bash", {"command": "jq '.current_phase.number = 4' f"}, ["4"]),
-             ("Edit", {"file_path": state, "new_string": '"number": 3,\n "name"'}, ["3"]),
-             ("Edit", {"file_path": "/work/app.py", "new_string": '"number": 3'}, []),
+             ("Edit", {"file_path": state, "old_string": '"number": 2,', "new_string": '"number": 3,\n "name"'}, ["3"]),
+             ("Edit", {"file_path": state, "old_string": '"number": 6,', "new_string": '"number": 7,'}, []),
+             ("Edit", {"file_path": state, "old_string": '"current_step": {"number": 2',
+                       "new_string": '"current_step": {"number": 7'}, []),
+             ("Edit", {"file_path": "/work/app.py", "old_string": '"number": 2', "new_string": '"number": 3'}, []),
+             ("Bash", {"command": "s['current_phase']={'number': \u0663}"}, []),
              ("Bash", {"command": "if s['current_phase']['number'] == 3: pass"}, []),
              ("Agent", {"description": "Phase 3.5 critic"}, ["3.5"]),
              ("Agent", {"description": "Phase " + "1" * 5000}, [])]
@@ -203,6 +210,7 @@ def hostile_case():
         subs.mkdir(parents=True)
         (root / "s.jsonl").write_text("\n".join([
             line(good), line({"output_tokens": -50}, id="n"), line({"output_tokens": "abc"}, id="o"),
+            line({"output_tokens": 10**400}, id="big"),
             line(good, id=["list"]), line(good, id="p", model=["list"]),
             json.dumps({"type": "assistant", "message": "text"}), "[" * 200_000, "9" * 5000,
             '{"type":"assistant","message":{"id":"q","usage":{"output_tokens":Infinity}}}']) + "\n")
@@ -211,13 +219,17 @@ def hostile_case():
             (subs / f"{name}.jsonl").write_text(line(good, id=name) + "\n")
             (subs / f"{name}.meta.json").write_text(meta)
         (subs / "agent-link.jsonl").symlink_to(subs / "agent-a.jsonl")
+        (root / "real.json").write_text(json.dumps({"agentType": "linked"}))
+        (subs / "agent-d.jsonl").write_text(line(good, id="d") + "\n")
+        (subs / "agent-d.meta.json").symlink_to(root / "real.json")
         got = tokens.count(root)
     rows = {a["agent"]: a for a in got["by_agent"]}
     check("hostile transcripts: counted without a crash, bad values as 0",
-          got["total"] == 3 * 5 and got["unparsed_lines"] == 2 and not tokens.breakdown_problems(got),
+          got["total"] == 3 * 6 and got["unparsed_lines"] == 2 and not tokens.breakdown_problems(got),
           f"{got['total']}, {got['unparsed_lines']} unparsed")
     check("hostile transcripts: a subagent cannot pose as the main session, links are not followed",
-          rows["agent-c"]["type"] != "main" and rows["agent-c"]["phase"] == "12" and "agent-link" not in rows)
+          rows["agent-c"]["type"] != "main" and rows["agent-c"]["phase"] == "12" and "agent-link" not in rows
+          and rows["agent-d"]["type"] == "unknown")
 
 
 def ch_case():
@@ -271,6 +283,9 @@ def ch_case():
     check("ch: an added scanner that was skipped is listed, and its findings still count",
           skip["scanners"]["spectral"]["high"] is None and skip["scanners"]["schemathesis"]["high"] == 1
           and skip["high"] == 2)
+    cut = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "file-inventory": "skipped"},
+              nofiles + [{"scanner": "file-inventory", "skipReason": "file_inventory_truncated"}])
+    check("ch: files left unread means not complete", cut["ran"] and not cut["complete"])
     broke = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "spectral": "error"}, nofiles)
     check("ch: an added scanner that errored is named", broke["errored_scanners"] == ["spectral"]
           and broke["ran"] and not broke["complete"])
@@ -374,6 +389,23 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
           res.returncode == 0 and rec["schema_version"] == "1.1" and rec["tokens"]["total"] == 10
           and rec["tokens"]["by_agent"][0]["total"] == 10 and ch["ran"]
           and ch["errored_scanners"] == ["bandit"], f"exit {res.returncode}: {res.stderr[-200:]}")
+    rec["tokens"]["by_agent"][0]["agent"] = "INVENTED"
+    rec_path.write_text(json.dumps(rec))
+    res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
+                         capture_output=True, text=True)
+    check("rescore: an invented breakdown differs from the transcripts",
+          res.returncode == 1 and "by_agent differs" in res.stdout, f"exit {res.returncode}")
+    err = run_dir / "scans/hidden-tests.attempt-1.host-check-after.txt"
+    log = run_dir / "scans/hidden-tests.attempt-1.stderr.txt"
+    held = log.read_text(), (run_dir / "scans/hidden-tests.attempt-1.stdout.jsonl").read_text()
+    log.write_text("")
+    (run_dir / "scans/hidden-tests.attempt-1.stdout.jsonl").write_text("")
+    res, rec = run(10, "--write")
+    check("rescore --write: refused when a score would be lost", res.returncode == 1
+          and "could not be recomputed" in res.stdout and rec["schema_version"] == "1.0" and err.exists(),
+          f"exit {res.returncode}")
+    log.write_text(held[0])
+    (run_dir / "scans/hidden-tests.attempt-1.stdout.jsonl").write_text(held[1])
     zap = run_dir / "scans/zap.json"
     kept = zap.read_bytes()
     zap.unlink()

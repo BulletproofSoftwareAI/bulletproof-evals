@@ -207,7 +207,7 @@
       "required": ["ran", "complete", "errored_scanners", "scanners", "tool_version", "critical", "high", "medium", "low", "info", "raw_output_path"],
       "properties": {
         "ran": { "type": "boolean", "description": "false if the scan did not complete, a requested scanner is unaccounted for, or every scanner errored; counts stay null" },
-        "complete": { "type": "boolean", "description": "true only if ran is true and no scanner errored. When false with ran true, the counts leave out errored_scanners and are not a full result" },
+        "complete": { "type": "boolean", "description": "true only if ran is true, no scanner errored and none reported part of the build as unread. When false with ran true, the counts leave out errored_scanners and are not a full result" },
         "errored_scanners": { "type": "array", "items": { "type": "string" } },
         "scanners": {
           "type": "object",

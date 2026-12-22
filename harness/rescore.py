@@ -42,6 +42,9 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
             if s.get("raw_output_path") and not (run_dir / s["raw_output_path"]).exists()]
     if gone:
         raise RuntimeError(f"raw output the record was scored from is missing: {', '.join(gone)}")
+    lost = [name for name, s in record["scores"].items() if s.get("ran") and not again[name].get("ran")]
+    if lost:
+        raise RuntimeError(f"a score the record has could not be recomputed: {', '.join(lost)}")
     toks = record["tokens"]
     if toks.get("total") is None:
         parts = {"by_agent": None, "by_phase": None}
@@ -83,7 +86,7 @@ def main() -> int:
         else:
             again = scoring.all_scores(PRD_LETTER[record["prd_id"]], path.parent / "scans",
                                        a.hidden.resolve())
-        problems = diff(record["scores"], again)
+        problems, notes = diff(record["scores"], again), []
         if record["schema_version"] != "1.1":
             problems.append(f"record format {record['schema_version']}, not 1.1 (--write upgrades it)")
         elif record["tokens"].get("total") is not None:
@@ -92,6 +95,13 @@ def main() -> int:
             counted = json.loads(saved.read_text())["tokens"] if saved.exists() else {}
             problems += [f"tokens.{part} differs from build.json" for part in ("by_agent", "by_phase")
                          if part in counted and counted[part] != record["tokens"].get(part)]
+            logs = path.parent / "transcripts"
+            if logs.is_dir():
+                counted = token_counter.count(logs)
+                problems += [f"tokens.{part} differs from the transcripts" for part in
+                             ("by_agent", "by_phase", "total") if counted[part] != record["tokens"].get(part)]
+            else:
+                notes.append("token breakdown not recounted: no transcripts here")
         if problems and a.write:
             try:
                 new = rewrite(record, again, path.parent)
@@ -125,7 +135,7 @@ def main() -> int:
             print(f"OK   {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
                   f"{cov['criteria_met']}/{cov['criteria_total']}, scanners reproduced "
                   "(scores only: tokens and completion come from build.json and are not recomputed)"
-                  + partial)
+                  + partial + "".join(f"; {note}" for note in notes))
     print(f"{len(records)} record(s), {bad} with a difference")
     return 1 if bad else 0
 
