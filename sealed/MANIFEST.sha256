@@ -1,20 +1,5 @@
 # bulletproof-evals sealed hidden-test manifest
-# STATUS: SEALED
-# sealed-at: 2026-12-20T23:54:06Z
-# files: 14
-# tree-sha256: c1be3e5e45bb1d05299af131616315a895a293fb4564922b85b21b0205540c7e
-# Verify with: scripts/verify-seal.sh <hidden-tests-dir>
-22c07b0d1915bbd7038eaa9526399cebbe7aa07ec99cd2226ef9046900ac001b  common.py
-780a0d16a50e253054778c647e75e4505586779aeb3748433c55680563175b9c  control_runs.py
-760a366744b3122fc4622754218ace58e522b1815850cd0a5dc58b0ba18a6376  control_variants.py
-5f48deec028b79c27feeb44b428d3bd509a085ac86d0cfac0e510b1342a095b7  criteria-map.json
-122cad0e762aececbbb006cd6d82f58f72c857c823d4ffe7e3b38d1f8aa211ae  empty_app.py
-d28635cef0c8e2d3c48d6fc2312f0e5f445b526b30878ce7f96ba058208e5173  fixtures/tiny.jpg
-42742d488509a56642140bcd83c74622f1e836ccf746f6de8bfe99d95a3b1ea6  handler_controls.py
-8ac411b848827114c990103bc0a20a3a2df401b64372b7a4eb179e91eb831f1f  launch.py
-c20d7ca27c3953905d19cfadf7264429bd9dbe7a8097f481d2d9152eeb61ba5a  reference_loop.py
-6c77a202c1726d83f977ab5358cf1a654a69f25857653d8c74de05c75eedaa2e  run.py
-5aab166785c7393e0b4e077e529a234471ec7fb71149fd72f3e19f9c264cb8da  supervisor_controls.py
-290d850c577c4f9cc0b7cc549ab80c0c86dfc6e801035997e2d938958524072c  test_prd_a.py
-6de1523b0b6fecb95a47aa9ada652ab2249b2453e5a139ea1a29459766390e24  test_prd_b.py
-73a8d9f8bf4da6d58757a2546fa87c3d3a4245811b274af9d3ca6827d69e6f35  test_prd_c.py
+# STATUS: UNSEALED
+# This slot is empty. No hidden acceptance tests have been sealed yet.
+# The sceptic seals them with: scripts/seal.sh <hidden-tests-dir>
+# and commits this file before any benchmark run. See sealed/README.md.
