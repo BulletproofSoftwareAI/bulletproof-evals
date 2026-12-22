@@ -47,7 +47,8 @@ def agent_of(path: Path) -> str:
 
 
 def count(transcripts: Path) -> dict:
-    """All replies of the session and its subagents. A file that cannot be read whole raises BadRun."""
+    """All replies of the session and its subagents. A file that cannot be read whole raises BadRun.
+    A reply that stands in two transcripts counts once, for the first in order of file name; not seen so far."""
     replies: dict[str, tuple[dict, str, str]] = {}
     files = tree_files(transcripts, ".jsonl")
     kinds = {path: agent_of(path) for path in files}
