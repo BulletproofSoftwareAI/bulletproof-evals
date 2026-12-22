@@ -13,7 +13,8 @@ Usage: python3 tests/test-harness.py <hidden-tests-dir>
   build     the login and token-shaped strings are scrubbed; service-limit events found
   arms      the two arm files differ only in arm-specific fields
   sealed    importing the sealed launcher writes no bytecode into the hidden directory
-  rescore   scripts/rescore.sh reproduces the committed fixture record (exit 0); a changed
+  rescore   scripts/rescore.sh reproduces the committed fixture record (exit 0; with a newer
+            seal than the fixture's, only the criteria total may differ); a changed
             score is reported as a difference (exit 1); one changed byte in a hidden-test
             file stops it before anything is scored (exit 3)
 Exit 0 only if every case passes.
@@ -237,8 +238,20 @@ def rescore_case(hidden: Path):
     runs = ROOT / "tests/fixtures/rescore-runs"
     res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
                          capture_output=True, text=True)
-    check("rescore: committed fixture record reproduces", res.returncode == 0,
-          res.stdout.strip().splitlines()[-1] if res.stdout.strip() else res.stderr[-200:])
+    last = res.stdout.strip().splitlines()[-1] if res.stdout.strip() else res.stderr[-200:]
+    first_set = "c1be3e5e45bb1d05299af131616315a895a293fb4564922b85b21b0205540c7e"  # tree hash, commit 14b40ff
+    if f"# tree-sha256: {first_set}\n" in (ROOT / "sealed/MANIFEST.sha256").read_text():
+        check("rescore: committed fixture record reproduces", res.returncode == 0, last)
+    else:
+        # EXPECTED until the scoring redesign: the fixture was scored with the first hidden set,
+        # which had fewer criteria. A new fixture would publish hidden test ids while the
+        # benchmark is open. The criteria total must be the only difference; anything else fails.
+        total = len(json.loads((hidden / "criteria-map.json").read_text())["PRD-A"])
+        diffs = [line.strip() for line in res.stdout.splitlines() if " != recomputed " in line]
+        check("rescore: EXPECTED difference, the fixture is from the replaced seal (criteria total only)",
+              res.returncode == 1
+              and diffs == [f".requirement_coverage.criteria_total: record 19 != recomputed {total}"],
+              f"{last}; {diffs}")
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "runs"
         shutil.copytree(runs, copy)
