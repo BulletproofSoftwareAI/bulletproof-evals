@@ -73,6 +73,16 @@ def tree_files(root: Path, suffix: str) -> list[Path]:
     return sorted(found)
 
 
+def digest(root: Path) -> str:
+    """One SHA-256 over a build: the name and content of every file, and where each link points. No link is followed."""
+    total = hashlib.sha256()
+    for path in sorted(Path(folder) / n for folder, folders, names in os.walk(root) for n in folders + names):
+        if path.is_symlink() or path.is_file():
+            kind, content = ("link", os.readlink(path).encode()) if path.is_symlink() else ("file", path.read_bytes())
+            total.update(repr((str(path.relative_to(root)), kind, hashlib.sha256(content).hexdigest())).encode())
+    return total.hexdigest()
+
+
 def checksums(folder: Path, base: Path) -> dict[str, str]:
     """The SHA-256 of every file under folder: the raw answers stay on the machine, the record names them."""
     return {str(p.relative_to(base)): hashlib.sha256(p.read_bytes()).hexdigest() for p in tree_files(folder, "")}

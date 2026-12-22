@@ -153,6 +153,23 @@ def file_cases():
         check("files: a missing tree is refused", refused(lambda: rf.tree_files(root / "gone", ".jsonl"), "gone"))
 
 
+def digest_cases():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "sub").mkdir()
+        (root / "sub/a").write_text("1")
+        (root / "b").write_text("2")
+        seen = [rf.digest(root)]
+        check("digest: the same content is the same digest", rf.digest(root) == seen[0])
+        for name, change in (("changed content", lambda: (root / "b").write_text("3")), ("a new name", lambda: (root / "b").rename(root / "c")),
+                             ("a new empty file", lambda: (root / "d").write_text("")), ("a link instead of a file", lambda: ((root / "d").unlink(), (root / "d").symlink_to("nowhere"))),
+                             ("a link that points elsewhere", lambda: ((root / "d").unlink(), (root / "d").symlink_to("sub"))),
+                             ("a file with the text of the link", lambda: ((root / "d").unlink(), (root / "d").write_text("sub")))):
+            change()
+            seen.append(rf.digest(root))
+            check(f"digest: {name} is another digest", len(set(seen)) == len(seen))
+
+
 def writer_cases():
     with tempfile.TemporaryDirectory() as tmp:
         one, two = Path(tmp) / "new/record.json", Path(tmp) / "new/tokens.json"
@@ -165,7 +182,7 @@ def writer_cases():
               refused(lambda: rf.write_new({two: {}, one: {}}), "record.json") and not two.exists() and json.loads(one.read_text(encoding="utf-8"))["b"] == 1)
 
 
-for cases in (scan_cases, file_cases, writer_cases):
+for cases in (scan_cases, file_cases, digest_cases, writer_cases):
     cases()
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)
