@@ -91,6 +91,8 @@ def scan_cases():
         "an unknown severity": ("a finding is malformed", lambda r: r["findings"][0].update(severity="bad")),
         "a finding that is no object": ("a finding is malformed", lambda r: r["findings"].append(None)),
         "a dismissed finding missing": ("dismissed findings do not add up", lambda r: r["findings"].pop(1)),
+        "a finding of a scanner without a result": ("has no result of its own", lambda r: r["scan"]["scannerResults"].remove(results(r, "extra"))),
+        "a finding of a scanner that did not run": ("has no result of its own", lambda r: results(r, "extra").update(status="skipped", skipReason="not_in_profile")),
         "a scan that did not complete": ("did not complete", lambda r: r["scan"].update(status="failed")),
         "a skip list that is text": ("skipped scanners is malformed", lambda r: r.update(skipped_scanners="corrupt")),
         "an empty skip entry": ("skipped scanners is malformed", lambda r: r["skipped_scanners"].append({})),
@@ -110,12 +112,16 @@ def scan_cases():
         "a skip for another reason": ("nofiles", lambda r: (results(r, "nofiles").update(skipReason="timeout"), r["skipped_scanners"].clear())),
         "listed as skipped although it succeeded": ("one", lambda r: r["skipped_scanners"].append({"scanner": "one", "skipReason": "timeout"})),
         "success with an error object": ("one", lambda r: results(r, "one").update(error={})),
+        "0 files read, but a finding": ("one", lambda r: results(r, "one").update(filesScanned=0)),
+        "a count that is not that of its findings": ("one", lambda r: results(r, "one").update(findingsCount=2)),
         "no result at all": ("nofiles", lambda r: r["scan"]["scannerResults"].remove(results(r, "nofiles"))),
     }
     for name, (who, edit) in one.items():
         got = edited(edit)
         others = [x for n, x in got["scanners"].items() if n not in (who, "crashed")]
         check(f"scan: {name} fails that scanner only", got["scanners"][who]["state"] == "failed" and all(x["state"] != "failed" for x in others), str(got["scanners"])[:300])
+    mute = edited(lambda r: results(r, "trivy").update(evidence={}))["scanners"]["trivy"]
+    check("scan: trivy that does not say what it read has failed", mute["state"] == "failed", str(mute))
     added = edited(lambda r: results(r, "other").update(skipReason="timeout"))
     check("scan: an added scanner that timed out is named", added["added"]["other"]["state"] == "failed", str(added["added"]))
     check("scan: requested scanners must be named", refused(lambda: rf.read_scan(scan(requested_scanners=[])), "requested"))

@@ -140,8 +140,7 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
 def zap_scan(network: str, target: str, out: Path) -> dict:
     """ZAP baseline (passive) scan; saves zap.json and zap.log beside out."""
     require_w310(network)
-    for path in (out, out.with_suffix(".log")):
-        keep_earlier(path)
+    keep_earlier(out, out.with_suffix(".log"))
     work = Path(tempfile.mkdtemp(prefix="w310-zap-"))
     os.chmod(work, 0o777)
     name = "w310-zap-" + os.urandom(4).hex()
@@ -165,8 +164,7 @@ def zap_scan(network: str, target: str, out: Path) -> dict:
 def nuclei_scan(network: str, target: str, templates: Path, out: Path) -> dict:
     """Nuclei with the pinned template release, http templates only, no update checks."""
     require_w310(network)
-    for path in (out, out.with_suffix(".log")):
-        keep_earlier(path)
+    keep_earlier(out, out.with_suffix(".log"))
     work = Path(tempfile.mkdtemp(prefix="w310-nuclei-"))
     os.chmod(work, 0o777)
     name = "w310-nuclei-" + os.urandom(4).hex()

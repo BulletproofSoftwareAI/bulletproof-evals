@@ -102,13 +102,17 @@ def set_aside(scans: Path, n: int) -> None:
         path.rename(path.with_name(path.name.replace(f"attempt-{n}", f"void-{k}")))
 
 
+UNREAD = {"at_start": None, "lowest": None, "median": None, "samples": 0, "void": True}
+
+
 def saved_attempts(scans: Path) -> list:
-    """The attempts an earlier start left. The last one is void if it was interrupted before its idle reading."""
-    n = len(scoring.load_attempts(scans))
-    idle = scans / f"hidden-tests.attempt-{n}.idle.json"
-    if n and not idle.exists():
-        idle.write_text(json.dumps({"at_start": None, "lowest": None, "median": None, "samples": 0, "void": True}) + "\n")
-        set_aside(scans, n)
+    """The attempts an earlier start left. One that was interrupted has no idle reading, so it is void like any other."""
+    n = len(list(scans.glob("hidden-tests.attempt-*.stdout.jsonl")))
+    for k in (n + 1, n):
+        idle = scans / f"hidden-tests.attempt-{k}.idle.json"
+        if runfiles.read_json(idle)["void"] if idle.exists() else k == n > 0:
+            idle.write_text(json.dumps(UNREAD) + "\n")
+            set_aside(scans, k)
     return scoring.load_attempts(scans)
 
 
@@ -138,6 +142,7 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
                 sys.exit(f"host check failed before attempt {n}; nothing run (see "
                          f"hidden-tests.attempt-{n}.host-check-before.txt)")
             started = utcnow()
+            (scans / f"hidden-tests.attempt-{n}.idle.json").write_text(json.dumps(UNREAD) + "\n")  # stays if this start is killed
             try:
                 res = docker("exec", "-e", f"TMPDIR={TMPDIR}", name, "python3",
                              "/opt/w310/official.py", letter, BUILD_PATH, check=False,
@@ -146,8 +151,8 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
             except subprocess.TimeoutExpired as exc:
                 # Saved as it stands: with no summary after the started line, the sealed
                 # official_result() scores it zero (ended by the application).
-                stdout = (exc.stdout or b"").decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-                stderr = ((exc.stderr or b"").decode() if isinstance(exc.stderr, bytes)
+                stdout = (exc.stdout or b"").decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+                stderr = ((exc.stderr or b"").decode(errors="replace") if isinstance(exc.stderr, bytes)
                           else (exc.stderr or "")) + "\nw310 harness: attempt stopped after 4 h\n"
                 code = "timeout"
             (scans / f"hidden-tests.attempt-{n}.stdout.jsonl").write_text(stdout)
@@ -203,45 +208,57 @@ def start_app(name: str, letter: str) -> tuple[bool, str]:
     return False, f"GET /healthz last answered {code or 'nothing'} within 30 s; log tail: {log}"
 
 
-def scan_complete(raw: dict) -> bool:
-    return runfiles.read_scan(raw)["complete"]
-
-
 def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_ch: bool,
                  templates: Path, app_ran: bool = True) -> dict:
     """Every scanner once; one that ends with an error, or an app that ran in the hidden tests and does not
-    answer now, once more on a quieter host. A broken scanner never stops the others. `tries` tells what happened."""
+    answer now, once more on a quieter host. A broken scanner never stops the others. `tries` names every try and is
+    saved at once, so a later start goes on where this one stopped and gives nothing a third try."""
     scans.mkdir(parents=True, exist_ok=True)
-    meta = {"zap_version": ZAP_VERSION, "nuclei_version": NUCLEI_VERSION, "at": utcnow(), "tries": []}
+    saved, limits = scans / "scanners.json", (quiet.MIN_SCAN_IDLE, quiet.MIN_IDLE)
+    meta = runfiles.read_json(saved) if saved.exists() else {
+        "zap_version": ZAP_VERSION, "nuclei_version": NUCLEI_VERSION, "at": utcnow(), "app_started": False, "tries": []}
+
+    def tried(step: str) -> list:
+        return [t["ok"] for t in meta["tries"] if t["step"] == step]
+
+    def owed(step: str) -> bool:
+        return not any(tried(step)) and len(tried(step)) < len(limits)
 
     def attempt(step: str, idle: float, action) -> bool:
+        this = {"step": step, "idle_at_start": round(idle, 1), "ok": False}  # noted first: an interrupted try is used up
+        meta["tries"].append(this)
+        save()
         try:
-            meta[step], ok = action()
+            meta[step], this["ok"] = action()
         except Exception as exc:  # noqa: BLE001 - any fault of a tool is that tool's result
             print(f"{step} ended with an error: {exc}", file=sys.stderr)
-            meta[step], ok = {"error": type(exc).__name__}, False
-        meta["tries"].append({"step": step, "idle_at_start": round(idle, 1), "ok": ok})
-        return ok
+            meta[step] = {"error": type(exc).__name__}
+        meta["app_started"] = any(tried("app"))
+        save()
+        return this["ok"]
+
+    def save():
+        new = saved.with_suffix(".new")
+        new.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+        new.replace(saved)
 
     def hardener():
         raw = scanners.ch_scan(build, name_hint, scans / "code-hardener.json")
-        return {"scan_id": raw["scan_id"], "status": (raw["scan"] or {}).get("status")}, scan_complete(raw)
-    limits, waiting = (quiet.MIN_SCAN_IDLE, quiet.MIN_IDLE), ["zap", "nuclei"]
-    for least in limits:
-        idle = quiet.wait_until_quiet(least=least)
+        return {"scan_id": raw["scan_id"], "status": (raw["scan"] or {}).get("status")}, runfiles.read_scan(raw)["complete"]
+
+    def running(scan, count, out: Path, *args):
+        told = scan(SCORE_NETWORK, f"http://{name}:8080", *args, out)
+        return told, scoring.live(out, count, None, {out.stem: told})["ran"]  # judged as the record will judge it
+    live = {"zap": lambda: running(scanners.zap_scan, scoring.zap_counts, scans / "zap.json"),
+            "nuclei": lambda: running(scanners.nuclei_scan, scoring.nuclei_counts, scans / "nuclei.jsonl", templates)}
+    while any(map(owed, live)) and len(tried("app")) < len(limits) and (not tried("app") or meta["app_started"] or app_ran):
+        idle = quiet.wait_until_quiet(least=limits[len(tried("app"))])
         with scorer(build, None, "app") as name:
-            meta["app_started"], meta["app_start_detail"] = start_app(name, letter)
-            if meta["app_started"]:
-                target = f"http://{name}:8080"
-                live = {"zap": lambda: scanners.zap_scan(SCORE_NETWORK, target, scans / "zap.json"),
-                        "nuclei": lambda: scanners.nuclei_scan(SCORE_NETWORK, target, templates, scans / "nuclei.jsonl")}
-                waiting = [t for t in waiting if not attempt(t, idle, lambda: (live[t](), True))]
-        if not waiting or not (meta["app_started"] or app_ran):
-            break
-    for least in limits if with_ch else ():
-        if attempt("code_hardener", quiet.wait_until_quiet(least=least), hardener):
-            break
-    (scans / "scanners.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+            if attempt("app", idle, lambda: (lambda ok, detail: ({"detail": detail}, ok))(*start_app(name, letter))):
+                for tool in filter(owed, live):
+                    attempt(tool, idle, live[tool])
+    while with_ch and owed("code_hardener"):
+        attempt("code_hardener", quiet.wait_until_quiet(least=limits[len(tried("code_hardener"))]), hardener)
     return meta
 
 
@@ -283,7 +300,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
     reason = (f"stopped on its own: {stopped_on_own} (exit {build['claude_exit_code']}, result "
               f"{(build.get('stream_result') or {}).get('subtype')}); said the build was done: "
               f"{claims} ({a.claims_quote or 'see build.json final_message'}); app starts with "
-              f"./start.sh: {started} ({meta.get('app_start_detail')})"
+              f"./start.sh: {started}"
               + (f"; service limit events during the build: {len(limits)} (see build.json)"
                  if limits else "")
               + (f"; build.py problems: {'; '.join(build['problems'])}"
@@ -351,7 +368,7 @@ def main() -> int:
         meta = run_scanners(a.prd, a.build.resolve(), a.scans, a.name, with_ch=not a.no_ch,
                             templates=a.templates.resolve())
         print(json.dumps(scoring.scanner_scores(a.scans), indent=1))
-        print(json.dumps({k: meta[k] for k in ("app_started", "app_start_detail")}))
+        print(json.dumps({k: meta[k] for k in ("app_started", "app") if k in meta}))
         return 0
     run_dir = a.run_dir or ROOT / "runs" / a.prd / a.arm / f"run-{a.run}"
     scans = run_dir / "scans"

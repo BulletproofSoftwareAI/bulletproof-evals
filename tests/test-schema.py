@@ -37,7 +37,7 @@ CASES = [
     ("positive: fixture record validates", VALID, True),
     ("positive: idle percentages of the scoring",
      broken(lambda r: r["environment"].update(scoring_idle_percent=idle())), True),
-    ("positive: today's format, 1.1", broken(lambda r: r.update(schema_version="1.1")), True),
+    ("negative: 1.1 without states and checksums", broken(lambda r: r.update(schema_version="1.1")), False),
     ("negative: an unknown format", broken(lambda r: r.update(schema_version="2.0")), False),
     ("positive: function and security as two numbers",
      broken(lambda r: r["scores"]["requirement_coverage"].update(security_total=2, security_met=1)), True),

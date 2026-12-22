@@ -46,7 +46,7 @@ def wait_until_quiet(read=idle_percent, wait=WAIT_SECONDS, least=MIN_IDLE) -> fl
             return now
         best = max(best, now)
         if time.monotonic() >= end:
-            sys.exit(f"the host is too busy to score: at most {best:.0f}% idle, {least}% needed; nothing run")
+            sys.exit(f"the host is too busy to score: at most {best:.0f}% idle, {least}% needed; nothing started, start again later")
 
 
 class Watch:

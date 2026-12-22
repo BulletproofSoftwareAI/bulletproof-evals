@@ -1,4 +1,4 @@
-"""The only reader and the only writer of a run's files.
+"""The reader of a run's scans, reports and transcripts, and the only writer of its records.
 
 Collectors save every answer as it came. Everything that counts reads it through here, so a file is
 judged once, by one rule: what cannot be read or contradicts itself is an error with a name, never a
@@ -15,8 +15,7 @@ from pathlib import Path
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 LOGIN = re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}")
 NO_FILES = "no_matching_files"
-# Reasons of scanners that our own request left out: outside the profile, no consent for scanners that send
-# code to a model, no address to scan. They are no part of the scan. Seen in the saved scans, not guessed.
+# Scanners our own request left out: outside the profile, no consent to send code to a model, no address to scan.
 NOT_CHOSEN = {"not_in_profile", "llm_not_opted_in", "no_target_url"}
 # Trivy names the kinds of target it read. A loose licence file is neither a dependency list nor a configuration.
 TRIVY_NOTHING = re.compile(r"Loose File License")
@@ -134,6 +133,8 @@ def _scan_fault(raw, scan, rows, skips) -> str | None:
         return "a finding is malformed or belongs to another scan"
     if len({f["id"] for f in findings}) != len(findings):
         return "a finding is listed twice"
+    if {f["scanner"] for f in findings} - {r["scanner"] for r in rows if r.get("status") != "skipped"}:
+        return "a finding names a scanner that has no result of its own"
     opened = [f for f in findings if f["status"] == "open"]
     if scan.get("findingsCount") != {s: sum(f["severity"] == s for f in opened) for s in SEVERITIES}:
         return "its findings do not add up to its own summary"
@@ -171,16 +172,17 @@ def _scanner(name: str, row: dict | None, listed: set, findings: list) -> dict:
     files = row.get("filesScanned")
     if row.get("coverageState") != "measured" or type(files) is not int or files < 0:
         return _entry("failed", "it reports success but not how many files it read")
-    if files == 0 and not findings:
-        return _entry("nothing_to_measure", "it found no file to read")
+    if files == 0:
+        return _entry("failed", "it has findings but read no file") if findings else _entry("nothing_to_measure", "it found no file to read")
     return _entry("measured", f"it read {files} file(s)", counts)
 
 
 # ---------------------------------------------------------------- writing
-def keep_earlier(path: Path) -> None:
-    """Set the file of an earlier try aside as <name>.try-<k>, so a repeat neither replaces nor inherits it."""
-    if path.exists():
-        path.replace(path.with_name(f"{path.stem}.try-{len(list(path.parent.glob(f'{path.stem}.try-*{path.suffix}'))) + 1}{path.suffix}"))
+def keep_earlier(*paths: Path) -> None:
+    """Set the files of an earlier try aside as <name>.try-<k>, so a repeat neither replaces nor inherits them."""
+    for path in filter(Path.exists, paths):
+        k = len(list(path.parent.glob(f"{path.stem}.try-*{path.suffix}"))) + 1
+        path.replace(path.with_name(f"{path.stem}.try-{k}{path.suffix}"))
 
 
 def write_new(files: dict[Path, object]) -> None:

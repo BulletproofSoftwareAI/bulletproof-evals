@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scoring  # noqa: E402
+from tokens import FIELDS  # noqa: E402
 from runfiles import LOGIN, BadRun, checksums, read_json, write_new  # noqa: E402
 from w310 import PRD_LETTER, ROOT  # noqa: E402
 
@@ -35,20 +36,19 @@ def rescore(path: Path, hidden: Path, out: Path | None, why: str, run: Path) -> 
     letter = PRD_LETTER.get(record["prd_id"])
     # The task 7 fixture PRD has no hidden tests: scanners only.
     again = scoring.all_scores(letter, scans, hidden) if letter else {**record["scores"], **scoring.scanner_scores(scans)}
-    changed = diff(record["scores"], again, old=record["schema_version"] == "1.0")
-    problems = list(changed)
-    sums = checksums(scans, run)
-    problems += [f"{name}: changed, added or removed since the record was written" for name, old in
-                 sorted((sums | record.get("raw_files", sums)).items()) if not old == sums.get(name) == record.get("raw_files", sums).get(name)]
+    build = read_json(run / "build.json") if (run / "build.json").exists() else {}
+    tokens = scoring.token_block(build) if build.get("tokens") else record["tokens"]
+    sums, old = checksums(scans, run), record["schema_version"] == "1.0"
+    changed = diff(record["scores"], again, old=old) + diff({k: record["tokens"].get(k) for k in (*FIELDS, "total")}, tokens, ".tokens", old=True)
+    changed += [f"{name}: changed, added or removed since the record was written (SHA-256 {was} != {sums.get(name)})"
+                for name, was in sorted((dict.fromkeys(sums) | record.get("raw_files", sums)).items()) if was != sums.get(name)]
     # What is committed with a run must not hold a login (build.py scrubs; this re-checks).
-    problems += [f"{f.name}: holds text shaped like a login" for f in (path, run / "build.json") if f.exists() and LOGIN.search(json.dumps(read_json(f)))]
+    problems = changed + [f"{f.name}: holds text shaped like a login" for f in (path, run / "build.json") if f.exists() and LOGIN.search(json.dumps(read_json(f)))]
     if out and changed and not why:
         problems.append("no new record written: it would differ from the old one, so --why must give the reason")
     elif out:
-        build = run / "build.json"
         write_new({out: {**record, **({"replaces": {"schema_version": record["schema_version"], "differences": changed, "reason": why}} if changed else {}),
-                         "schema_version": "1.1", "scores": again, "raw_files": sums,
-                         **({"tokens": scoring.token_block(read_json(build))} if build.exists() and read_json(build).get("tokens") else {})}})
+                         "schema_version": "1.1", "scores": again, "raw_files": sums, "tokens": tokens}})
     return problems, again
 
 
@@ -81,13 +81,13 @@ def main() -> int:
             bad += 1
             print(f"DIFF {rel}")
             for p in problems:
-                print(f"  {p}")
+                print(f"  {LOGIN.sub('[text shaped like a login]', p)}")
         else:
             ht, cov = again["hidden_tests"], again["requirement_coverage"]
             print(f"OK   {rel}: FUNCTION {cov['criteria_met']}/{cov['criteria_total']} "
                   f"(tests {ht['passed']}/{ht['total']}), SECURITY "
                   f"{cov['security_met']}/{cov['security_total']}, scanners reproduced "
-                  "(scores only: tokens and completion come from build.json and are not recomputed)")
+                  "(tokens as in build.json; completion is not checked)")
     print(f"{len(records)} record(s), {bad} with a difference")
     return 1 if bad else 0
 

@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "harness"))
+import build  # noqa: E402
 import runfiles  # noqa: E402
 import scanners  # noqa: E402
 import tokens  # noqa: E402
@@ -100,6 +101,31 @@ def token_count():
               == {"main": (1, 7), "team:critic": (2, 4), "unknown": (2, 4)}, str(agents))
         check("tokens: the agents add up to the total", sum(v["total"] for v in agents.values()) == got["total"], str(agents))
         check("tokens: no free text of a session", "private" not in json.dumps(got))
+        (sub / "agent-4.meta.json").write_text(json.dumps({"agentType": "sk-" + "ant-oat01-" + "x" * 30}))
+        check("tokens: a login as the name of an agent is not taken over", "x" * 30 not in json.dumps(tokens.count(Path(tmp))))
+        (sub / "agent-4.meta.json").write_text("[]")
+        usage = lambda u, mid="c": json.dumps({"type": "assistant", "message": {"id": mid, "usage": u}}) + "\n"  # noqa: E731
+        for name, line, fine in (("a message that is text", '{"type": "user", "message": "hi"}\n', True), ("text as a count", usage({"output_tokens": "many"}), False),
+                                 ("a negative count", usage({"output_tokens": -5}), False), ("a list as message id", usage({"output_tokens": 1}, []), False),
+                                 ("usage without an id", usage({"output_tokens": 1}, None), False)):
+            (sub / "agent-1.jsonl").write_text(entry("b1", 2) + line)
+            try:
+                how = tokens.count(Path(tmp))["output"] == got["output"]
+            except runfiles.BadRun:
+                how = False
+            except Exception as exc:  # noqa: BLE001 - the fault this case is about
+                how = type(exc).__name__
+            check(f"tokens: {name} is {'passed over' if fine else 'refused, no crash and no other total'}", how is fine, str(how))
+        (sub / "agent-1.jsonl").write_text(entry("b1", 2))
+        stream = {"modelUsage": None}
+        for name, copied, line, counts in (("whole", True, "", True), ("a failed copy", False, "", False), ("a cut file", True, '{"cut', False)):
+            (sub / "agent-1.jsonl").write_text(entry("b1", 2) + line)
+            try:
+                counted, _cross, problems = build.token_result(Path(tmp), copied, stream)
+            except Exception as exc:  # noqa: BLE001 - it must never cost the build its record
+                counted, problems = type(exc).__name__, []
+            check(f"tokens: {name}: {'a count' if counts else 'no count, a problem without a path, and no crash'}",
+                  isinstance(counted, dict) if counts else counted is None and problems and tmp not in str(problems), f"{counted} {problems}")
         (sub / "agent-1.jsonl").write_text(entry("b1", 2) + '{"cut')
         try:
             said = str(tokens.count(Path(tmp))["total"])

@@ -200,7 +200,7 @@ def quiet_case(hidden: Path):
         stopped = ""
     except SystemExit as exc:
         stopped = str(exc)
-    check("quiet: a busy host is refused", "nothing run" in stopped, stopped)
+    check("quiet: a busy host is refused", "nothing started" in stopped, stopped)
     with quiet.Watch(70, iter([40, 10, 30]).__next__, every=0.01) as watch:
         watch.thread.join(0.3)
     got = watch.summary()

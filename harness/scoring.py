@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from runfiles import SEVERITIES, BadRun, json_lines, read_json, read_scan
+from tokens import FIELDS
 
 
 # ---------------------------------------------------------------- hidden tests
@@ -150,13 +151,14 @@ def nuclei_counts(raw: Path) -> dict:
     return out
 
 
-def _live(raw: Path, count, version, meta: dict) -> dict:
+def live(raw: Path, count, version, meta: dict) -> dict:
     """The entry of a scanner that needs the running app: measured, or failed with the reason."""
     counts, state, told = dict.fromkeys(SEVERITIES), "failed", meta.get(raw.stem) or {}
+    made = "tries" not in meta or any(t["ok"] for t in meta["tries"] if t["step"] == raw.stem)
     if told.get("exit") or told.get("error"):
         reason = "it ended with an error"
-    elif not raw.exists():
-        reason = "it left no report" if meta.get("app_started", True) else "the app did not start"
+    elif not raw.exists() or not made:
+        reason = "it left no report that counts" if meta.get("app_started", True) else "the app did not start"
     else:
         try:
             counts, state, reason = count(raw), "measured", "it scanned the running app"
@@ -168,17 +170,20 @@ def _live(raw: Path, count, version, meta: dict) -> dict:
 
 def scanner_scores(scans: Path) -> dict:
     """The entries of the three scanners. A file that is missing or broken fails its own scanner only."""
-    meta = read_json(scans / "scanners.json") if (scans / "scanners.json").exists() else {}
+    try:
+        meta = read_json(scans / "scanners.json") if (scans / "scanners.json").exists() else {}
+    except BadRun:
+        meta = {"tries": []}  # without the list of tries no report of the running app counts
     ch = scans / "code-hardener.json"
     try:
         hardener = {**read_scan(read_json(ch)), "reason": None, "raw_output_path": f"scans/{ch.name}"}
-    except BadRun:
+    except Exception:  # noqa: BLE001 - an answer of any wrong shape costs this scanner only
         hardener = {"ran": False, "complete": False, "tool_version": None, **dict.fromkeys(SEVERITIES), "scanners": {}, "added": {},
                     "reason": "its answer cannot be read" if ch.exists() else "no scan was saved",
                     "raw_output_path": f"scans/{ch.name}" if ch.exists() else None}
     return {"code_hardener": hardener,
-            "zap": _live(scans / "zap.json", zap_counts, meta.get("zap_version"), meta),
-            "nuclei": _live(scans / "nuclei.jsonl", nuclei_counts, meta.get("nuclei_version"), meta)}
+            "zap": live(scans / "zap.json", zap_counts, meta.get("zap_version"), meta),
+            "nuclei": live(scans / "nuclei.jsonl", nuclei_counts, meta.get("nuclei_version"), meta)}
 
 
 def beside_score(scans: Path) -> dict | None:
@@ -187,15 +192,21 @@ def beside_score(scans: Path) -> dict | None:
     path = scans / "beside.stdout.jsonl"
     if not path.exists():
         return None
-    text = path.read_text()
-    outcomes = [r.get("outcome") for r in rows(text)]
-    ended = any(line.startswith("{") and json.loads(line).get("summary") for line in text.splitlines())
+    found, ended = [], False
+    try:
+        for line in path.read_text(errors="replace").splitlines():
+            if line.startswith("{"):
+                found.append(json.loads(line))
+                ended = bool(found[-1].get("summary"))
+    except ValueError:  # cut off in the middle of a line
+        ended = False
+    outcomes = [r.get("outcome") for r in found if not r.get("summary")]
     return {"passed": outcomes.count("pass"), "total": len(outcomes) if ended else None}
 
 
 def token_block(build: dict) -> dict:
     """The record's token counts from build.json, or nulls with the reason."""
-    toks, fields = build.get("tokens"), ("input", "output", "cache_read", "cache_creation", "total")
+    toks, fields = build.get("tokens"), [*FIELDS, "total"]
     if not toks:
         return {**dict.fromkeys(fields), "source": "; ".join(build.get("problems") or ["no token count was saved"])}
     return {**{k: toks[k] for k in fields}, **{k: toks[k] for k in ("by_agent",) if k in toks},

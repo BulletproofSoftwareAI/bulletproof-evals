@@ -93,6 +93,16 @@ def live_scanners():
           [got[t]["state"] for t in ("zap", "nuclei")] == ["failed"] * 2 and got["nuclei"]["info"] is None, str(got))
     got = scores({"zap.json": zap}, app_started=True, zap={"error": "RuntimeError"})
     check("live: a report left by an earlier try does not count when the tool crashed", got["zap"]["state"] == "failed" and got["zap"]["low"] is None, str(got["zap"]))
+    got = scores({"zap.json": zap}, app_started=False, tries=[{"step": "app", "idle_at_start": 50, "ok": False}])
+    check("live: a report that no complete try made does not count", got["zap"]["state"] == "failed" and got["zap"]["low"] is None, str(got["zap"]))
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "scanners.json").write_text('{"cut')
+        (Path(tmp) / "zap.json").write_text(zap)
+        try:
+            state = scoring.scanner_scores(Path(tmp))["zap"]["state"]
+        except runfiles.BadRun as exc:
+            state = str(exc)
+    check("live: a cut list of tries fails the live scanners, not the record", state == "failed", state)
     got = scores({"zap.json": "{}", "nuclei.jsonl": ""}, app_started=True, nuclei={"exit": 2})
     check("live: a report without a site, or a tool that ended with an error, is no clean zero",
           [got[t]["state"] for t in ("zap", "nuclei")] == ["failed"] * 2, str(got))
@@ -102,14 +112,41 @@ def beside_score():
     row = '{"test_id": "Z-X1", "outcome": "pass"}\n'
     with tempfile.TemporaryDirectory() as tmp:
         check("beside: not run is no number", scoring.beside_score(Path(tmp)) is None)
-        for text, total in ((row + '{"summary": true}\n', 1), (row, None)):
+        for text, total in ((row + '{"summary": true}\n', 1), (row, None), (row + '{"test_id": "Z-X2", "outc', None)):
             (Path(tmp) / "beside.stdout.jsonl").write_text(text)
-            got = scoring.beside_score(Path(tmp))
+            try:
+                got = scoring.beside_score(Path(tmp))
+            except runfiles.BadRun as exc:
+                got = exc
             check(f"beside: total is {total}{' after a cut-off run' if total is None else ''}", got == {"passed": 1, "total": total}, str(got))
+
+
+def wrong_types():
+    """One field of a wrong type in the Code Hardener answer costs that answer only."""
+    row = {"scanner": "trivy", "status": "success", "findingsCount": 0, "evidence": {"targetsAnalyzed": ["Dockerfile"]}}
+    raw = {"scan_id": "s", "requested_scanners": ["trivy"], "skipped_scanners": [], "findings": [],
+           "scan": {"id": "s", "status": "completed", "scannerResults": [row], "dispositionsSummary": {"totalDismissed": 0},
+                    "findingsCount": dict.fromkeys(runfiles.SEVERITIES, 0)}}
+    scan = raw["scan"]
+    odd = {"a list": [], "text as evidence": {**raw, "scan": {**scan, "scannerResults": [{**row, "evidence": "x"}]}},
+           "a number as results": {**raw, "scan": {**scan, "scannerResults": 5}}, "a list as skip reason": {**raw, "scan": {**scan, "scannerResults": [{**row, "skipReason": []  or ["x"]}]}},
+           "text as summary": {**raw, "scan": {**scan, "dispositionsSummary": "x"}},
+           "an object as finding id": {**raw, "findings": [{"id": {}, "scanId": "s", "scanner": "trivy", "severity": "low", "status": "open"}, {"id": {"a": 1}, "scanId": "s", "scanner": "trivy", "severity": "low", "status": "open"}]}}
+    for name, answer in {"the right types": raw, **odd}.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "code-hardener.json").write_text(json.dumps(answer))
+            (Path(tmp) / "zap.json").write_text(json.dumps({"site": [{"alerts": []}]}))
+            try:
+                got = scoring.scanner_scores(Path(tmp))
+            except Exception as exc:  # noqa: BLE001 - the fault this case is about
+                got = {"code_hardener": {"ran": type(exc).__name__}, "zap": {"ran": False}}
+        check(f"types: {name}: {'counts' if name == 'the right types' else 'no number, and ZAP still counts'}",
+              got["code_hardener"]["ran"] is (name == "the right types") and got["zap"]["ran"] is True, str(got)[:200])
 
 
 test_scores()
 beside_score()
+wrong_types()
 try:
     live_scanners()
 except Exception as exc:  # noqa: BLE001 - the old code crashes here; that is a failure, not the end

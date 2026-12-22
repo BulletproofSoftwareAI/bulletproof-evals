@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from runfiles import json_lines, read_json, tree_files  # noqa: E402
+from runfiles import LOGIN, BadRun, json_lines, read_json, tree_files  # noqa: E402
 
 FIELDS = {
     "input": "input_tokens",
@@ -42,8 +42,9 @@ def agent_of(path: Path) -> str:
     if "subagents" not in path.parts:
         return "main"
     meta = path.with_name(path.name.removesuffix(".jsonl") + ".meta.json")
-    kind = read_json(meta).get("agentType") if meta.exists() else None
-    return kind if isinstance(kind, str) and re.fullmatch(r"[\w:.-]{1,80}", kind) else "unknown"
+    told = read_json(meta) if meta.exists() else None
+    kind = told.get("agentType") if isinstance(told, dict) else None
+    return kind if isinstance(kind, str) and not LOGIN.search(kind) and re.fullmatch(r"[\w:.-]{1,80}", kind) else "unknown"
 
 
 def count(transcripts: Path) -> dict:
@@ -54,14 +55,17 @@ def count(transcripts: Path) -> dict:
     kinds = {path: agent_of(path) for path in files}
     for path in files:
         for entry in json_lines(path):
-            message = entry.get("message") or {}
-            usage = message.get("usage") if entry.get("type") == "assistant" else None
-            key = message.get("id") or entry.get("requestId") or entry.get("uuid")
-            if not isinstance(usage, dict) or not key:
+            message = entry.get("message")
+            if entry.get("type") != "assistant" or (isinstance(message, dict) and message.get("usage") is None):
                 continue
+            usage = message.get("usage") if isinstance(message, dict) else None
+            key = isinstance(message, dict) and (message.get("id") or entry.get("requestId") or entry.get("uuid"))
+            if not isinstance(usage, dict) or not key or not isinstance(key, str) or not all(
+                    type(usage.get(f) or 0) is int and (usage.get(f) or 0) >= 0 for f in FIELDS.values()):
+                raise BadRun(f"{path}: a reply has no id or a malformed token count")
             held = replies.get(key)
             if held is None or (usage.get("output_tokens") or 0) > (held[0].get("output_tokens") or 0):
-                replies[key] = (usage, message.get("model") or "unknown", kinds[path])
+                replies[key] = (usage, str(message.get("model") or "unknown"), kinds[path])
     zero = dict.fromkeys([*FIELDS, "total"], 0)
     totals, by_model = dict(zero), {}
     by_agent = {kind: {"sessions": list(kinds.values()).count(kind), **zero} for kind in sorted(set(kinds.values()))}

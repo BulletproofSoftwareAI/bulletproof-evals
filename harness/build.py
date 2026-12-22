@@ -39,7 +39,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tokens as token_counter  # noqa: E402
-from runfiles import BadRun  # noqa: E402
 from w310 import (BUILDER_ENV, BUILDER_LIMITS, DISALLOWED_TOOLS, EGRESS_NETWORK,  # noqa: E402
                   PRD_FILES, PROXY_CONF, PROXY_IMAGE, ROOT, docker, image_id, load_arm, remove_container, start_proxy, stop_proxy,
                   utcnow)
@@ -159,6 +158,20 @@ def model_usage_check(counted: dict, result: dict | None) -> dict:
                             if stream["total"] else None)}
 
 
+def token_result(transcripts: Path, copied: bool, result: dict | None) -> tuple[dict | None, dict | None, list]:
+    """(count, cross-check, problems). Whatever is wrong with a transcript costs the count, never the build's record."""
+    if not copied:
+        return None, None, ["no token count: the transcripts were not copied whole"]
+    try:
+        counted = token_counter.count(transcripts)
+        if not counted["replies"]:
+            raise ValueError("no assistant replies")
+        return counted, model_usage_check(counted, result), []
+    except Exception as exc:  # noqa: BLE001 - transcripts are untrusted; the detail stays on the operator's screen
+        print(f"counting the tokens failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return None, None, ["no token count: a transcript is missing, empty, cut or malformed"]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--prd", required=True, choices=sorted(PRD_FILES))
@@ -231,11 +244,9 @@ def main() -> int:
         docker("cp", f"{name}:/work", out / "workspace")
         try:
             docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts")
-            copied = True
+            keep = False
         except Exception as exc:  # noqa: BLE001 - the build itself is safe; only its token count is not
             print(f"copying the transcripts failed: {exc}", file=sys.stderr)
-            copied = False
-        keep = not copied
     finally:
         awake.terminate()
         if proxy:
@@ -255,17 +266,7 @@ def main() -> int:
     too_big = []
     scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"], too_big)
     result = token_counter.stream_result(stream)
-    problems, counted, cross = [], None, None
-    try:  # a transcript that is missing or cut gives no count, never a smaller one
-        if not copied:
-            raise BadRun("the transcripts were not copied whole")
-        counted = token_counter.count(out / "transcripts")
-        if counted["replies"] == 0:
-            raise BadRun("no assistant replies in the transcripts")
-        cross = model_usage_check(counted, result)
-    except BadRun as exc:
-        counted = None
-        problems.append(f"no token count: {exc}")
+    counted, cross, problems = token_result(out / "transcripts", not keep, result)
     ratio = cross and cross["total_ratio"]
     if cross and (ratio is None or not 0.9 <= ratio <= 1.1):
         problems.append(f"transcript token total is {ratio} x the stream's modelUsage total "
@@ -277,7 +278,7 @@ def main() -> int:
         "started_at": started, "finished_at": finished, "wall_clock_seconds": seconds,
         "claude_exit_code": exit_code, "stopped_by_harness": stopped_by_harness,
         "stream_result": result, "final_message": final_message(stream),
-        "transcripts_copied": copied, "tokens": counted, "token_cross_check": cross, "problems": problems,
+        "transcripts_copied": not keep, "tokens": counted, "token_cross_check": cross, "problems": problems,
         "service_limit_events": limit_events(stream),
         "egress": egress,
         "login_occurrences_scrubbed": scrubbed, "scrub_skipped_large_files": too_big,

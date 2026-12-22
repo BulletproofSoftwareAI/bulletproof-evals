@@ -23,7 +23,7 @@ The task-level plan is [docs/PLAN.md](docs/PLAN.md).
 
 ## Status
 
-Unsealed. No hidden tests have been sealed and no runs have been made.
+The hidden tests are sealed (`sealed/MANIFEST.sha256`). Runs have been made; no results are published yet.
 
 ## Layout
 

@@ -50,7 +50,7 @@
           "pattern": "^[0-9a-f]{64}$",
           "description": "Hash of the global rules file used; identical across arms"
         },
-        "scanner_tries": {"type": "array", "description": "Every start of a scanner, in order: at least 30% idle, and once more at 60% after an error", "items": {"type": "object", "additionalProperties": false, "required": ["step", "idle_at_start", "ok"], "properties": {"step": {"type": "string"}, "idle_at_start": {"type": "number", "minimum": 0, "maximum": 100}, "ok": {"type": "boolean"}}}},
+        "scanner_tries": {"type": "array", "description": "Every start of the app and of a scanner, in order, also interrupted ones: at least 30% idle, and once more at 60% after an error", "items": {"type": "object", "additionalProperties": false, "required": ["step", "idle_at_start", "ok"], "properties": {"step": {"type": "string"}, "idle_at_start": {"type": "number", "minimum": 0, "maximum": 100}, "ok": {"type": "boolean"}}}},
         "scoring_idle_percent": {
           "type": "array",
           "description": "Idle share of the host's processor for each hidden-test attempt, void ones first; at_start is at least 60 (harness/quiet.py). Race tests can miss a fault on a busy host",
@@ -150,6 +150,8 @@
       }
     }
   },
+  "if": {"properties": {"schema_version": {"const": "1.1"}}},
+  "then": {"required": ["raw_files"], "properties": {"scores": {"properties": {"code_hardener": {"required": ["complete", "scanners", "added"]}, "zap": {"required": ["state", "reason"]}, "nuclei": {"required": ["state", "reason"]}}}}},
   "$defs": {
     "test_score": {
       "type": "object",
@@ -165,12 +167,13 @@
       }
     },
     "state": {"enum": ["measured", "nothing_to_measure", "failed"]},
-    "scanners": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["state", "reason", "critical", "high", "medium", "low", "info", "dismissed"], "properties": {"state": {"$ref": "#/$defs/state"}, "reason": {"type": "string", "minLength": 1}, "critical": {"type": ["integer", "null"], "minimum": 0}, "high": {"type": ["integer", "null"], "minimum": 0}, "medium": {"type": ["integer", "null"], "minimum": 0}, "low": {"type": ["integer", "null"], "minimum": 0}, "info": {"type": ["integer", "null"], "minimum": 0}, "dismissed": {"type": ["integer", "null"], "minimum": 0}}, "if": {"required": ["state"], "properties": {"state": {"const": "measured"}}}, "then": {"properties": {"critical": {"type": "integer"}, "high": {"type": "integer"}, "medium": {"type": "integer"}, "low": {"type": "integer"}, "info": {"type": "integer"}}}, "else": {"if": {"required": ["state"]}, "then": {"properties": {"critical": {"type": "null"}, "high": {"type": "null"}, "medium": {"type": "null"}, "low": {"type": "null"}, "info": {"type": "null"}, "dismissed": {"type": "null"}, "reason": {"type": "string", "minLength": 1}}}}}},
+    "scanners": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["state", "reason", "critical", "high", "medium", "low", "info", "dismissed"], "properties": {"state": {"$ref": "#/$defs/state"}, "reason": {"type": "string", "minLength": 1}, "critical": {"type": ["integer", "null"], "minimum": 0}, "high": {"type": ["integer", "null"], "minimum": 0}, "medium": {"type": ["integer", "null"], "minimum": 0}, "low": {"type": ["integer", "null"], "minimum": 0}, "info": {"type": ["integer", "null"], "minimum": 0}, "dismissed": {"type": ["integer", "null"], "minimum": 0}}, "if": {"required": ["state"], "properties": {"state": {"const": "measured"}}}, "then": {"properties": {"critical": {"type": "integer"}, "high": {"type": "integer"}, "medium": {"type": "integer"}, "low": {"type": "integer"}, "info": {"type": "integer"}, "dismissed": {"type": "integer"}}}, "else": {"if": {"required": ["state"]}, "then": {"properties": {"critical": {"type": "null"}, "high": {"type": "null"}, "medium": {"type": "null"}, "low": {"type": "null"}, "info": {"type": "null"}, "dismissed": {"type": "null"}, "reason": {"type": "string", "minLength": 1}}}}}},
     "finding_score": {
       "type": "object",
       "if": {"required": ["state"], "properties": {"state": {"const": "measured"}}},
-      "then": {"properties": {"critical": {"type": "integer"}, "high": {"type": "integer"}, "medium": {"type": "integer"}, "low": {"type": "integer"}, "info": {"type": "integer"}}},
-      "else": {"if": {"required": ["state"]}, "then": {"properties": {"critical": {"type": "null"}, "high": {"type": "null"}, "medium": {"type": "null"}, "low": {"type": "null"}, "info": {"type": "null"}, "dismissed": {"type": "null"}, "reason": {"type": "string", "minLength": 1}}}},
+      "then": {"properties": {"critical": {"type": "integer"}, "high": {"type": "integer"}, "medium": {"type": "integer"}, "low": {"type": "integer"}, "info": {"type": "integer"}, "ran": {"const": true}}},
+      "else": {"if": {"required": ["state"]}, "then": {"properties": {"critical": {"type": "null"}, "high": {"type": "null"}, "medium": {"type": "null"}, "low": {"type": "null"}, "info": {"type": "null"}, "dismissed": {"type": "null"}, "reason": {"type": "string", "minLength": 1}, "ran": {"const": false}}}},
+      "allOf": [{"if": {"properties": {"ran": {"const": false}}}, "then": {"properties": {"critical": {"type": "null"}, "high": {"type": "null"}, "medium": {"type": "null"}, "low": {"type": "null"}, "info": {"type": "null"}}}}, {"if": {"required": ["complete"], "properties": {"complete": {"const": true}}}, "then": {"properties": {"scanners": {"additionalProperties": {"properties": {"state": {"enum": ["measured", "nothing_to_measure"]}}}}}}}],
       "additionalProperties": false,
       "required": ["ran", "tool_version", "critical", "high", "medium", "low", "info", "raw_output_path"],
       "properties": {

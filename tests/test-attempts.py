@@ -105,45 +105,134 @@ def attempts():
     check("attempts: but never beyond the allowed number", got[1] == 0 and "no score" in str(got[0]), str(got))
 
 
+def killed_attempts():
+    """An official run that is killed uses up one of the repeats, however often the operator starts again."""
+    class Killed(BaseException):
+        pass
+    with tempfile.TemporaryDirectory() as tmp:
+        hidden, scans, ran = Path(tmp) / "hidden", Path(tmp) / "scans", []
+        hidden.mkdir()
+        (hidden / "launch.py").write_text(LAUNCH)
+
+        def docker(*args, **_k):
+            if "/opt/w310/official.py" in args:
+                ran.append(1)
+                raise Killed
+            return subprocess.CompletedProcess(args, 0, "ok", "")
+        said = ""
+        for _ in range(5):
+            with replaced((score, "docker", docker), (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score.quiet, "Watch", Watch),
+                          (score.quiet, "wait_until_quiet", lambda *a, **k: 70)), contextlib.suppress(Killed):
+                try:
+                    score.hidden_tests("Z", scans, scans, hidden)
+                except SystemExit as exc:
+                    said = str(exc)
+        check("attempts: a killed attempt is void and uses up a repeat", len(ran) == 3 and said.startswith("not scored"), f"{len(ran)} runs, {said}")
+
+
 def scanner_steps():
-    def run(ch=(), zap=(), starts=(True, True), ran_before=True):
-        """(meta, idle limits asked for, tools run) with each tool failing where its list says False."""
+    good = {"zap": '{"site": [{"alerts": []}]}', "nuclei": ""}
+
+    def run(ch=(), zap=(), nuclei=(), starts=(), app_ran=True, busy=(), scans=None):
+        """(meta or how it ended, idle limits asked for, tools run). Per try of a tool: True, or False (it breaks), an exit
+        code, or the text of its report. busy: which waits find a busy host."""
         limits, ran = [], []
 
-        def tool(name, results, value):
+        def tool(name, results):
             results = iter(results)
 
             def go(*args, **_k):
                 ran.append(name)
-                if not next(results, True):
+                how = next(results, True)
+                if how is False:
                     raise RuntimeError("tool broke, private text")
-                return value
+                if name != "ch":
+                    args[-1].write_text(how if isinstance(how, str) else good[name])
+                return {"exit": how if type(how) is int else 0, "scan_id": "s", "scan": {"status": "completed"}}
             return go
+
+        def quiet_at(least=60, **_k):
+            limits.append(least)
+            if len(limits) in busy:
+                sys.exit("the host is too busy")
+            return least
         begin = iter(starts)
-        with tempfile.TemporaryDirectory() as tmp, replaced(
-                (score, "scorer", lambda *a: contextlib.nullcontext("name")),
-                (score, "start_app", lambda *a: (next(begin), "detail")),
-                (score.quiet, "wait_until_quiet", lambda least=60, **k: limits.append(least) or least),
-                (scanners, "zap_scan", tool("zap", zap, {"exit": 0})), (scanners, "nuclei_scan", tool("nuclei", (), {"exit": 0})),
-                (scanners, "ch_scan", tool("ch", ch, {"scan_id": "s", "scan": {"status": "completed"}})),
-                (score, "scan_complete", lambda raw: True)):
+        with contextlib.ExitStack() as stack:
+            folder = scans or Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            stack.enter_context(replaced(
+                (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (next(begin, True), "private log")),
+                (score.quiet, "wait_until_quiet", quiet_at), (scanners, "zap_scan", tool("zap", zap)),
+                (scanners, "nuclei_scan", tool("nuclei", nuclei)), (scanners, "ch_scan", tool("ch", ch)), (score.runfiles, "read_scan", lambda raw: {"complete": True})))
             try:
-                meta = score.run_scanners("A", Path(tmp), Path(tmp) / "scans", "n", with_ch=True, templates=Path(tmp), app_ran=ran_before)
-            except (RuntimeError, TypeError) as exc:
-                return f"{type(exc).__name__}: {exc}", limits, ran
-            return json.loads((Path(tmp) / "scans/scanners.json").read_text()) and meta, limits, ran
+                meta = score.run_scanners("A", folder, folder, "n", with_ch=True, templates=folder, app_ran=app_ran)
+            except (SystemExit, RuntimeError, TypeError) as exc:
+                meta = f"{type(exc).__name__}: {exc}"
+            return meta, limits, ran
+    names = lambda meta, *skip: [(t["step"], t["ok"]) for t in meta["tries"] if t["step"] not in skip]  # noqa: E731
     meta, limits, ran = run()
     check("scanners: start at 30% idle, once each", limits == [30, 30] and ran == ["zap", "nuclei", "ch"], f"{meta} {limits} {ran}")
     meta, limits, ran = run(zap=(False,))
     check("scanners: only the broken one is repeated, at 60%", limits == [30, 60, 30] and ran == ["zap", "nuclei", "zap", "ch"], f"{limits} {ran}")
     meta, limits, ran = run(zap=(False, False), ch=(False, False))
     check("scanners: a broken one is repeated once and stops nothing", ran == ["zap", "nuclei", "zap", "ch", "ch"] and isinstance(meta, dict)
-          and [(t["step"], t["ok"]) for t in meta["tries"]] == [("zap", False), ("nuclei", True), ("zap", False), ("code_hardener", False), ("code_hardener", False)]
+          and names(meta, "app") == [("zap", False), ("nuclei", True), ("zap", False), ("code_hardener", False), ("code_hardener", False)]
           and "private" not in json.dumps(meta["tries"]), str(meta))
+    for how, word in ((3, "a non-zero exit"), ('{"cut', "a cut report")):
+        meta, limits, ran = run(zap=(how,))
+        check(f"scanners: {word} is repeated although there is a report", ran == ["zap", "nuclei", "zap", "ch"] and names(meta)[1] == ("zap", False), f"{ran} {meta}")
     meta, limits, ran = run(starts=(False, True))
     check("scanners: an app that ran before gets a second start at 60%", limits == [30, 60, 30] and ran[:2] == ["zap", "nuclei"], f"{limits} {ran}")
-    meta, limits, ran = run(starts=(False, True), ran_before=False)
+    meta, limits, ran = run(starts=(False, True), app_ran=False)
     check("scanners: an app that never ran does not", limits == [30, 30] and ran == ["ch"], f"{limits} {ran}")
+    meta, limits, ran = run(nuclei=(False,), starts=(True, False))
+    check("scanners: an app that started once has started", isinstance(meta, dict) and meta["app_started"] is True, str(meta))
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        first = run(nuclei=(False,), busy=(2,), scans=folder)
+        again = run(busy=(1,), scans=folder)
+        meta, limits, ran = run(scans=folder)
+        check("scanners: after a busy host the owed repeat goes on where it stopped", "busy" in str(first[0]) and again[2] == [] and limits == [60, 30]
+              and ran == ["nuclei", "ch"], f"{first} {again} {limits} {ran}")
+        check("scanners: every try of every start is named", isinstance(meta, dict) and names(meta) == [
+            ("app", True), ("zap", True), ("nuclei", False), ("app", True), ("nuclei", True), ("code_hardener", True)], str(meta))
+        check("scanners: a finished set is not run again", run(scans=folder)[1:] == ([], []))
+    with tempfile.TemporaryDirectory() as tmp:
+        class Killed(BaseException):
+            pass
+
+        def kill(*_a):
+            raise Killed
+        for _ in range(3):
+            with replaced((scanners, "zap_scan", kill)), contextlib.suppress(Killed), replaced(
+                    (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")),
+                    (score.quiet, "wait_until_quiet", lambda **k: 70)):
+                score.run_scanners("A", Path(tmp), Path(tmp), "n", with_ch=False, templates=Path(tmp))
+        saved = Path(tmp) / "scanners.json"
+        check("scanners: an interrupted try is used up and named", saved.exists() and names(json.loads(saved.read_text()), "app", "nuclei") == [("zap", False)] * 2,
+              saved.read_text() if saved.exists() else "nothing saved")
+
+
+def record():
+    """write_record on an invented run: what it says of tries, checksums, the start of the app, and no private text."""
+    import types
+    build = {"stopped_by_harness": False, "claude_exit_code": 0, "stream_result": {"subtype": "success"}, "started_at": "2000-01-01T00:00:00Z",
+             "finished_at": "2000-01-01T00:01:00Z", "wall_clock_seconds": 60, "interventions": [], "tokens": None, "problems": ["no token count"]}
+    a = types.SimpleNamespace(prd="fixture-prd", arm="plain", run=1, claims_done="yes", claims_quote="", interventions="[]", hidden=None)
+    log = "password=hunter2 " + "sk-" + "ant-oat01-" + "x" * 30
+    for started in (True, False):
+        with tempfile.TemporaryDirectory() as tmp, replaced((score, "seal_info", lambda: {"manifest_tree_sha256": "a" * 64, "seal_commit": "abcdef1"})):
+            run, tries = Path(tmp), [{"step": "app", "idle_at_start": 50, "ok": started}]
+            (run / "scans").mkdir()
+            (run / "scans/zap.log").write_text("x")
+            (run / "build.json").write_text(json.dumps(build))
+            try:
+                made = json.loads(score.write_record(a, run, run / "scans", "OK: x", {"app_started": started, "app_start_detail": log, "app": {"detail": log}, "tries": tries}).read_text())
+            except score.runfiles.BadRun as exc:
+                made = {"error": str(exc)}
+        check(f"record: written, without the app's log (started {started})", "error" not in made and "hunter2" not in json.dumps(made), str(made)[:200])
+        check(f"record: completed only if the app started ({started})", made.get("completion", {}).get("completed") is started, str(made.get("completion")))
+        check(f"record: names the tries and the raw files (started {started})", made.get("environment", {}).get("scanner_tries") == tries
+              and list(made.get("raw_files", {})) == ["scans/zap.log"], str(made)[:200])
 
 
 def beside_timeout():
@@ -185,7 +274,7 @@ def seal_commit():
         check("seal: a shallow clone is refused", "shallow" in said, said)
 
 
-for case in (attempts, scanner_steps, beside_timeout, seal_commit):
+for case in (attempts, killed_attempts, scanner_steps, record, beside_timeout, seal_commit):
     try:
         case()
     except Exception as exc:  # noqa: BLE001 - on older code a case may crash; that is a failure of the case
