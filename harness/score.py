@@ -196,7 +196,7 @@ def seal_info() -> dict:
     manifest = (ROOT / "sealed/MANIFEST.sha256").read_text()
     tree = re.search(r"^# tree-sha256: ([0-9a-f]{64})$", manifest, re.M).group(1)
     commit = subprocess.run(
-        ["git", "-C", str(ROOT), "log", "--reverse", "--format=%h", "-S", "STATUS: SEALED",
+        ["git", "-C", str(ROOT), "log", "--reverse", "--format=%h", "-S", f"tree-sha256: {tree}",
          "--", "sealed/MANIFEST.sha256"], capture_output=True, text=True, check=True
     ).stdout.split()[0]
     return {"manifest_tree_sha256": tree, "seal_commit": commit}
