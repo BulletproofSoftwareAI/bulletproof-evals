@@ -33,6 +33,9 @@ success with no error, that reports as many findings as were delivered for it (d
 which the platform counts apart, aside), each with a known status. Otherwise, unless the app
 has no files for it, it is listed in `errored_scanners` with the reason, its counts are null,
 and `complete` is false. If no requested scanner ran, nothing is scored, and `note` says so.
+A finding or result that cannot be read, or a missing one, leaves the whole scan without numbers.
+The totals are of the requested scanners. The platform adds others for some apps only, so
+`note` gives their counts apart. A transcript line that cannot be read stops the token count.
 Known case: bandit 1.9.4 crashes, and reports nothing for the whole build, when a string it
 quotes holds a lone surrogate (`"\ud800"` in a test, for example).
 

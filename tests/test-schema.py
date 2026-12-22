@@ -48,6 +48,11 @@ CASES = [
     ("negative: complete, with an errored scanner in its list", scanned("errored", None, complete=True), False),
     ("negative: complete, with an errored scanner not in its list",
      scanned("errored", None, complete=True, errored_scanners=[]), False),
+    ("negative: ran, with no scanner at all", scanned("errored", None, scanners={}), False),
+    ("negative: ran, with no scanner that succeeded", (lambda r: r["scores"]["code_hardener"]["scanners"].pop("gitleaks") and r)(
+        scanned("errored", None)), False),
+    ("negative: did not run, with a requested scanner that succeeded", scanned("errored", None, ran=False, note="x", **dict.fromkeys(
+        ("critical", "high", "medium", "low", "info"))), False),
     ("negative: nothing scored, and no note that says so", scanned("errored", None, ran=False, **dict.fromkeys(
         ("critical", "high", "medium", "low", "info"))), False),
     ("positive: fixture record validates", VALID, True),

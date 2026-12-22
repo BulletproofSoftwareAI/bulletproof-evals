@@ -143,15 +143,23 @@ CH_ALLOWED_SKIP = "no_matching_files"
 CH_DISMISSED = ("deferred", "false_positive", "fixed", "ignored")  # every status but open
 
 
-def _ch_scan_fault(scan: dict, findings) -> str | None:
-    """Why no scanner of this scan can have numbers, or None."""
-    if scan.get("status") != "completed":
-        return f"the scan ended as {scan.get('status')}"
-    if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
-        return "the scan has no list of findings"
-    if len({str(f.get("id")) for f in findings}) != len(findings):
-        return "a finding was delivered twice or has no id"
-    said = (scan.get("dispositionsSummary") or {}).get("totalDismissed")
+def _ch_scan_fault(data: dict) -> str | None:
+    """Why no scanner of this scan can have numbers, or None if every entry can be read."""
+    scan, findings, skips = data.get("scan"), data.get("findings"), data.get("skipped_scanners")
+    if not isinstance(scan, dict) or scan.get("status") != "completed":
+        return f"the scan ended as {scan.get('status') if isinstance(scan, dict) else scan}"
+    for part, entries, fields in (("findings", findings, ("id", "scanId", "scanner", "severity")),
+                                  ("scannerResults", scan.get("scannerResults"), ("scanner", "status")),
+                                  ("skipped_scanners", [] if isinstance(skips, str) else skips, ("scanner",))):
+        if not isinstance(entries, list):
+            return f"{part} is not a list: {entries}"[:300]
+        for n, entry in enumerate(entries):
+            if not isinstance(entry, dict) or not all(entry.get(k) and isinstance(entry[k], str) for k in fields):
+                return f"{part}[{n}] is not an entry with {', '.join(fields)}"
+    if len({f["id"] for f in findings}) != len(findings) or {f["scanId"] for f in findings} - {data.get("scan_id")}:
+        return "a finding was delivered twice or is of another scan"
+    said = scan.get("dispositionsSummary")
+    said = said.get("totalDismissed") if isinstance(said, dict) else None
     got = sum(f.get("status") in CH_DISMISSED for f in findings)
     return None if type(said) is int and said == got else (
         f"the scan reports {said} dismissed findings, {got} were delivered")
@@ -166,19 +174,18 @@ def ch_scanners(data: dict) -> dict:
     delivered. Anything else is errored and has none, so a crash never reads as zero.
     The platform leaves dismissed findings out of its own count; the score keeps them, and
     `dismissed` and `dismissed_by` say how many they are and what dismissed them."""
-    scan = data.get("scan") or {}
-    skips = data.get("skipped_scanners")
-    no_files = {s.get("scanner") for s in (skips if isinstance(skips, list) else [])
-                if s.get("skipReason") == CH_ALLOWED_SKIP}
+    fault = _ch_scan_fault(data)
+    data = data if not fault else {"requested_scanners": data.get("requested_scanners"), "scan": {}}
+    skips = data.get("skipped_scanners") or []  # a text says why there is no list: no skip is then explained
+    no_files = {s["scanner"] for s in skips if s.get("skipReason") == CH_ALLOWED_SKIP} if type(skips) is list else set()
     rows: dict[str, list] = {}
-    for row in scan.get("scannerResults") or []:
-        rows.setdefault(row.get("scanner"), []).append(row)
+    for row in data["scan"].get("scannerResults") or []:
+        rows.setdefault(row["scanner"], []).append(row)
     found: dict[str, list] = {}
-    fault = _ch_scan_fault(scan, data.get("findings"))
-    for finding in data["findings"] if not fault else []:
-        found.setdefault(finding.get("scanner"), []).append(finding)
+    for finding in data.get("findings") or []:
+        found.setdefault(finding["scanner"], []).append(finding)
     requested = data.get("requested_scanners") or []
-    active = {n for n, got in rows.items() if any(r.get("status") != "skipped" for r in got)}
+    active = {n for n, got in rows.items() if any(r["status"] != "skipped" or r.get("error") or r.get("findingsCount") for r in got)}
     out = {}
     for name in [*requested, *sorted((active | set(found)) - set(requested), key=str)]:
         got, mine = rows.get(name, []), found.get(name, [])
@@ -192,8 +199,9 @@ def ch_scanners(data: dict) -> dict:
             reason = f"{len(got)} results for this scanner"
         elif row.get("error") or row.get("status") not in ("success", "skipped"):
             reason = str(row.get("error") or f"status {row.get('status')}")[:300]
-        elif any(f.get("status") not in ("open", *CH_DISMISSED) for f in mine):
-            reason = "a finding has an unknown status"
+        elif any(f.get("status") not in ("open", *CH_DISMISSED) or f["severity"].lower() not in SEVERITIES
+                 for f in mine):
+            reason = "a finding has an unknown status or severity"
         elif type(said) is not int or said != shown:
             reason = f"it reports {said} findings, {shown} were delivered"
         elif row["status"] == "skipped" and (mine or name not in no_files):
@@ -204,11 +212,10 @@ def ch_scanners(data: dict) -> dict:
             status = "success"
         counts = dict.fromkeys(SEVERITIES, 0 if status == "success" else None)
         for finding in mine if status == "success" else []:
-            sev = (finding.get("severity") or "info").lower()
-            counts[sev if sev in SEVERITIES else "info"] += 1
+            counts[finding["severity"].lower()] += 1
         why: dict[str, int] = {}
         for finding in waved if status == "success" else []:
-            said = str(finding.get("dismissedReason") or f"no reason given ({finding['status']})")[:200]
+            said = str(finding.get("dismissedReason") or f"no reason given ({finding['status']})")
             why[said] = why.get(said, 0) + 1
         out[str(name)] = {"requested": name in requested, "status": status, "reason": reason, **counts,
                           "dismissed": len(waved) if status == "success" else None, "dismissed_by": why}
@@ -216,16 +223,17 @@ def ch_scanners(data: dict) -> dict:
 
 
 def _ch_block(scanners: dict, version, path) -> dict:
-    """The totals of the scanners that succeeded. `complete` is false if any errored: the
+    """The totals of the requested scanners that succeeded; `note` gives the counts of those the
+    platform added by itself, which it does for one app and not for another. `complete` is false if any errored: the
     totals are then a part, and `errored_scanners` says whose findings are not in them."""
     errored = sorted(n for n, s in scanners.items() if s["status"] == "errored")
     ran = any(s["requested"] and s["status"] == "success" for s in scanners.values())
     out = _empty(ran, version, path)
     for sev in SEVERITIES if ran else ():
-        out[sev] = sum(s[sev] or 0 for s in scanners.values())
-    added = [n for n, s in scanners.items() if s["status"] == "success"]
-    note = None if ran else "no requested scanner ran, so nothing is scored" + (
-        f"; shown but not scored, added by the platform: {', '.join(added)}" if added else "")
+        out[sev] = sum(s[sev] or 0 for s in scanners.values() if s["requested"])
+    note = "; ".join([*([] if ran else ["no requested scanner ran, so nothing is scored"]), *(
+        f"shown but not in the totals, added by the platform: {n} " + ("/".join(str(s[sev]) for sev in SEVERITIES)
+        if s["status"] == "success" else s["status"]) for n, s in scanners.items() if not s["requested"])]) or None
     return {**out, "complete": ran and not errored, "note": note, "errored_scanners": errored,
             "scanners": scanners}
 

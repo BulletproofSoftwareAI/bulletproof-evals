@@ -146,13 +146,15 @@ def limit_events(stream: Path) -> list[dict]:
     return out
 
 
-def count_tokens(transcripts: Path, problems: list) -> dict:
+def count_tokens(transcripts: Path, problems: list, copied: bool = True) -> dict:
     """The token counts. If they cannot be had, the build's time and exit code are still kept."""
     try:
+        if not copied:
+            raise OSError("the transcripts could not be copied out; the container is kept")
         return token_counter.count(transcripts)
     except Exception as exc:  # the builder wrote these files, so anything can be wrong with them
         problems.append(f"token count impossible: {type(exc).__name__}: {exc}")
-        return dict.fromkeys((*token_counter.FIELDS, "total", "replies", "files"), 0)
+        return dict.fromkeys((*token_counter.FIELDS, "total", "replies", "files"))
 
 
 def model_usage_check(counted: dict, result: dict | None) -> dict:
@@ -164,7 +166,7 @@ def model_usage_check(counted: dict, result: dict | None) -> dict:
     stream["total"] = sum(stream.values())
     return {"stream_model_usage": stream, "transcripts": {k: counted[k] for k in stream},
             "total_ratio": (round(counted["total"] / stream["total"], 4)
-                            if stream["total"] else None)}
+                            if stream["total"] and counted["total"] else None)}
 
 
 def main() -> int:
@@ -237,8 +239,7 @@ def main() -> int:
         seconds = int((parse(finished) - parse(started)).total_seconds())
         exit_code = int(docker("inspect", "--format", "{{.State.ExitCode}}", name).stdout.strip())
         docker("cp", f"{name}:/work", out / "workspace")
-        docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts")
-        keep = False
+        keep = docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts", check=False).returncode != 0
     finally:
         awake.terminate()
         if proxy:
@@ -258,7 +259,7 @@ def main() -> int:
     too_big = []
     scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"], too_big)
     problems = []
-    counted = count_tokens(out / "transcripts", problems)
+    counted = count_tokens(out / "transcripts", problems, not keep)
     result = token_counter.stream_result(stream)
     cross = model_usage_check(counted, result)
     ratio = cross["total_ratio"]
@@ -290,7 +291,7 @@ def main() -> int:
                                               "total", "replies", "files")}))
     for problem in problems:
         print(f"PROBLEM: {problem}", file=sys.stderr)
-    return 1 if counted["replies"] == 0 else 0
+    return 0 if counted["replies"] else 1
 
 
 if __name__ == "__main__":

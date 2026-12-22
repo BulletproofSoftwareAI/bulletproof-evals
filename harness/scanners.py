@@ -113,9 +113,12 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
     findings, page = [], 1
     while True:
         res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit=500&page={page}")
-        batch = res.get("data") or []
+        batch = res.get("data")
         if isinstance(batch, dict):
-            batch = batch.get("findings") or []
+            batch = batch.get("findings")
+        if not isinstance(batch, list):  # saved as it is, so the scan is not read as clean
+            findings = f"page {page} of the findings has no list"
+            break
         findings.extend(batch)
         meta = res.get("meta") or {}
         pages = meta.get("totalPages") or meta.get("pages") or 1

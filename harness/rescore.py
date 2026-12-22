@@ -31,19 +31,16 @@ def diff(a, b, path=""):
     if isinstance(a, dict) and isinstance(b, dict):
         out = []
         for key in sorted(set(a) | set(b)):
-            out += diff(a.get(key), b.get(key), f"{path}.{key}")
+            out += diff(a.get(key, "<missing>"), b.get(key, "<missing>"), f"{path}.{key}")
         return out
-    return [] if a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
+    return [] if json.dumps(a) == json.dumps(b) else [f"{path}: record {a!r} != recomputed {b!r}"]
 
 
 def score_again(path: Path, record: dict, scores: dict, out: Path) -> list[str]:
     """Write the run's new record under out; return why it could not be."""
     if not record["timing"]["finished_at"]:
         return ["the run has no finish time"]
-    try:
-        counted = token_counter.count(path.parent / "transcripts")
-    except token_counter.BadTranscripts as exc:
-        return [f"token count impossible: {exc}"]
+    counted = token_counter.count(path.parent / "transcripts")
     if counted["total"] != record["tokens"]["total"]:
         return [f"the transcripts give {counted['total']} tokens, the record says {record['tokens']['total']}"]
     keep = [*token_counter.FIELDS, "total", "by_agent"]
@@ -94,7 +91,10 @@ def main() -> int:
         if not a.out:
             problems += diff(record["scores"], again)
         elif not problems:
-            problems = score_again(path, record, again, a.out / rel)
+            try:
+                problems = score_again(path, record, again, a.out / rel)
+            except (token_counter.BadTranscripts, OSError) as exc:  # the other runs still get theirs
+                problems = [f"no new record: {type(exc).__name__}: {exc}"]
         if problems:
             bad += 1
             print(f"DIFF {rel}")
@@ -105,8 +105,8 @@ def main() -> int:
             ch = again["code_hardener"]
             partial = "" if ch["complete"] else (
                 f"; Code Hardener {'PARTIAL' if ch['ran'] else 'NOT SCORED'}, errored: "
-                f"{', '.join(ch['errored_scanners']) or 'none'}"
-                + (f"; {ch['note']}" if ch["note"] else ""))
+                f"{', '.join(ch['errored_scanners']) or 'none'}")
+            partial += f"; {ch['note']}" if ch["note"] else ""
             print(f"{'NEW ' if a.out else 'OK  '} {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
                   f"{cov['criteria_met']}/{cov['criteria_total']}, "
                   + ("scored again, tokens counted again (completion is the old record's)" if a.out else

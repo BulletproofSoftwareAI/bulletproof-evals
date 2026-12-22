@@ -3,7 +3,7 @@
 
     python3 harness/compare.py RECORD_JSON RECORD_JSON
 
-Only scanners that succeeded in both runs are compared. The others are named with what
+Only requested scanners that succeeded in both runs are compared. The others are named with what
 happened to them, and their findings are in no total.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ def compare(a: dict, b: dict) -> tuple[dict, dict]:
     for name in sorted(set(one) | set(two)):
         pair = one.get(name), two.get(name)
         states = tuple(s["status"] if s else "not run" for s in pair)
-        if states == ("success", "success"):
+        if states == ("success", "success") and all(s["requested"] for s in pair):
             both[name] = pair
         else:
             left_out[name] = states
@@ -48,6 +48,8 @@ def main() -> int:
           "NOTHING TO COMPARE: no scanner succeeded in both runs")
     for name, (x, y) in left_out.items():
         print(f"left out: {name} ({x} / {y})")
+    for r in (a, b):
+        print(f"note on {r['run_id']}: {r['scores']['code_hardener']['note']}")
     return 0 if both else 1
 
 

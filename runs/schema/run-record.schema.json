@@ -168,7 +168,7 @@
       "properties": {
         "ran": { "type": "boolean", "description": "false if no requested scanner succeeded; counts stay null" },
         "complete": { "type": "boolean", "description": "false if any scanner errored: the counts are then only of those that succeeded" },
-        "note": { "type": ["string", "null"], "description": "Says so if no requested scanner ran, and names what the platform added, which is shown but not scored" },
+        "note": { "type": ["string", "null"], "description": "Says so if no requested scanner ran, and gives the counts of any scanner the platform added, which are not in the totals" },
         "errored_scanners": { "type": "array", "items": { "type": "string" } },
         "scanners": {
           "type": "object",
@@ -198,8 +198,8 @@
         "then": { "properties": { "errored_scanners": { "maxItems": 0 }, "scanners": { "additionalProperties": { "properties": { "status": { "enum": ["success", "skipped"] } } } } } }
       }],
       "if": { "properties": { "ran": { "const": true } } },
-      "then": { "properties": { "critical": { "type": "integer", "minimum": 0 }, "high": { "type": "integer", "minimum": 0 }, "medium": { "type": "integer", "minimum": 0 }, "low": { "type": "integer", "minimum": 0 }, "info": { "type": "integer", "minimum": 0 } } },
-      "else": { "properties": { "complete": { "const": false }, "note": { "type": "string" }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
+      "then": { "properties": { "scanners": { "not": { "additionalProperties": { "not": { "properties": { "requested": { "const": true }, "status": { "const": "success" } } } } } }, "critical": { "type": "integer", "minimum": 0 }, "high": { "type": "integer", "minimum": 0 }, "medium": { "type": "integer", "minimum": 0 }, "low": { "type": "integer", "minimum": 0 }, "info": { "type": "integer", "minimum": 0 } } },
+      "else": { "properties": { "complete": { "const": false }, "scanners": { "additionalProperties": { "not": { "properties": { "requested": { "const": true }, "status": { "const": "success" } } } } }, "note": { "type": "string" }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
     },
     "finding_score": {
       "type": "object",

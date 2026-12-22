@@ -57,6 +57,26 @@ def _agent(path: Path, main: bool) -> dict:
             "description": what[:200] if what else None}
 
 
+def _replies(path: Path, name: str):
+    """(id, model, sizes) of each reply entry. A line that cannot be read in full stops the count."""
+    n = 0
+    try:
+        for n, line in enumerate(path.read_bytes().split(b"\n"), 1):
+            entry = json.loads(line.decode()) if line.strip() else {}
+            if entry.get("type") != "assistant":
+                continue
+            message = entry["message"]
+            key = message.get("id") or entry.get("requestId") or entry.get("uuid")
+            model, usage = message.get("model") or "unknown", message["usage"]
+            sizes = {k: 0 if k.startswith("cache") and usage.get(f) is None else usage[f] for k, f in FIELDS.items()}
+            if not (key and isinstance(key, str) and isinstance(model, str)
+                    and all(type(size) is int and size >= 0 for size in sizes.values())):
+                raise ValueError("a reply's id, model or token count is not usable")
+            yield key, model, sizes
+    except Exception as exc:  # the builder wrote it, so anything can be wrong with it
+        raise BadTranscripts(f"{name}, line {n}: {type(exc).__name__}: {exc}"[:300]) from exc
+
+
 def count(transcripts: Path) -> dict:
     replies: dict[str, tuple[dict, str, Path]] = {}
     # Never follow a link the builder may have planted in its transcripts directory.
@@ -65,45 +85,20 @@ def count(transcripts: Path) -> dict:
                    and not os.path.islink(os.path.join(d, f)) and os.path.isfile(os.path.join(d, f)))
     subs = {p for p in files if "subagents" in p.relative_to(transcripts).parts}
     files.sort(key=lambda p: p in subs)  # a reply copied to a subagent stays main's
-    bad = 0
     for path in files:
-        for line in path.read_text(errors="replace").splitlines():
-            if not line.strip():
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                bad += 1
-                continue
-            if not isinstance(entry, dict) or not isinstance(entry.get("message") or {}, dict):
-                raise BadTranscripts(f"{path.name}: an entry or its message is not an object")
-            if entry.get("type") != "assistant":
-                continue
-            message = entry.get("message") or {}
-            usage = message.get("usage")
-            if not isinstance(usage, dict):
-                continue
-            key = message.get("id") or entry.get("requestId") or entry.get("uuid")
-            if not key:
-                continue
-            model = message.get("model") or "unknown"
-            sizes = [0 if usage.get(f) is None else usage[f] for f in FIELDS.values()]
-            if not (isinstance(key, str) and isinstance(model, str)
-                    and all(type(n) is int and n >= 0 for n in sizes)):
-                raise BadTranscripts(f"{path.name}: a reply's id, model or token count is not usable")
+        for key, model, sizes in _replies(path, str(path.relative_to(transcripts))):
             held = replies.get(key)
-            if held is None or (usage.get("output_tokens") or 0) > (held[0].get("output_tokens") or 0):
-                replies[key] = (usage, model, held[2] if held else path)
+            if held is None or sizes["output"] > held[0]["output"]:
+                replies[key] = (sizes, model, held[2] if held else path)
     if not replies:
         raise BadTranscripts("no reply to count")
     totals = {name: 0 for name in FIELDS}
     by_model: dict[str, dict[str, int]] = {}
     agents = {p: {**_agent(p, p not in subs), "replies": 0, **dict.fromkeys(FIELDS, 0), "total": 0} for p in files}
-    for usage, model, path in replies.values():
+    for sizes, model, path in replies.values():
         slot = by_model.setdefault(model, {name: 0 for name in FIELDS})
         agents[path]["replies"] += 1
-        for name, field in FIELDS.items():
-            value = usage.get(field) or 0
+        for name, value in sizes.items():
             totals[name] += value
             slot[name] += value
             agents[path][name] += value
@@ -114,7 +109,6 @@ def count(transcripts: Path) -> dict:
         "replies": len(replies),
         "files": len(files),
         "subagent_files": len(subs),
-        "unparsed_lines": bad,
         "by_model": by_model,
         "by_agent": sorted(agents.values(), key=lambda a: (-a["total"], a["agent"])),
     }

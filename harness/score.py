@@ -203,6 +203,12 @@ def seal_info() -> dict:
     return {"manifest_tree_sha256": tree, "seal_commit": commit}
 
 
+def run_tokens(run_dir: Path) -> dict:
+    """The build's token counts; counted again from its transcripts if the build has none per agent."""
+    toks = json.loads((run_dir / "build.json").read_text())["tokens"]
+    return toks if "by_agent" in toks else token_counter.count(run_dir / "transcripts")
+
+
 def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) -> Path:
     build = json.loads((run_dir / "build.json").read_text())
     arm = load_arm(a.arm)
@@ -215,7 +221,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
                   **scoring.scanner_scores(scans),
                   "requirement_coverage": {"criteria_total": None, "criteria_met": None,
                                            "map_path": None}}
-    toks = build["tokens"]
+    toks = run_tokens(run_dir)
     result = build.get("stream_result") or {}
     limits = build.get("service_limit_events") or []
     stopped_on_own = (not build["stopped_by_harness"] and build["claude_exit_code"] == 0
@@ -298,8 +304,10 @@ def main() -> int:
         print(json.dumps({k: meta[k] for k in ("app_started", "app_start_detail")}))
         return 0
     run_dir = a.run_dir or ROOT / "runs" / a.prd / a.arm / f"run-{a.run}"
-    if "by_agent" not in json.loads((run_dir / "build.json").read_text())["tokens"]:
-        sys.exit("REFUSED: build.json has no tokens per agent; nothing was scanned")
+    try:
+        run_tokens(run_dir)
+    except token_counter.BadTranscripts as exc:
+        sys.exit(f"REFUSED: the tokens cannot be counted, so nothing was scanned: {exc}")
     scans = run_dir / "scans"
     letter = PRD_LETTER.get(a.prd)
     a.hidden = a.hidden.resolve()

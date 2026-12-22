@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "harness"))
 import build  # noqa: E402
 import compare  # noqa: E402
+import rescore  # noqa: E402
 import scanners  # noqa: E402
 import score  # noqa: E402
 import scoring  # noqa: E402
@@ -134,23 +135,26 @@ def ch_case():
     waved = {"scanner": "gitleaks", "severity": "high", "status": "ignored", "dismissedReason": "[Auto] a rule"}
 
     def score(change=None, findings=(low, waved), skipped="no_matching_files", status="completed", more=(),
-              waived=("checkov",), dismissed=None):
+              waived=("checkov",), dismissed=None, spoil=None):
         """The score of a scan whose bandit row is changed, with more result rows added."""
         rows = [{"scanner": "gitleaks", "status": "success", "findingsCount": 0},
                 {"scanner": "bandit", "status": "success", "findingsCount": 1, **(change or {})},
                 {"scanner": "checkov", "status": "skipped", "findingsCount": 0},
                 {"scanner": "never-asked", "status": "skipped", "findingsCount": 0}, *more]
         if findings is not None:
-            findings = [{"id": f"id-{n}", **f} for n, f in enumerate(findings)]
+            findings = [{"id": f"id-{n}", "scanId": "s1", **f} for n, f in enumerate(findings)]
             if dismissed is None:
                 dismissed = sum(f["status"] == "ignored" for f in findings)
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "code-hardener.json"
-            raw.write_text(json.dumps({
-                "tool_version": "v", "requested_scanners": req, "findings": findings,
+            data = {
+                "tool_version": "v", "scan_id": "s1", "requested_scanners": req, "findings": findings,
                 "skipped_scanners": [{"scanner": s, "skipReason": skipped} for s in waived],
                 "scan": {"status": status, "scannerResults": [r for r in rows if r],
-                         "dispositionsSummary": {"totalDismissed": dismissed}}}))
+                         "dispositionsSummary": {"totalDismissed": dismissed}}}
+            if spoil:
+                spoil(data)
+            raw.write_text(json.dumps(data))
             return scoring.ch_counts(raw)
 
     whole = score()
@@ -169,12 +173,13 @@ def ch_case():
             ("reports no number of findings", score({"findingsCount": None})),
             ("reports true for its number of findings", score({"findingsCount": True})),
             ("has a finding of an unknown status", score({"findingsCount": 0}, findings=(waved, {**low, "status": "odd"}))),
+            ("has a finding of an unknown severity", score(findings=(waved, {**low, "severity": "blocker"}))),
             ("has a finding of no status", score(findings=(waved, {**low, "status": None}))),
             ("was skipped with an error", score({"status": "skipped", "error": "x", "findingsCount": 0},
                                                 findings=(waved,), waived=("checkov", "bandit"))),
             ("was skipped and reports findings", score({"status": "skipped", "findingsCount": 3},
                                                        findings=(waved,), waived=("checkov", "bandit"))),
-            ("has no result", score({"scanner": "never-asked", "status": "skipped"}, findings=(waved,))),
+            ("has no result", score({"scanner": "never-asked", "status": "skipped", "findingsCount": 0}, findings=(waved,))),
             ("has two results", score(more=[{"scanner": "bandit", "status": "success", "findingsCount": 1}]))):
         entry = got["scanners"]["bandit"]
         check(f"ch: a scanner that {what} is errored without numbers, and the others count",
@@ -182,6 +187,27 @@ def ch_case():
               and got["low"] == 0 and entry["reason"] and all(entry[s] is None for s in scoring.SEVERITIES),
               json.dumps(got)[:300])
     check("ch: a skip for another reason is an error", score(skipped="timeout")["errored_scanners"] == ["checkov"])
+    for what, spoil in (
+            ("a finding with no id", lambda d: d["findings"][0].pop("id")),
+            ("a finding of another scan", lambda d: d["findings"][0].update(scanId="s0")),
+            ("a finding with a number as its severity", lambda d: d["findings"][0].update(severity=3)),
+            ("an empty result row", lambda d: d["scan"]["scannerResults"].append(None)),
+            ("a findings page that had no list", lambda d: d.update(findings="page 1 of the findings has no list")),
+            ("an empty skip", lambda d: d["skipped_scanners"].append(None))):
+        try:
+            got = score(spoil=spoil)
+        except Exception as exc:
+            got = {"ran": f"crashed: {type(exc).__name__}", "high": 0, "errored_scanners": []}
+        check(f"ch: a scan with {what} gives no counts and says why", got["ran"] is False and got["high"] is None
+              and got["errored_scanners"] == sorted(req) and got["scanners"]["bandit"]["reason"], json.dumps(got)[:300])
+    check("ch: if the reasons for skips could not be had, only the skipped scanner is an error", score(
+        spoil=lambda d: d.update(skipped_scanners="dispositions unavailable: x"))["errored_scanners"] == ["checkov"])
+    hidden_row = score(more=[{"scanner": "spectral", "status": "skipped", "error": "x", "findingsCount": 1}])
+    check("ch: an added scanner skipped with an error is named", hidden_row["errored_scanners"] == ["spectral"])
+    extra = score(findings=(low, waved, {**low, "scanner": "spectral", "severity": "high"}),
+                  more=[{"scanner": "spectral", "status": "success", "findingsCount": 1}])
+    check("ch: an added scanner is not in the totals, and the note gives its counts",
+          extra["high"] == 1 and extra["complete"] and "spectral 0/1/0/0/0" in (extra["note"] or ""), str(extra["note"]))
     added = score(more=[{"scanner": "spectral", "status": "error", "error": "x"}])
     check("ch: a scanner the platform added is held to the same rule",
           added["errored_scanners"] == ["spectral"] and not added["scanners"]["spectral"]["requested"])
@@ -198,7 +224,7 @@ def ch_case():
                        {"scanner": "gitleaks", "status": "error"}])
     check("ch: no requested scanner ran, and the record says the added one is shown but not scored",
           not only["ran"] and only["low"] is None and only["scanners"]["spectral"]["low"] == 1
-          and "not scored" in (only.get("note") or "") and "spectral" in only["note"], json.dumps(only.get("note")))
+          and "nothing is scored" in (only.get("note") or "") and "spectral 0/0/0/1/0" in only["note"], json.dumps(only.get("note")))
     crashed = score({"status": "error", "error": "Traceback"})
     records = [{"run_id": r, "scores": {"code_hardener": c}} for r, c in (("a", whole), ("b", crashed))]
     both, left_out = compare.compare(*records)
@@ -214,6 +240,34 @@ def ch_case():
           res.stdout[-200:] + res.stderr[-200:])
 
 
+    unscored = {"ran": False, "scanners": {"spectral": {**whole["scanners"]["bandit"], "requested": False}}}
+    records = [{"run_id": r, "scores": {"code_hardener": unscored}} for r in "ab"]
+    check("compare: an added scanner is not compared, even if both runs have it", not compare.compare(*records)[0])
+
+
+def pages_case():
+    """A findings page without a list is saved as such, not as an empty list."""
+    kept = {n: getattr(scanners, n) for n in ("stage_source", "_ch", "ch_version")}
+
+    def answer(method, path, *_):
+        if "/findings" in path:
+            return {"data": None}
+        return {"data": {"id": "s", "status": "completed", "skippedScanners": []}}
+    try:
+        scanners.stage_source, scanners.ch_version, scanners._ch = lambda *_: None, lambda: "v", answer
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = scanners.ch_scan(Path(tmp), "x", Path(tmp) / "code-hardener.json")
+    finally:
+        for name, was in kept.items():
+            setattr(scanners, name, was)
+    check("scanners: a findings page with no list is not saved as an empty list", raw["findings"] != [], str(raw["findings"]))
+
+
+def diff_case():
+    for what, a, b in (("a missing field and a null", {"n": None}, {}), ("false and 0", {"n": False}, {"n": 0})):
+        check(f"rescore: {what} are different", len(rescore.diff(a, b)) == 1 and not rescore.diff(a, a))
+
+
 def control_case():
     """The Code Hardener control, on made-up scans in which gitleaks ran or crashed."""
     spec = importlib.util.spec_from_file_location("ch_control", ROOT / "harness/controls/code-hardener.py")
@@ -223,8 +277,8 @@ def control_case():
     def scan(crash, src, name, out):
         planted = "planted" in name
         ok = {"scanner": "gitleaks", "status": "success", "findingsCount": int(planted)}
-        raw = {"scan_id": "s", "tool_version": "v", "requested_scanners": ["gitleaks", "bandit"], "findings": [
-            {"id": "1", "scanner": "gitleaks", "severity": "high", "status": "open"}] if planted else [],
+        raw = {"scan_id": "s", "skipped_scanners": [], "tool_version": "v", "requested_scanners": ["gitleaks", "bandit"], "findings": [
+            {"id": "1", "scanId": "s", "scanner": "gitleaks", "severity": "high", "status": "open"}] if planted else [],
             "scan": {"status": "completed", "dispositionsSummary": {"totalDismissed": 0}, "scannerResults": [
                 {"scanner": "gitleaks", "status": "error", "findingsCount": 0} if crash and not planted else ok,
                 {"scanner": "bandit", "status": "success", "findingsCount": 0}]}}
@@ -246,7 +300,8 @@ def control_case():
 
 
 def early_case():
-    kept, said = (score.image_id, score.verify_seal, sys.argv), None
+    said = {}
+    kept = (score.image_id, score.verify_seal, sys.argv)
     try:
         score.image_id = lambda _image: score.load_arm("plain")["image_id"]
         score.verify_seal = lambda _hidden: sys.exit("went on to score")
@@ -254,13 +309,18 @@ def early_case():
             (Path(tmp) / "build.json").write_text(json.dumps({"tokens": {"total": 1}}))
             sys.argv = ["x", "record", "--prd", "prd-a", "--arm", "plain", "--run", "1", "--run-dir", tmp,
                         "--claims-done", "yes", "--hidden", tmp, "--templates", tmp]
-            try:
-                score.main()
-            except SystemExit as exc:
-                said = str(exc)
+            for lines in ("", json.dumps({"type": "assistant", "message": {"id": "m", "usage": {
+                    "input_tokens": 1, "output_tokens": 1}}})):
+                (Path(tmp) / "transcripts").mkdir(exist_ok=True)
+                (Path(tmp) / "transcripts/s.jsonl").write_text(lines)
+                try:
+                    score.main()
+                except SystemExit as exc:
+                    said[bool(lines)] = str(exc)
     finally:
         score.image_id, score.verify_seal, sys.argv = kept
-    check("early: a build without tokens per agent is refused before scoring", "REFUSED" in (said or ""), str(said))
+    check("early: a build whose tokens cannot be counted is refused before scoring", "REFUSED" in said[False], said[False])
+    check("early: a build with no count is counted again from its transcripts", said[True] == "went on to score", said[True])
 
 
 def stopped(path: Path) -> str:
@@ -295,14 +355,34 @@ def agents_case():
         for what, line in (("is not an object", "5"), ("has a list as its message", '{"type": "assistant", "message": [1]}'),
                            *((f"has {bad!r} tokens", reply("m1", 1).replace('"output_tokens": 1', f'"output_tokens": {json.dumps(bad)}'))
                              for bad in (-1, 1.5, True, "7")),
-                           ("has a list as its id", reply(["m"], 1)), ("is missing: no reply", "")):
+                           ("has a list as its id", reply(["m"], 1)), ("is missing: no reply", ""),
+                           ("is cut off", reply("m1", 1) + '{"type": "assis'), ("has no id", reply("m1", 1) + reply(None, 9)),
+                           ("has no usage", reply("m1", 1) + '{"type": "assistant", "message": {"id": "m2"}}'),
+                           ("has a list as its usage", reply("m1", 1) + '{"type": "assistant", "message": {"id": "m2", "usage": []}}'),
+                           ("is nested too deep", reply("m1", 1) + "[" * 200_000)):
             (inside / "s.jsonl").write_text(line)
             check(f"tokens: a transcript entry that {what} stops the count", stopped(inside) == "BadTranscripts", stopped(inside))
         check("tokens: no transcripts directory stops the count", stopped(inside / "none") == "BadTranscripts")
+        (inside / "s.jsonl").write_text(reply("m1", 1) + "{")
+        try:
+            where = str(tokens.count(inside)["total"])
+        except Exception as exc:
+            where = str(exc)
+        check("tokens: the message names the file and the line", "s.jsonl, line 2" in where, where)
+        (inside / "s.jsonl").write_text(json.dumps({**json.loads(reply("m1", 1)), "text": "a\u2028b\u0085c"},
+                                                   ensure_ascii=False) + "\n" + reply("m2", 1))
+        check("tokens: a Unicode line break inside a string does not split a reply",
+              stopped(inside) == "counted 14", stopped(inside))
+        problems = []
+        try:
+            build.count_tokens(inside, problems, False)
+        except TypeError:
+            pass
+        check("build: transcripts that were not copied whole are not counted", len(problems) == 1, str(problems))
         problems = []
         lost = getattr(build, "count_tokens", lambda *_: {})(inside / "none", problems)
         check("build: a count that stops is a problem of the build, which is still recorded",
-              lost.get("replies") == 0 and "by_agent" not in lost and len(problems) == 1, str(problems))
+              lost.get("replies", 0) is None and lost.get("total", 0) is None and "by_agent" not in lost and len(problems) == 1, str(problems))
     check("tokens: a type or description that is not text is unknown", [
         (a["type"], a["description"]) for a in odd if a["agent"] == "agent-b"] == [("subagent: unknown", None)], json.dumps(odd)[:200])
     check("tokens: a transcript of copies has a row of its own, and the first owner keeps the reply",
@@ -385,6 +465,15 @@ def rescore_case(hidden: Path):
         rec_path.write_text(json.dumps(rec))
         res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(copy)],
                              capture_output=True, text=True)
+        rec["scores"]["zap"]["high"] -= 1
+        rec["scores"]["code_hardener"]["medium"] += 1
+        rec_path.write_text(json.dumps(rec))
+        total = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(copy)], capture_output=True, text=True)
+        check("rescore: a Code Hardener total that its scanners do not give is a difference",
+              total.returncode == 1 and ".code_hardener.medium: record" in total.stdout, total.stdout[-200:])
+        rec["scores"]["code_hardener"]["medium"] -= 1
+        rec["scores"]["zap"]["high"] += 1
+        rec_path.write_text(json.dumps(rec))
         check("rescore: a changed score is a difference", res.returncode == 1 and "DIFF" in res.stdout,
               f"exit {res.returncode}")
         usage = {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 4}
@@ -395,6 +484,17 @@ def rescore_case(hidden: Path):
         side.mkdir(parents=True)
         (side / "agent-a.jsonl").write_text("")
         login = "sk-ant-oat01-" + "Q" * 95
+        # A run before this one that cannot be scored must not stop it.
+        broken = copy / "prd-a/conductor/run-1"
+        shutil.copytree(rec_path.parent, broken)
+        (broken / "transcripts/s.jsonl").write_text("{")
+        broken_rec = {**rec, "timing": {**rec["timing"], "finished_at": "2000-01-01T01:00:00Z"}}
+        (broken / "record.json").write_text(json.dumps(broken_rec))
+        res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(copy), "--out", f"{tmp}/one"],
+                             capture_output=True, text=True)
+        check("rescore --out: a run that cannot be scored does not stop the next one",
+              res.returncode == 1 and "2 record(s)" in res.stdout and "s.jsonl, line 1" in res.stdout, res.stdout[-300:])
+        shutil.rmtree(broken)
         for what, total, finished, said, want in (
                 ("a finished run", 10, "2000-01-01T01:00:00Z", "Build it", 0),
                 ("another token total", 11, "2000-01-01T01:00:00Z", "Build it", 1),
@@ -441,6 +541,8 @@ def main() -> int:
     unscored_case(hidden)
     ch_case()
     agents_case()
+    pages_case()
+    diff_case()
     control_case()
     early_case()
     build_case()
