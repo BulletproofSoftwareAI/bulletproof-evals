@@ -828,6 +828,43 @@ def arms_case():
     check("arms: only arm-specific fields differ", not differ, f"also differ: {differ}")
 
 
+def seal_commit_case():
+    """After a second seal, a record names the commit of the seal in force, not the replaced one."""
+    import score
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        slot = repo / "sealed/MANIFEST.sha256"
+        slot.parent.mkdir()
+
+        def git(*args):
+            return subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                   "-c", "commit.gpgsign=false", *args],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+
+        def commit(text):
+            slot.write_text(text)
+            git("add", "sealed/MANIFEST.sha256")
+            git("commit", "-qm", "slot")
+            return git("rev-parse", "--short", "HEAD")
+
+        def sealed(digit):
+            return f"# STATUS: SEALED\n# tree-sha256: {digit * 64}\n"
+
+        git("init", "-q")
+        commit("# STATUS: UNSEALED\n")
+        first = commit(sealed("a"))
+        kept, score.ROOT = score.ROOT, repo
+        try:
+            check("seal commit: the only seal", score.seal_info()["seal_commit"] == first)
+            commit("# STATUS: UNSEALED\n")
+            second = commit(sealed("b"))
+            got = score.seal_info()
+        finally:
+            score.ROOT = kept
+        check("seal commit: the second seal, not the replaced one",
+              got == {"manifest_tree_sha256": "b" * 64, "seal_commit": second}, f"{got}, first {first}, second {second}")
+
+
 def write_case(hidden: Path, runs: Path, rec_path: Path):
     """--write turns a 1.0 record with one errored scanner into a 1.1 record that
     reproduces, keeping its token totals; it refuses if the transcripts give other totals."""
@@ -1099,6 +1136,7 @@ def main() -> int:
         print("usage: python3 tests/test-harness.py [<hidden-tests-dir>]", file=sys.stderr)
         return 2
     hidden = Path(sys.argv[1]).resolve() if sys.argv[1:] else None
+    seal_commit_case()
     tokens_case()
     breakdown_case()
     marker_case()
