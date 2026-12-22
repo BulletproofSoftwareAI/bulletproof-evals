@@ -207,7 +207,7 @@ def answers(name: str, seconds: int = 30) -> bool:
     """Whether GET /healthz answers 200 within that time: after the start, during each scan and after it."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        code = docker("exec", name, "curl", "-s", "-o", "/dev/null", "-m", "2", "-w",
+        code = docker("exec", name, "curl", "-s", "-o", "/dev/null", "-m", "5", "-w",
                       "%{http_code}", "http://127.0.0.1:8080/healthz", check=False).stdout.strip()
         if code == "200":
             return True

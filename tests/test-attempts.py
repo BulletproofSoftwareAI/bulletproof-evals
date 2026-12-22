@@ -239,6 +239,11 @@ def app_answers():
                       (score, "time", type("Clock", (), {"monotonic": lambda: next(clock), "sleep": lambda s: None}))):
             got = score.answers("name")
         check(f"app: {codes} within 30 s is {want}", got is want, str(got))
+    told = []
+    with replaced((score, "docker", lambda *a, **k: told.append(a) or subprocess.CompletedProcess(a, 0, "200", ""))):
+        score.answers("name")
+        scanners_wait = re.search(r'"-timeout", "(\d+)"', (Path(score.__file__).parent / "scanners.py").read_text()).group(1)
+    check("app: a question waits as long as a request of Nuclei", told[0][told[0].index("-m") + 1] == scanners_wait, str(told))
 
 
 def app_during_a_scan():
