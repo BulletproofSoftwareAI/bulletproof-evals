@@ -193,6 +193,16 @@ def beside_score(scans: Path) -> dict | None:
     return {"passed": outcomes.count("pass"), "total": len(outcomes) if ended else None}
 
 
+def token_block(build: dict) -> dict:
+    """The record's token counts from build.json, or nulls with the reason."""
+    toks, fields = build.get("tokens"), ("input", "output", "cache_read", "cache_creation", "total")
+    if not toks:
+        return {**dict.fromkeys(fields), "source": "; ".join(build.get("problems") or ["no token count was saved"])}
+    return {**{k: toks[k] for k in fields}, **{k: toks[k] for k in ("by_agent",) if k in toks},
+            "source": f"harness/tokens.py over every session transcript (main + {toks['subagent_files']} subagent files), "
+                      f"{toks['replies']} replies deduplicated by message id"}
+
+
 def all_scores(prd_letter: str, scans: Path, hidden: Path) -> dict:
     ht = hidden_tests(prd_letter, scans, hidden)
     cov = coverage(prd_letter, scans, hidden, ht.pop("_attempt"), ht.pop("_result"))

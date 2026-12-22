@@ -273,7 +273,6 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
                                            "security_total": None, "security_met": None,
                                            "map_path": None},
                   "beside": None}
-    toks = build["tokens"]
     result = build.get("stream_result") or {}
     limits = build.get("service_limit_events") or []
     stopped_on_own = (not build["stopped_by_harness"] and build["claude_exit_code"] == 0
@@ -305,13 +304,11 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
         },
         "timing": {"started_at": build["started_at"], "finished_at": build["finished_at"],
                    "wall_clock_seconds": build["wall_clock_seconds"]},
-        "tokens": {k: toks[k] for k in ("input", "output", "cache_read", "cache_creation", "total")}
-        | {"source": "harness/tokens.py over every session transcript (main + "
-                     f"{toks['subagent_files']} subagent files), {toks['replies']} replies "
-                     "deduplicated by message id"},
+        "tokens": scoring.token_block(build),
         "completion": {"completed": completed, "reason": reason},
         "human_interventions": build["interventions"] + json.loads(a.interventions or "[]"),
         "scores": scores,
+        "raw_files": runfiles.checksums(scans, run_dir),
     }
     out = run_dir / "record.json"
     runfiles.write_new({out: record})

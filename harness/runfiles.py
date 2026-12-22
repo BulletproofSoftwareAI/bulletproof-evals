@@ -6,6 +6,7 @@ smaller number. Raw text of a tool never goes into a record, only a reason in ou
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -74,6 +75,11 @@ def tree_files(root: Path, suffix: str) -> list[Path]:
                 raise BadRun(f"{path}: is a link")
         found += [Path(folder) / n for n in names if n.endswith(suffix)]
     return sorted(found)
+
+
+def checksums(folder: Path, base: Path) -> dict[str, str]:
+    """The SHA-256 of every file under folder: the raw answers stay on the machine, the record names them."""
+    return {str(p.relative_to(base)): hashlib.sha256(p.read_bytes()).hexdigest() for p in tree_files(folder, "")}
 
 
 # ---------------------------------------------------------------- one Code Hardener scan
