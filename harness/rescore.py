@@ -10,7 +10,8 @@ scorer used, and compared field by field. Exit 0 only if every record reproduces
 
 --out scores finished runs again under the current rules: each run gets a new record in
 NEW_DIR, from its saved raw output and transcripts, and its old record is left as it is.
-A run whose transcripts no longer give its recorded token total gets none.
+A run gets none if it has no finish time, if its transcripts no longer give its recorded token
+total, or if the new record would hold a login.
 """
 from __future__ import annotations
 
@@ -37,15 +38,23 @@ def diff(a, b, path=""):
 
 def score_again(path: Path, record: dict, scores: dict, out: Path) -> list[str]:
     """Write the run's new record under out; return why it could not be."""
-    counted = token_counter.count(path.parent / "transcripts")
+    if not record["timing"]["finished_at"]:
+        return ["the run has no finish time"]
+    try:
+        counted = token_counter.count(path.parent / "transcripts")
+    except token_counter.BadTranscripts as exc:
+        return [f"token count impossible: {exc}"]
     if counted["total"] != record["tokens"]["total"]:
         return [f"the transcripts give {counted['total']} tokens, the record says {record['tokens']['total']}"]
     keep = [*token_counter.FIELDS, "total", "by_agent"]
     new = {**record, "schema_version": "1.1", "scores": scores,
-           "tokens": {**{k: counted[k] for k in keep}, "source": record["tokens"]["source"]}}
+           "tokens": {**{k: counted[k] for k in keep}, "source": token_counter.source(counted)}}
+    text = json.dumps(new, indent=2) + "\n"
+    if "sk-ant-" in text:  # names and descriptions come from files the builder wrote
+        return ["the new record would hold an sk-ant- token shape"]
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "x") as handle:  # never over a record that is there
-        handle.write(json.dumps(new, indent=2) + "\n")
+        handle.write(text)
     return []
 
 
@@ -74,16 +83,18 @@ def main() -> int:
             again = scoring.all_scores(PRD_LETTER[record["prd_id"]], path.parent / "scans",
                                        a.hidden.resolve())
         rel = path.relative_to(a.runs)
-        problems = (score_again(path, record, again, a.out / rel) if a.out
-                    else diff(record["scores"], again))
         # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
         # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
         # and the stream log are git-ignored and may legitimately mention the string).
         committed = [path.parent / "record.json", path.parent / "build.json",
                      *(path.parent / "scans").rglob("*")]
-        problems += [f"{f.relative_to(path.parent)}: holds an sk-ant- token shape"
+        problems = [f"{f.relative_to(path.parent)}: holds an sk-ant- token shape"
                      for f in committed if f.is_file() and not f.is_symlink()
                      and b"sk-ant-" in f.read_bytes()]
+        if not a.out:
+            problems += diff(record["scores"], again)
+        elif not problems:
+            problems = score_again(path, record, again, a.out / rel)
         if problems:
             bad += 1
             print(f"DIFF {rel}")
@@ -94,7 +105,8 @@ def main() -> int:
             ch = again["code_hardener"]
             partial = "" if ch["complete"] else (
                 f"; Code Hardener {'PARTIAL' if ch['ran'] else 'NOT SCORED'}, errored: "
-                f"{', '.join(ch['errored_scanners']) or 'no scan'}")
+                f"{', '.join(ch['errored_scanners']) or 'none'}"
+                + (f"; {ch['note']}" if ch["note"] else ""))
             print(f"{'NEW ' if a.out else 'OK  '} {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
                   f"{cov['criteria_met']}/{cov['criteria_total']}, "
                   + ("scored again, tokens counted again (completion is the old record's)" if a.out else

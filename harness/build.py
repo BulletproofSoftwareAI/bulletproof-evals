@@ -146,6 +146,15 @@ def limit_events(stream: Path) -> list[dict]:
     return out
 
 
+def count_tokens(transcripts: Path, problems: list) -> dict:
+    """The token counts. If they cannot be had, the build's time and exit code are still kept."""
+    try:
+        return token_counter.count(transcripts)
+    except Exception as exc:  # the builder wrote these files, so anything can be wrong with them
+        problems.append(f"token count impossible: {type(exc).__name__}: {exc}")
+        return dict.fromkeys((*token_counter.FIELDS, "total", "replies", "files"), 0)
+
+
 def model_usage_check(counted: dict, result: dict | None) -> dict:
     """The transcript count beside the stream's own modelUsage totals (same four fields)."""
     usage = (result or {}).get("modelUsage") or {}
@@ -248,12 +257,10 @@ def main() -> int:
 
     too_big = []
     scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"], too_big)
-    counted = token_counter.count(out / "transcripts")
+    problems = []
+    counted = count_tokens(out / "transcripts", problems)
     result = token_counter.stream_result(stream)
     cross = model_usage_check(counted, result)
-    problems = []
-    if counted["replies"] == 0:
-        problems.append("no assistant replies in the transcripts: token count impossible")
     ratio = cross["total_ratio"]
     if ratio is None or not 0.9 <= ratio <= 1.1:
         problems.append(f"transcript token total is {ratio} x the stream's modelUsage total "

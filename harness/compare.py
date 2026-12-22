@@ -44,10 +44,11 @@ def main() -> int:
     print(f"{'/'.join(SEVERITIES)}\n{'scanner':<18}{a['run_id']:<28}{b['run_id']}")
     for name, pair in both.items():
         print(row(name, [[e] for e in pair]))
-    print(row("compared total", list(zip(*both.values())) or [[], []]))
+    print(row("compared total", list(zip(*both.values()))) if both else
+          "NOTHING TO COMPARE: no scanner succeeded in both runs")
     for name, (x, y) in left_out.items():
         print(f"left out: {name} ({x} / {y})")
-    return 0
+    return 0 if both else 1
 
 
 if __name__ == "__main__":

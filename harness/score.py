@@ -32,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scanners  # noqa: E402
 import scoring  # noqa: E402
+import tokens as token_counter  # noqa: E402
 from w310 import (APP_USER, HARNESS, NUCLEI_VERSION, PRD_LETTER, ROOT, SCORER_IMAGE,  # noqa: E402
                   SCORER_LIMITS, ZAP_VERSION, docker, ensure_network, image_id, load_arm,
                   remove_container, utcnow)
@@ -245,9 +246,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
                    "wall_clock_seconds": build["wall_clock_seconds"]},
         "tokens": {k: toks[k] for k in ("input", "output", "cache_read", "cache_creation", "total",
                                      "by_agent")}
-        | {"source": "harness/tokens.py over every session transcript (main + "
-                     f"{toks['subagent_files']} subagent files), {toks['replies']} replies "
-                     "deduplicated by message id"},
+        | {"source": token_counter.source(toks)},
         "completion": {"completed": completed, "reason": reason},
         "human_interventions": build["interventions"] + json.loads(a.interventions or "[]"),
         "scores": scores,
@@ -299,6 +298,8 @@ def main() -> int:
         print(json.dumps({k: meta[k] for k in ("app_started", "app_start_detail")}))
         return 0
     run_dir = a.run_dir or ROOT / "runs" / a.prd / a.arm / f"run-{a.run}"
+    if "by_agent" not in json.loads((run_dir / "build.json").read_text())["tokens"]:
+        sys.exit("REFUSED: build.json has no tokens per agent; nothing was scanned")
     scans = run_dir / "scans"
     letter = PRD_LETTER.get(a.prd)
     a.hidden = a.hidden.resolve()

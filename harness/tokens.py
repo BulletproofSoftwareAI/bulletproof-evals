@@ -37,19 +37,24 @@ FIELDS = {
 }
 
 
-def _agent(path: Path) -> dict:
+class BadTranscripts(ValueError):
+    """The transcripts cannot be counted; a guess or a zero would be a wrong total."""
+
+
+def _agent(path: Path, main: bool) -> dict:
     """Who a transcript belongs to. The builder could write these files: read as data only."""
-    if "subagents" not in path.parts:
+    if main:
         return {"agent": path.stem, "type": "main", "description": None}
     side, meta = path.with_suffix(".meta.json"), {}
     if side.is_file() and not side.is_symlink():
         try:
             meta = json.loads(side.read_text(errors="replace"))
-        except (ValueError, RecursionError):
+        except (OSError, ValueError, RecursionError):
             pass
-    kind, what = (meta.get(k) if isinstance(meta, dict) else None for k in ("agentType", "description"))
+    kind, what = (v if isinstance(v, str) else None for v in (
+        meta.get(k) if isinstance(meta, dict) else None for k in ("agentType", "description")))
     return {"agent": path.stem, "type": f"subagent: {kind}"[:200] if kind else "subagent: unknown",
-            "description": str(what)[:200] if what else None}
+            "description": what[:200] if what else None}
 
 
 def count(transcripts: Path) -> dict:
@@ -58,7 +63,8 @@ def count(transcripts: Path) -> dict:
     files = sorted(Path(d) / f for d, _dirs, names in os.walk(transcripts, followlinks=False)
                    for f in names if f.endswith(".jsonl")
                    and not os.path.islink(os.path.join(d, f)) and os.path.isfile(os.path.join(d, f)))
-    files.sort(key=lambda p: "subagents" in p.parts)  # a reply copied to a subagent stays main's
+    subs = {p for p in files if "subagents" in p.relative_to(transcripts).parts}
+    files.sort(key=lambda p: p in subs)  # a reply copied to a subagent stays main's
     bad = 0
     for path in files:
         for line in path.read_text(errors="replace").splitlines():
@@ -69,6 +75,8 @@ def count(transcripts: Path) -> dict:
             except json.JSONDecodeError:
                 bad += 1
                 continue
+            if not isinstance(entry, dict) or not isinstance(entry.get("message") or {}, dict):
+                raise BadTranscripts(f"{path.name}: an entry or its message is not an object")
             if entry.get("type") != "assistant":
                 continue
             message = entry.get("message") or {}
@@ -79,19 +87,23 @@ def count(transcripts: Path) -> dict:
             if not key:
                 continue
             model = message.get("model") or "unknown"
+            sizes = [0 if usage.get(f) is None else usage[f] for f in FIELDS.values()]
+            if not (isinstance(key, str) and isinstance(model, str)
+                    and all(type(n) is int and n >= 0 for n in sizes)):
+                raise BadTranscripts(f"{path.name}: a reply's id, model or token count is not usable")
             held = replies.get(key)
             if held is None or (usage.get("output_tokens") or 0) > (held[0].get("output_tokens") or 0):
-                replies[key] = (usage, model, path)
+                replies[key] = (usage, model, held[2] if held else path)
+    if not replies:
+        raise BadTranscripts("no reply to count")
     totals = {name: 0 for name in FIELDS}
     by_model: dict[str, dict[str, int]] = {}
-    agents: dict[Path, dict] = {}
+    agents = {p: {**_agent(p, p not in subs), "replies": 0, **dict.fromkeys(FIELDS, 0), "total": 0} for p in files}
     for usage, model, path in replies.values():
         slot = by_model.setdefault(model, {name: 0 for name in FIELDS})
-        if path not in agents:
-            agents[path] = {**_agent(path), "replies": 0, **{name: 0 for name in FIELDS}, "total": 0}
         agents[path]["replies"] += 1
         for name, field in FIELDS.items():
-            value = int(usage.get(field) or 0)
+            value = usage.get(field) or 0
             totals[name] += value
             slot[name] += value
             agents[path][name] += value
@@ -101,11 +113,17 @@ def count(transcripts: Path) -> dict:
         **totals,
         "replies": len(replies),
         "files": len(files),
-        "subagent_files": sum("subagents" in p.parts for p in files),
+        "subagent_files": len(subs),
         "unparsed_lines": bad,
         "by_model": by_model,
         "by_agent": sorted(agents.values(), key=lambda a: (-a["total"], a["agent"])),
     }
+
+
+def source(counted: dict) -> str:
+    """The `source` text of a run record."""
+    return (f"harness/tokens.py over every session transcript (main + {counted['subagent_files']} "
+            f"subagent files), {counted['replies']} replies deduplicated by message id")
 
 
 def stream_result(stream: Path) -> dict | None:

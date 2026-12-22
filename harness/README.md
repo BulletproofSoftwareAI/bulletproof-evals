@@ -27,10 +27,12 @@ itself and the pinned scanners, which run on the operator's machine, are trusted
 
 ## When a Code Hardener scanner errors
 
-The other scanners still count, in both arms alike. A scanner has numbers only if it has
-exactly one result, a success with no error, that reports as many findings as were
-delivered for it (dismissed ones, which the platform does not count, aside). Otherwise it is
-listed in `errored_scanners` with the reason, its counts are null, and `complete` is false.
+The other scanners still count, in both arms alike. A scanner has numbers only if the scan
+completed and delivered all its findings, each once, and the scanner has exactly one result, a
+success with no error, that reports as many findings as were delivered for it (dismissed ones,
+which the platform counts apart, aside), each with a known status. Otherwise, unless the app
+has no files for it, it is listed in `errored_scanners` with the reason, its counts are null,
+and `complete` is false. If no requested scanner ran, nothing is scored, and `note` says so.
 Known case: bandit 1.9.4 crashes, and reports nothing for the whole build, when a string it
 quotes holds a lone surrogate (`"\ud800"` in a test, for example).
 

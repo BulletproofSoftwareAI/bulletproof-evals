@@ -28,6 +28,7 @@
       "info": 0,
       "raw_output_path": "scans/code-hardener.json",
       "complete": true,
+      "note": null,
       "errored_scanners": [],
       "scanners": {
         "gitleaks": {

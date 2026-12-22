@@ -35,7 +35,7 @@ def scanned(status, count, **block):
     ok = {"requested": True, "status": "success", "reason": None, **zero, "high": 1, "dismissed": 0, "dismissed_by": {}}
     other = {**ok, "status": status, "reason": "Traceback", **dict.fromkeys((*zero, "dismissed")), "high": count}
     return broken(lambda r: r["scores"]["code_hardener"].update({
-        **zero, "high": 1, "ran": True, "complete": False, "errored_scanners": ["bandit"],
+        **zero, "high": 1, "ran": True, "complete": False, "note": None, "errored_scanners": ["bandit"],
         "scanners": {"gitleaks": ok, "bandit": other}, **block}))
 
 
@@ -45,6 +45,11 @@ CASES = [
     ("negative: a success with no counts", scanned("success", None), False),
     ("negative: ran, with no total", scanned("errored", None, high=None), False),
     ("negative: did not run, with totals", scanned("errored", None, ran=False), False),
+    ("negative: complete, with an errored scanner in its list", scanned("errored", None, complete=True), False),
+    ("negative: complete, with an errored scanner not in its list",
+     scanned("errored", None, complete=True, errored_scanners=[]), False),
+    ("negative: nothing scored, and no note that says so", scanned("errored", None, ran=False, **dict.fromkeys(
+        ("critical", "high", "medium", "low", "info"))), False),
     ("positive: fixture record validates", VALID, True),
     ("negative: unknown arm", broken(lambda r: r.update(arm="other")), False),
     ("negative: run_index 3", broken(lambda r: r.update(run_index=3)), False),

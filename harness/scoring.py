@@ -140,14 +140,30 @@ def nuclei_counts(raw: Path, version: str) -> dict:
 
 # A scanner may skip only because the build has no files of its kind.
 CH_ALLOWED_SKIP = "no_matching_files"
+CH_DISMISSED = ("deferred", "false_positive", "fixed", "ignored")  # every status but open
+
+
+def _ch_scan_fault(scan: dict, findings) -> str | None:
+    """Why no scanner of this scan can have numbers, or None."""
+    if scan.get("status") != "completed":
+        return f"the scan ended as {scan.get('status')}"
+    if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
+        return "the scan has no list of findings"
+    if len({str(f.get("id")) for f in findings}) != len(findings):
+        return "a finding was delivered twice or has no id"
+    said = (scan.get("dispositionsSummary") or {}).get("totalDismissed")
+    got = sum(f.get("status") in CH_DISMISSED for f in findings)
+    return None if type(said) is int and said == got else (
+        f"the scan reports {said} dismissed findings, {got} were delivered")
 
 
 def ch_scanners(data: dict) -> dict:
     """One entry per requested scanner, plus any the platform added that did something.
 
-    One rule: a scanner has numbers only if it has exactly one result, that result is a
-    success with no error, and it reports as many findings as were delivered for it.
-    Anything else is errored and has none, so a crash or a lost page never reads as zero.
+    One rule: a scanner has numbers only if the scan completed and delivered a list of all its
+    findings, each once; the scanner has exactly one result, a success with no error; every
+    finding of it has a known status; and it reports, as a whole number, as many as were
+    delivered. Anything else is errored and has none, so a crash never reads as zero.
     The platform leaves dismissed findings out of its own count; the score keeps them, and
     `dismissed` and `dismissed_by` say how many they are and what dismissed them."""
     scan = data.get("scan") or {}
@@ -158,7 +174,8 @@ def ch_scanners(data: dict) -> dict:
     for row in scan.get("scannerResults") or []:
         rows.setdefault(row.get("scanner"), []).append(row)
     found: dict[str, list] = {}
-    for finding in data.get("findings") or []:
+    fault = _ch_scan_fault(scan, data.get("findings"))
+    for finding in data["findings"] if not fault else []:
         found.setdefault(finding.get("scanner"), []).append(finding)
     requested = data.get("requested_scanners") or []
     active = {n for n, got in rows.items() if any(r.get("status") != "skipped" for r in got)}
@@ -166,19 +183,23 @@ def ch_scanners(data: dict) -> dict:
     for name in [*requested, *sorted((active | set(found)) - set(requested), key=str)]:
         got, mine = rows.get(name, []), found.get(name, [])
         row = got[0] if len(got) == 1 else {}
-        waved = [f for f in mine if f.get("status") not in (None, "open")]
-        shown = len(mine) - len(waved)
+        waved = [f for f in mine if f.get("status") in CH_DISMISSED]
+        shown, said = len(mine) - len(waved), row.get("findingsCount")
         status, reason = "errored", None
-        if scan.get("status") != "completed":
-            reason = f"the scan ended as {scan.get('status')}"
+        if fault:
+            reason = fault
         elif len(got) != 1:
             reason = f"{len(got)} results for this scanner"
-        elif row.get("status") == "skipped" and name in no_files and not mine:
-            status, reason = "skipped", CH_ALLOWED_SKIP
-        elif row.get("status") != "success" or row.get("error"):
+        elif row.get("error") or row.get("status") not in ("success", "skipped"):
             reason = str(row.get("error") or f"status {row.get('status')}")[:300]
-        elif row.get("findingsCount") != shown:
-            reason = f"it reports {row.get('findingsCount')} findings, {shown} were delivered"
+        elif any(f.get("status") not in ("open", *CH_DISMISSED) for f in mine):
+            reason = "a finding has an unknown status"
+        elif type(said) is not int or said != shown:
+            reason = f"it reports {said} findings, {shown} were delivered"
+        elif row["status"] == "skipped" and (mine or name not in no_files):
+            reason = f"skipped, but not for {CH_ALLOWED_SKIP}"
+        elif row["status"] == "skipped":
+            status, reason = "skipped", CH_ALLOWED_SKIP
         else:
             status = "success"
         counts = dict.fromkeys(SEVERITIES, 0 if status == "success" else None)
@@ -202,7 +223,11 @@ def _ch_block(scanners: dict, version, path) -> dict:
     out = _empty(ran, version, path)
     for sev in SEVERITIES if ran else ():
         out[sev] = sum(s[sev] or 0 for s in scanners.values())
-    return {**out, "complete": ran and not errored, "errored_scanners": errored, "scanners": scanners}
+    added = [n for n, s in scanners.items() if s["status"] == "success"]
+    note = None if ran else "no requested scanner ran, so nothing is scored" + (
+        f"; shown but not scored, added by the platform: {', '.join(added)}" if added else "")
+    return {**out, "complete": ran and not errored, "note": note, "errored_scanners": errored,
+            "scanners": scanners}
 
 
 def ch_counts(raw: Path) -> dict:

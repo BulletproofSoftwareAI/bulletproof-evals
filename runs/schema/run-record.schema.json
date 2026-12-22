@@ -83,7 +83,7 @@
               "agent": { "type": "string" },
               "type": { "type": "string", "description": "main, or the agent type of its own dispatch" },
               "description": { "type": ["string", "null"] },
-              "replies": { "type": "integer", "minimum": 1 },
+              "replies": { "type": "integer", "minimum": 0 },
               "input": { "type": "integer", "minimum": 0 },
               "output": { "type": "integer", "minimum": 0 },
               "cache_read": { "type": "integer", "minimum": 0 },
@@ -164,10 +164,11 @@
     "code_hardener_score": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ran", "complete", "errored_scanners", "scanners", "tool_version", "critical", "high", "medium", "low", "info", "raw_output_path"],
+      "required": ["ran", "complete", "note", "errored_scanners", "scanners", "tool_version", "critical", "high", "medium", "low", "info", "raw_output_path"],
       "properties": {
         "ran": { "type": "boolean", "description": "false if no requested scanner succeeded; counts stay null" },
         "complete": { "type": "boolean", "description": "false if any scanner errored: the counts are then only of those that succeeded" },
+        "note": { "type": ["string", "null"], "description": "Says so if no requested scanner ran, and names what the platform added, which is shown but not scored" },
         "errored_scanners": { "type": "array", "items": { "type": "string" } },
         "scanners": {
           "type": "object",
@@ -192,9 +193,13 @@
         "critical": {}, "high": {}, "medium": {}, "low": {}, "info": {},
         "raw_output_path": { "type": ["string", "null"] }
       },
+      "allOf": [{
+        "if": { "properties": { "complete": { "const": true } } },
+        "then": { "properties": { "errored_scanners": { "maxItems": 0 }, "scanners": { "additionalProperties": { "properties": { "status": { "enum": ["success", "skipped"] } } } } } }
+      }],
       "if": { "properties": { "ran": { "const": true } } },
       "then": { "properties": { "critical": { "type": "integer", "minimum": 0 }, "high": { "type": "integer", "minimum": 0 }, "medium": { "type": "integer", "minimum": 0 }, "low": { "type": "integer", "minimum": 0 }, "info": { "type": "integer", "minimum": 0 } } },
-      "else": { "properties": { "complete": { "const": false }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
+      "else": { "properties": { "complete": { "const": false }, "note": { "type": "string" }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
     },
     "finding_score": {
       "type": "object",
