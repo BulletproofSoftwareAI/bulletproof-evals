@@ -220,8 +220,8 @@ ASK_EVERY = 5  # seconds between two questions during a scan
 
 @contextlib.contextmanager
 def watched(name: str):
-    """Asks the app while a scan runs. The list it gives is not empty once the app was silent for 10 seconds: what a
-    scanner asked in that time is lost without a word, also if the app recovers."""
+    """Asks the app while a scan runs. The list it gives is not empty once a question got no answer for 10 seconds: what
+    a scanner asked in that time can be lost without a word, also if the app recovers."""
     gaps, done = [], threading.Event()
 
     def ask():

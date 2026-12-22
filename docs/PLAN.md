@@ -337,8 +337,9 @@ started and before any of them was scored; the same for both arms).
   started in the hidden tests, or a scanner ends with an error, that step is repeated once at 60% idle.
   This is decided without looking at the counts, and the files of the first try are kept.
   (Added later on 2026-12-22, for both arms: the app is also asked every 5 seconds during ZAP and Nuclei, and once
-  more after each. Silence of 10 seconds counts as an error of that scan, because what a scanner asked in that
-  time is lost without a word. In a trial with a hang of 45 seconds Nuclei went on and named no error.)
+  more after each. No answer within 10 seconds of a question counts as an error of that scan, because what a scanner
+  asked in that time can be lost without a word. A hang of up to about 15 seconds can fall between two answers and
+  go unnoticed. In a trial with a hang of 45 seconds Nuclei went on and named no error.)
 - All builds of one block are scored in the order of the table. The first valid official run
   of a build is its score, whatever a later run shows.
 
