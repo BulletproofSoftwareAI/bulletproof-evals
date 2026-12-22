@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from pathlib import Path
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -71,6 +72,22 @@ def tree_files(root: Path, suffix: str) -> list[Path]:
                 raise BadRun(f"{path}: is a link")
         found += [Path(folder) / n for n in names if n.endswith(suffix)]
     return sorted(found)
+
+
+def digest(root: Path) -> str:
+    """One SHA-256 over a build: name, kind and content of every entry, whether it can be run, and where a link points.
+    No link is followed."""
+    def stop(exc):
+        raise BadRun(f"{exc.filename}: cannot be listed ({type(exc).__name__})") from exc
+    total = hashlib.sha256()
+    for path in sorted(Path(folder) / n for folder, folders, names in os.walk(root, onerror=stop) for n in folders + names):
+        mode = path.lstat().st_mode
+        link, content = stat.S_ISLNK(mode), b""
+        if link or stat.S_ISREG(mode):
+            content = os.fsencode(os.readlink(path)) if link else path.read_bytes()
+        entry = (str(path.relative_to(root)), stat.S_IFMT(mode), not link and mode & 0o111, hashlib.sha256(content).hexdigest())
+        total.update(repr(entry).encode())
+    return total.hexdigest()
 
 
 def checksums(folder: Path, base: Path) -> dict[str, str]:

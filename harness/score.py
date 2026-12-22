@@ -26,6 +26,7 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -202,16 +203,43 @@ def start_app(name: str, letter: str) -> tuple[bool, str]:
     return False, f"GET /healthz did not answer 200 within 30 s; log tail: {log}"
 
 
-def answers(name: str) -> bool:
-    """Whether GET /healthz answers 200 within 30 seconds: after the start, and again after each scan."""
-    deadline = time.monotonic() + 30
+def answers(name: str, seconds: int = 30) -> bool:
+    """Whether GET /healthz answers 200 within that time: after the start, during each scan and after it."""
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        code = docker("exec", name, "curl", "-s", "-o", "/dev/null", "-m", "2", "-w",
-                      "%{http_code}", "http://127.0.0.1:8080/healthz", check=False).stdout.strip()
+        code = docker("exec", name, "curl", "-s", "-o", "/dev/null", "-m", "5", "-w",
+                      "%{http_code}", "http://127.0.0.1:8080/healthz", check=False, timeout=60).stdout.strip()
         if code == "200":
             return True
         time.sleep(0.5)
     return False
+
+
+ASK_EVERY = 5  # seconds between two questions during a scan
+
+
+@contextlib.contextmanager
+def watched(name: str):
+    """Asks the app while a scan runs. The list it gives is not empty once a question got no answer for 10 seconds: what
+    a scanner asked in that time can be lost without a word, also if the app recovers. If it could not be asked, that is an error of the scan."""
+    gaps, faults, done = [], [], threading.Event()
+
+    def ask():
+        try:
+            while not done.wait(ASK_EVERY):
+                if not answers(name, 10):
+                    gaps.append(utcnow())
+        except Exception as exc:  # noqa: BLE001 - raised below: nobody hears it in a thread
+            faults.append(exc)
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    try:
+        yield gaps
+    finally:
+        done.set()
+        thread.join()
+    if faults:
+        raise RuntimeError("the app could not be asked during the scan") from faults[0]
 
 
 def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_ch: bool,
@@ -220,10 +248,11 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
     once more on a quieter host. `tries` is saved at once: a later start goes on where this one stopped."""
     scans.mkdir(parents=True, exist_ok=True)
     saved, limits = scans / "scanners.json", (quiet.MIN_SCAN_IDLE, quiet.MIN_IDLE)
+    content = runfiles.digest(build)
     meta = runfiles.read_json(saved) if saved.exists() else {
-        "build": str(build), "zap_version": ZAP_VERSION, "nuclei_version": NUCLEI_VERSION, "at": utcnow(), "app_started": False, "tries": []}
-    if meta.get("build") != str(build):
-        sys.exit(f"{saved} holds the results of another build, {meta.get('build')}; nothing started")
+        "build": str(build), "build_sha256": content, "zap_version": ZAP_VERSION, "nuclei_version": NUCLEI_VERSION, "at": utcnow(), "app_started": False, "tries": []}
+    if meta.get("build_sha256") != content:
+        sys.exit(f"{saved} holds the results of {meta.get('build')} with other content, or is of an older format; nothing started")
 
     def tried(step: str) -> list:
         return [t["ok"] for t in meta["tries"] if t["step"] == step]
@@ -254,7 +283,9 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
         return {"scan_id": raw["scan_id"], "status": (raw["scan"] or {}).get("status")}, runfiles.read_scan(raw)["complete"]
 
     def running(scan, count, out: Path, *args):
-        told = scan(SCORE_NETWORK, f"http://{name}:8080", *args, out) | {"app_answered": answers(name)}
+        with watched(name) as gaps:
+            told = scan(SCORE_NETWORK, f"http://{name}:8080", *args, out)
+        told |= {"app_answered": answers(name, 10) and not gaps, "app_silent_at": gaps}
         return told, scoring.live(out, count, None, {out.stem: told})["ran"]  # judged as the record will judge it
     live = {"zap": lambda: running(scanners.zap_scan, scoring.zap_counts, scans / "zap.json"),
             "nuclei": lambda: running(scanners.nuclei_scan, scoring.nuclei_counts, scans / "nuclei.jsonl", templates)}
