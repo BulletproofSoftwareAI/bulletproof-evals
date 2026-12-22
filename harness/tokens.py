@@ -422,7 +422,7 @@ def _row_text_ok(row: dict, part: str) -> bool:
     return phase_ok and (part == "by_phase" or (
         all(isinstance(row[k], str) and row[k] for k in ("agent", "type"))
         and isinstance(row["description"], (str, type(None)))
-        and row["phase_source"] in ("description", "time")
+        and row["phase_source"] in (("time",) if row["type"] == "main" else ("description", "time"))
         and isinstance(row["models"], list) and all(isinstance(m, str) for m in row["models"])))
 
 
@@ -441,11 +441,13 @@ def breakdown_problems(toks: dict) -> list[str]:
                    and _row_text_ok(row, part) for row in rows):
             problems.append(f"tokens.{part} has a row this counter does not write")
             continue
+        if part == "by_phase" and len({row["phase"] for row in rows}) != len(rows):
+            problems.append("tokens.by_phase has a phase twice")
         if any(sum(row[name] for name in FIELDS) != row["total"] for row in rows):
             problems.append(f"tokens.{part} has a row whose fields do not add up to its total")
         for name in (*FIELDS, "total"):
             got = sum(row[name] for row in rows)
-            if got != toks.get(name):
+            if type(toks.get(name)) is not int or got != toks[name]:
                 problems.append(f"tokens.{part} {name} adds up to {got}, not {toks.get(name)}")
     if "replies" in toks and (type(toks["replies"]) is not int or toks["replies"] < 0):
         problems.append("tokens.replies is not a count")

@@ -12,7 +12,7 @@
   "properties": {
     "schema_version": {
       "const": "1.1",
-      "description": "1.1 adds tokens.by_agent and by_phase, and code_hardener.complete, errored_scanners and scanners. scripts/rescore.sh --write upgrades a 1.0 record from its saved raw output."
+      "description": "1.1 adds tokens.by_agent and by_phase, and code_hardener.complete, errored_scanners and scanners. scripts/rescore.sh <hidden-tests-dir> [runs-dir] --write upgrades a 1.0 record from its saved raw output."
     },
     "run_id": {
       "type": "string",
@@ -212,9 +212,9 @@
       "additionalProperties": false,
       "required": ["ran", "complete", "errored_scanners", "scanners", "tool_version", "critical", "high", "medium", "low", "info", "raw_output_path"],
       "properties": {
-        "ran": { "type": "boolean", "description": "false if the scan did not complete, a requested scanner is unaccounted for, or every scanner errored; counts stay null" },
+        "ran": { "type": "boolean", "description": "false if the scan did not complete, did not ask for the benchmark's own scanners, has a requested scanner that is missing or skipped for any reason but having no files, cannot be read whole, or has an errored scanner and no requested one that succeeded; counts stay null" },
         "complete": { "type": "boolean", "description": "true only if ran is true, no scanner errored and none reported part of the build as unread. When false with ran true, the counts leave out errored_scanners and are not a full result" },
-        "errored_scanners": { "type": "array", "items": { "type": "string" } },
+        "errored_scanners": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
         "scanners": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/scanner_result" }
@@ -240,6 +240,10 @@
         {
           "if": { "properties": { "ran": { "const": true }, "errored_scanners": { "minItems": 1 } } },
           "then": { "properties": { "scanners": { "not": { "additionalProperties": { "not": { "properties": { "requested": { "const": true }, "status": { "const": "success" } } } } } } } }
+        },
+        {
+          "if": { "properties": { "errored_scanners": { "minItems": 1 } } },
+          "then": { "properties": { "scanners": { "not": { "additionalProperties": { "properties": { "status": { "not": { "const": "errored" } } } } } } } }
         },
         {
           "if": { "properties": { "complete": { "const": true } } },

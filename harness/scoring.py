@@ -160,7 +160,7 @@ def ch_skips(data: dict) -> tuple[dict[str, set], bool]:
     entry must not hide what the others say."""
     skipped = data.get("skipped_scanners")
     rows = skipped if isinstance(skipped, list) else []
-    good = [s for s in rows if isinstance(s, dict) and isinstance(s.get("scanner"), str)
+    good = [s for s in rows if isinstance(s, dict) and isinstance(s.get("scanner"), str) and s["scanner"]
             and isinstance(s.get("skipReason"), (str, type(None)))]
     out: dict[str, set] = {}
     for s in good:
@@ -215,7 +215,7 @@ def ch_requested(data: dict) -> list[str]:
 def ch_status(data: dict) -> dict[str, tuple[dict, str]]:
     """Each scanner's result row and how it ended: success, skipped or errored (any other
     word of the platform, an error text beside any of them, or no evidence that it ran). If
-    it has two rows, an error stands."""
+    it has two rows, an error stands, and two rows that disagree are an error."""
     out: dict[str, tuple[dict, str]] = {}
     reasons = ch_reasons(data)
     for r in ch_results(data):
@@ -223,6 +223,8 @@ def ch_status(data: dict) -> dict[str, tuple[dict, str]]:
         if status not in ("success", "skipped") or r.get("error") or CH_VACUOUS in reasons.get(name, ()):
             status = "errored"
         if name not in out or out[name][1] != "errored":
+            if name in out and out[name][1] != status:
+                r, status = {**r, "error": f"two results that disagree: {out[name][1]}, {status}"}, "errored"
             out[name] = (r, status)
     return out
 
@@ -260,10 +262,12 @@ def ch_findings(data: dict) -> list | None:
         if status != "errored" and (short > 0 or claims and max(claims) < sum(map(_open, mine))):
             return None
         undelivered += max(0, short)
-        unsure = unsure or status == "success" and not claims
+        # Fewer open than it says may be dismissed ones, or lost ones.
+        unsure = unsure or status == "success" and not claims or (
+            status != "errored" and bool(claims) and sum(map(_open, mine)) < max(claims))
     # Open and dismissed findings are held against their own totals: one cannot stand in for
     # the other. A gap must be the errored scanners', and no other one's by any reading.
-    claimed = {s: n for s, n in _object(scan.get("findingsCount")).items() if _number(n)}
+    claimed = {s: n for s, n in _object(scan.get("findingsCount")).items() if s in SEVERITIES and _number(n)}
     left = {s: sum(f["severity"].lower() == s and _open(f) for f in found) for s in claimed}
     over = [left[s] - n for s, n in claimed.items()]
     dismissed = _object(scan.get("dispositionsSummary")).get("totalDismissed")

@@ -261,7 +261,7 @@ def main() -> int:
     result = token_counter.stream_result(stream)
     counted, problems = count_tokens(out / "transcripts")
     cross = model_usage_check(counted, result) if not problems else {"total_ratio": None}
-    if counted["replies"] == 0:
+    if not problems and counted["replies"] == 0:
         problems.append("no assistant replies in the transcripts: token count impossible")
     ratio = cross["total_ratio"]
     if ratio is None or not 0.9 <= ratio <= 1.1:

@@ -116,7 +116,7 @@ def ch_findings(scan_id: str) -> tuple[list, str | None]:
         if page > 1 and said != pages:
             return findings, f"page {page} says there are {str(said)[:40]!r} pages, not {pages!r}"
         pages = said
-        if pages is not None and type(pages) is not int:
+        if pages is not None and (type(pages) is not int or pages < 0):
             return findings, f"page {page}: the number of pages is {str(pages)[:40]!r}"
         ids = {f["id"] for f in batch if isinstance(f, dict) and isinstance(f.get("id"), str)}
         if ids & seen or page > CH_MAX_PAGES or (batch and not ids and page > 1):

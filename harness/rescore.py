@@ -65,6 +65,10 @@ def format_problems(record: dict) -> list[str]:
                          and not set(s["reason"].split(", ")) <= scoring.CH_ALLOWED_SKIPS]
             problems += [f"{sev} is {ch[sev]}, but the scanners add up to {total}" for sev in scoring.SEVERITIES
                          if (total := sum(s[sev] or 0 for s in ch["scanners"].values())) != ch[sev]]
+        partly = [n for n, s in ch["scanners"].items() if s["status"] == "skipped"
+                  and not set(s["reason"].split(", ")) <= scoring.CH_HARMLESS_SKIPS]
+        if ch["complete"] and partly:
+            problems.append(f"complete is true, but part of the build was not read: {', '.join(partly)}")
         if ch["errored_scanners"] != errored:
             problems.append(f"errored_scanners is {ch['errored_scanners']}, but the entries say {errored}")
     return problems
@@ -141,7 +145,9 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     toks = record["tokens"]
     parts = {"by_agent": None, "by_phase": None}
     if toks.get("total") is not None:
-        evidence, _unread = token_evidence(run_dir)
+        evidence, unread = token_evidence(run_dir)
+        if unread:
+            raise RuntimeError(f"the transcripts cannot be counted: {token_counter.scrubbed(unread)}")
         if record["schema_version"] == "1.0" and (not evidence or set(parts) & set(toks)):
             raise RuntimeError("a 1.0 record has no breakdown of its own, and needs a saved count to get one")
         full = token_counter.with_breakdown(split_evidence(evidence) or toks, run_dir / "transcripts")

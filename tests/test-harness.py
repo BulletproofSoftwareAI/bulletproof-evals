@@ -232,6 +232,10 @@ def breakdown_case():
     check("breakdown: entries with one timestamp keep their order", tied == {"unmarked": 1, "2": 2}, json.dumps(tied))
     check("breakdown: a reply count that is not a number is reported",
           tokens.breakdown_problems({**got, "replies": []}) == ["tokens.replies is not a count"])
+    none_of = {k: 0 for k in got["by_phase"][0]}
+    split = {**got, "by_phase": [*got["by_phase"], {**none_of, "phase": got["by_phase"][0]["phase"]}]}
+    check("breakdown: a phase listed twice is reported",
+          tokens.breakdown_problems(split) == ["tokens.by_phase has a phase twice"])
     check("breakdown: projects are kept apart, and a failed write sets no phase",
           apart == {"unmarked": 1, "5": 1}, json.dumps(apart))
     check("breakdown: a dispatch does not hide the state file's next change", [n for _at, n in moved] == ["3", "2", "4"])
@@ -547,9 +551,6 @@ def ch_case():
     odd_reason = rec(base, [{"scanner": "checkov", "skipReason": []}])
     check("ch: success with a disposition that says otherwise, or an unreadable reason, does not count",
           not clash["ran"] and not odd_reason["ran"])
-    no_list = {"requested_scanners": ["bandit"], "skipped_scanners": [], "findings": None,
-               "scan": {"status": "completed", "scannerResults": [{"scanner": "bandit", "status": "success"}]}}
-    check("ch: no findings list means no counts", not scoring.ch_ran(no_list, scoring.ch_scanners(no_list)))
     broke = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "spectral": "error"}, nofiles)
     check("ch: an added scanner that errored is named", broke["errored_scanners"] == ["spectral"]
           and broke["ran"] and not broke["complete"])
@@ -639,6 +640,19 @@ def ch_case():
     waved = raw_counts(findings=[{**low, "status": "ignored"}], scan={
         **claims, "findingsCount": none, "dispositionsSummary": {"skippedScannerCount": 0, "totalDismissed": 1}})
     check("ch: a dismissed finding is not one too many, and still counts", waved["ran"] and waved["low"] == 1)
+    check("ch: no findings list means no counts", raw_counts(findings=[])["ran"] and not raw_counts(findings=None)["ran"])
+    check("ch: a skip without a scanner's name makes the skip list unreadable", not raw_counts(
+        skipped_scanners=[{"scanner": "", "skipReason": "no_matching_files"}])["ran"])
+    clashing = raw_counts(scan={"status": "completed", "scannerResults": [
+        good, {**good, "scanner": "bandit", "status": "skipped"}, {**good, "scanner": "bandit"}]})["scanners"]["bandit"]
+    check("ch: two results that disagree are an error", clashing["status"] == "errored" and "skipped, success" in clashing["reason"])
+    total = raw_counts(findings=[low], scan={**scan({**clean, "findingsCount": 1}), "findingsCount": {**one, "total": 1}})
+    check("ch: a total beside the severities is not a severity", total["ran"])
+    masked = raw_counts(findings=[{"scanner": "gitleaks", "severity": "low", "status": "ignored"}], scan={
+        "status": "completed", "findingsCount": {**none, "high": 1, "medium": 1},
+        "dispositionsSummary": {"skippedScannerCount": 0, "totalDismissed": 1},
+        "scannerResults": [{**good, "findingsCount": 1}, {"scanner": "bandit", "status": "error", "findingsCount": 2}]})
+    check("ch: a dismissed finding does not hide a lost open one behind an errored scanner", not masked["ran"])
     with asked("bandit", "gitleaks", "checkov"):
         check("ch: a request that is not the benchmark's own set does not count", not raw_counts(own=False)["ran"])
     check("ch: a severity the platform does not have gives no counts", not raw_counts(
@@ -708,6 +722,7 @@ def collect_case():
     check("collector: an answer of the wrong shape, or a page sent twice, is reported",
           pages({"data": [], "meta": {"totalPages": "2"}})[1] and pages({"data": [], "meta": [1]})[1]
           and pages({"data": [a], "meta": {"totalPages": 3}}, {"data": [b]})[1]
+          and pages({"data": [a], "meta": {"totalPages": -1}})[1]
           and pages([])[1] and pages(*[{"data": [1] * scanners.CH_PAGE}] * 2)[1])
     check("collector: a scan with no findings is not a loss", pages({"data": [], "meta": {"totalPages": 0}})
           == pages({"data": [], "meta": {"totalPages": 1}}) == ([], None))
@@ -879,6 +894,11 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
                                        **{k: s[k] or 0 for k in scoring.SEVERITIES}}) for s in ch["scanners"].values()])),
                          ("was skipped: timeout", lambda ch: ch["scanners"]["checkov"].update(
                              status="skipped", reason="timeout", **dict.fromkeys(scoring.SEVERITIES))),
+                         ("part of the build was not read: extra", lambda ch: (
+                             ch.update(complete=True, errored_scanners=[]), ch["scanners"].update(extra={
+                                 "requested": False, "status": "skipped", "reason": "file_inventory_truncated",
+                                 "coverage": None, **dict.fromkeys(scoring.SEVERITIES)}),
+                             ch["scanners"]["bandit"].update(status="success", reason=None, **dict.fromkeys(scoring.SEVERITIES, 0)))),
                          ("the scanners add up to", lambda ch: ch.update(high=8))):
         odd = json.loads(json.dumps(swapped))
         odd["scores"]["code_hardener"]["errored_scanners"] = ["bandit"]

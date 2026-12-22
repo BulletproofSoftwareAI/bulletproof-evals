@@ -116,6 +116,8 @@ CASES = [
     ("negative: ran with no scanners", broken(lambda r: (partial_into(r), complete_into(r),
         r["scores"]["code_hardener"].update(scanners={}))), False),
     ("negative: ran with only an errored scanner", broken(lambda r: (partial_into(r), only_bandit(r))), False),
+    ("negative: an errored scanner named twice", broken(lambda r: (partial_into(r), r["scores"]["code_hardener"].update(errored_scanners=["bandit"] * 2))), False),
+    ("negative: errored_scanners names one that did not", broken(lambda r: r["scores"]["code_hardener"].update(complete=False, errored_scanners=["bandit"])), False),
     ("negative: complete but not run", broken(lambda r: (partial_into(r), complete_into(r),
         r["scores"]["code_hardener"].update(ran=False, **NULLS))), False),
     ("negative: a finished scanner with no counts", broken(lambda r: (partial_into(r), complete_into(r),
