@@ -16,6 +16,8 @@ from pathlib import Path
 
 MIN_IDLE = 60  # percent of the whole processor, before an attempt starts
 WAIT_SECONDS = 600
+MIN_MEDIAN = 30  # percent; an attempt with a lower median, or with no reading, is void
+MAX_REPEATS = 2  # repeats of void attempts per build; after that the build waits for the operator
 
 
 def idle_percent() -> float:
@@ -73,4 +75,5 @@ class Watch:
     def summary(self) -> dict:
         s = self.samples
         return {"at_start": round(self.start, 1), "lowest": round(min(s), 1) if s else None,
-                "median": round(statistics.median(s), 1) if s else None, "samples": len(s)}
+                "median": round(statistics.median(s), 1) if s else None, "samples": len(s),
+                "void": not s or statistics.median(s) < MIN_MEDIAN}

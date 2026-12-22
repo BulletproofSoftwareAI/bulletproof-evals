@@ -289,6 +289,15 @@ them fewer chances to see one. A scoring attempt starts only when at least 60% o
 is idle, in both arms. The idle percentage at the start, and the lowest and the median during
 the attempt, are in the run record (`environment.scoring_idle_percent`).
 
+An attempt whose median falls below 30%, or that has no reading, is void and is repeated, in
+both arms. A build gets at most two such repeats. If the third attempt is void too, the build
+is not scored: it does not get a zero, waits for the operator, and the report lists it. This
+is decided from the idle figures alone, before anyone looks at the attempt's result. The files
+of a void attempt are kept as `hidden-tests.void-<k>.*`, and the record and the report show it.
+An app cannot void its own attempt: its container may use 4 processors, a quarter of this host,
+so from a 60% start only other work can bring the median below 30%. These numbers were set on
+2026-12-22, before any run was scored with the new tests.
+
 **The usage meter.** The runs share the subscription's weekly allowance with other work.
 The weekly percentage is read and written down before and after every run.
 

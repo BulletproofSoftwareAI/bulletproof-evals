@@ -52,16 +52,17 @@
         },
         "scoring_idle_percent": {
           "type": "array",
-          "description": "Idle share of the host's processor for each hidden-test attempt, in order; at_start is at least 60 (harness/quiet.py). Race tests can miss a fault on a busy host",
+          "description": "Idle share of the host's processor for each hidden-test attempt, void ones first; at_start is at least 60 (harness/quiet.py). Race tests can miss a fault on a busy host",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["at_start", "lowest", "median", "samples"],
+            "required": ["at_start", "lowest", "median", "samples", "void"],
             "properties": {
               "at_start": { "type": "number", "minimum": 0, "maximum": 100 },
               "lowest": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
               "median": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
-              "samples": { "type": "integer", "minimum": 0 }
+              "samples": { "type": "integer", "minimum": 0 },
+              "void": { "type": "boolean", "description": "Median below 30 or no reading: the attempt was repeated and does not count" }
             }
           }
         }

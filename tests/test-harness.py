@@ -214,6 +214,8 @@ def quiet_case(hidden: Path):
     got = watch.summary()
     check("quiet: start, lowest and median are kept",
           (got["at_start"], got["lowest"], got["median"], got["samples"]) == (70, 10, 30, 3), json.dumps(got))
+    check("quiet: a median of 30% counts, below it or without a reading is void",
+          not got["void"] and quiet.Watch(70).summary()["void"])
     used = []
 
     @contextlib.contextmanager
@@ -234,6 +236,63 @@ def quiet_case(hidden: Path):
     finally:
         score.scorer, quiet.idle_percent, quiet.wait_until_quiet = kept
     check("quiet: score.py refuses a busy host before any container starts", not used and "too busy" in how, how)
+
+
+def busy_attempt_case(hidden: Path):
+    """An attempt on a host that became busy is void whatever its result, and is repeated at most twice."""
+    import contextlib
+    import score
+
+    def run(medians, scans):
+        left, ran = list(medians), []
+
+        class Watch:
+            def __init__(self, start):
+                self.median = left.pop(0)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                pass
+
+            def summary(self):
+                return {"at_start": 70, "lowest": 1, "median": self.median, "samples": 9, "void": self.median < 30}
+
+        def docker(*args, **_k):
+            text = "host check passed"
+            if "/opt/w310/official.py" in args:
+                ran.append(1)
+                text = json.dumps({"prd": "PRD-A", "summary": True, "official": True, "criteria_passed": len(ran)})
+            return subprocess.CompletedProcess(args, 0, text, "")
+
+        fakes = {"docker": docker, "scorer": lambda *a: contextlib.nullcontext("name")}
+        kept = {k: getattr(score, k) for k in fakes}, score.quiet.Watch, score.quiet.wait_until_quiet, scoring.hidden_tests
+        for k, v in fakes.items():
+            setattr(score, k, v)
+        score.quiet.Watch, score.quiet.wait_until_quiet = Watch, lambda: 70
+        scoring.hidden_tests = lambda letter, scans, hidden: "scored"
+        try:
+            how = score.hidden_tests("A", scans, scans, hidden)
+        except SystemExit as exc:
+            how = str(exc)
+        finally:
+            for k, v in kept[0].items():
+                setattr(score, k, v)
+            score.quiet.Watch, score.quiet.wait_until_quiet, scoring.hidden_tests = kept[1:]
+        return how, len(ran)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = Path(tmp) / "a", Path(tmp) / "b"
+        got = run([29, 10, 30], a)
+        kept_result = json.loads((a / "hidden-tests.attempt-1.stdout.jsonl").read_text())["criteria_passed"]
+        check("busy: two void attempts are repeated, the third counts",
+              got == ("scored", 3) and kept_result == 3 and (a / "hidden-tests.void-2.stdout.jsonl").exists(), str(got))
+        got = run([29, 10, 5], b)
+        check("busy: after three void attempts the build is not scored",
+              got[1] == 3 and got[0].startswith("not scored") and not list(b.glob("hidden-tests.attempt-*")), str(got))
+        got = run([90], b)
+        check("busy: a new start gives no further repeats", got[1] == 0 and got[0].startswith("not scored"), str(got))
 
 
 def seal_commit_case():
@@ -329,6 +388,7 @@ def main() -> int:
     arms_case()
     sealed_case(hidden)
     quiet_case(hidden)
+    busy_attempt_case(hidden)
     seal_commit_case()
     rescore_case(hidden)
     print(f"{len(failures)} failure(s)")

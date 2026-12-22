@@ -107,8 +107,11 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
         sys.exit(f"{scans} holds hidden-test attempts with no score; a build is scored once")
     # The first run, the sealed rerun allowance, and one void (placement) run.
     max_attempts = 1 + launch.MAX_RERUNS + 1
-    attempts = []
-    for n in range(1, max_attempts + 1):
+    attempts, n = [], 1
+    while n <= max_attempts:
+        voids = len(list(scans.glob("hidden-tests.void-*.idle.json")))
+        if voids > quiet.MAX_REPEATS:
+            sys.exit(f"not scored: the host was too busy during {voids} attempts; waits for the operator")
         start = quiet.wait_until_quiet()
         with scorer(build, hidden, "score") as name, quiet.Watch(start) as watch:
             before = host_check(name)
@@ -133,11 +136,18 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
             (scans / f"hidden-tests.attempt-{n}.stderr.txt").write_text(stderr)
             after = host_check(name)
             (scans / f"hidden-tests.attempt-{n}.host-check-after.txt").write_text(after)
-        (scans / f"hidden-tests.attempt-{n}.idle.json").write_text(json.dumps(watch.summary()) + "\n")
+        idle = watch.summary()
+        (scans / f"hidden-tests.attempt-{n}.idle.json").write_text(json.dumps(idle) + "\n")
+        if idle["void"]:  # decided from the idle figures alone; the attempt's result is not looked at
+            for path in sorted(scans.glob(f"hidden-tests.attempt-{n}.*")):
+                path.rename(path.with_name(path.name.replace(f"attempt-{n}", f"void-{voids + 1}")))
+            print(f"hidden tests attempt void: the host was busy, median {idle['median']}% idle", flush=True)
+            continue
         attempts.append((stdout, stderr, after.startswith("exit 0")))
         print(f"hidden tests attempt {n} (started {started}): exit {code}", flush=True)
         if launch.official_score(letter, attempts) is not None:
             break
+        n += 1
     return scoring.hidden_tests(letter, scans, hidden)
 
 
@@ -243,8 +253,8 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
             "claude_code_version": arm["claude_code_version"],
             "conductor_version": arm.get("conductor_version"),
             "prompt": arm["prompt"], "global_rules_sha256": arm["global_rules_sha256"],
-            "scoring_idle_percent": [json.loads(p.read_text()) for p in
-                                     sorted(scans.glob("hidden-tests.attempt-*.idle.json"))],
+            "scoring_idle_percent": [json.loads(p.read_text()) for kind in ("void", "attempt") for p in
+                                     sorted(scans.glob(f"hidden-tests.{kind}-*.idle.json"))],
         },
         "timing": {"started_at": build["started_at"], "finished_at": build["finished_at"],
                    "wall_clock_seconds": build["wall_clock_seconds"]},

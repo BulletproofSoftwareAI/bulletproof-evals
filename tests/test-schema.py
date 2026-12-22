@@ -30,7 +30,7 @@ def broken(mutate):
 
 
 def idle(**change):
-    return [{"at_start": 71.5, "lowest": 40, "median": 55.2, "samples": 12, **change}]
+    return [{"at_start": 71.5, "lowest": 40, "median": 55.2, "samples": 12, "void": False, **change}]
 
 
 CASES = [
