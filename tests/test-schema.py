@@ -29,8 +29,16 @@ def broken(mutate):
     return rec
 
 
+def idle(**change):
+    return [{"at_start": 71.5, "lowest": 40, "median": 55.2, "samples": 12, **change}]
+
+
 CASES = [
     ("positive: fixture record validates", VALID, True),
+    ("positive: idle percentages of the scoring",
+     broken(lambda r: r["environment"].update(scoring_idle_percent=idle())), True),
+    ("negative: idle percentage over 100",
+     broken(lambda r: r["environment"].update(scoring_idle_percent=idle(lowest=101))), False),
     ("negative: unknown arm", broken(lambda r: r.update(arm="other")), False),
     ("negative: run_index 3", broken(lambda r: r.update(run_index=3)), False),
     ("negative: tokens block missing", broken(lambda r: r.pop("tokens")), False),

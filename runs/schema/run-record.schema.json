@@ -49,6 +49,21 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "description": "Hash of the global rules file used; identical across arms"
+        },
+        "scoring_idle_percent": {
+          "type": "array",
+          "description": "Idle share of the host's processor for each hidden-test attempt, in order; at_start is at least 60 (harness/quiet.py). Race tests can miss a fault on a busy host",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["at_start", "lowest", "median", "samples"],
+            "properties": {
+              "at_start": { "type": "number", "minimum": 0, "maximum": 100 },
+              "lowest": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+              "median": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+              "samples": { "type": "integer", "minimum": 0 }
+            }
+          }
         }
       }
     },

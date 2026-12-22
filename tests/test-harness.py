@@ -197,6 +197,45 @@ def arms_case():
     check("arms: only arm-specific fields differ", not differ, f"also differ: {differ}")
 
 
+def quiet_case(hidden: Path):
+    """A busy host stops scoring before any container; the idle figures of a run are kept."""
+    import contextlib
+    import quiet
+    import score
+    check("quiet: starts at the limit", quiet.wait_until_quiet(iter([10, 60]).__next__, wait=9) == 60)
+    try:
+        quiet.wait_until_quiet(lambda: 59.9, wait=0)
+        stopped = ""
+    except SystemExit as exc:
+        stopped = str(exc)
+    check("quiet: a busy host is refused", "nothing run" in stopped, stopped)
+    with quiet.Watch(70, iter([40, 10, 30]).__next__, every=0.01) as watch:
+        watch.thread.join(0.3)
+    got = watch.summary()
+    check("quiet: start, lowest and median are kept",
+          (got["at_start"], got["lowest"], got["median"], got["samples"]) == (70, 10, 30, 3), json.dumps(got))
+    used = []
+
+    @contextlib.contextmanager
+    def no_container(*_a):
+        used.append("container")
+        raise RuntimeError("a container was started")
+        yield
+
+    kept = score.scorer, quiet.idle_percent, quiet.wait_until_quiet
+    score.scorer = no_container
+    quiet.wait_until_quiet = lambda: kept[2](lambda: 5, wait=0)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            score.hidden_tests("A", Path(tmp) / "build", Path(tmp) / "scans", hidden)
+        how = "returned"
+    except (SystemExit, RuntimeError) as exc:
+        how = str(exc)
+    finally:
+        score.scorer, quiet.idle_percent, quiet.wait_until_quiet = kept
+    check("quiet: score.py refuses a busy host before any container starts", not used and "too busy" in how, how)
+
+
 def seal_commit_case():
     """After a second seal, a record names the commit of the seal in force, not the replaced one."""
     import score
@@ -289,6 +328,7 @@ def main() -> int:
     build_case()
     arms_case()
     sealed_case(hidden)
+    quiet_case(hidden)
     seal_commit_case()
     rescore_case(hidden)
     print(f"{len(failures)} failure(s)")

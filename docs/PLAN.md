@@ -284,6 +284,11 @@ Other work may still load the machine. The load is recorded before, after and ev
 minutes during each build, in both arms. Wall-clock time is reported with that load and is
 never a headline result.
 
+**Scoring needs a quiet host.** Some hidden tests look for race faults, and a starved host gives
+them fewer chances to see one. A scoring attempt starts only when at least 60% of the processor
+is idle, in both arms. The idle percentage at the start, and the lowest and the median during
+the attempt, are in the run record (`environment.scoring_idle_percent`).
+
 **The usage meter.** The runs share the subscription's weekly allowance with other work.
 The weekly percentage is read and written down before and after every run.
 

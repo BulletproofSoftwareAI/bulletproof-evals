@@ -15,6 +15,7 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | `official.py` | 8 | Runs the sealed `launch.py` unchanged, as root in the scorer container, with every `start.sh` under `w310app` (O9-2, O15-3). |
 | `score.py` | 8-11 | Seal check, official hidden-test attempts (sealed rerun rule), app start, ZAP, Nuclei, Code Hardener, record. |
 | `scanners.py` | 9, 10 | Fixed scanner configuration and raw output. |
+| `quiet.py` | 8 | Refuses to score on a busy host and samples the idle percentage for the record. |
 | `scoring.py` | 8-12 | Pure functions from raw output to scores; used by `score.py` and `rescore.py` alike. |
 | `rescore.py` (`scripts/rescore.sh`) | 12 | Re-scores every record from the sealed tests and saved output, after the seal check. |
 | `controls/` | 5-10 | Positive and negative controls; their saved output is in `evidence/`. |

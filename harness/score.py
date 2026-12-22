@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import quiet  # noqa: E402
 import scanners  # noqa: E402
 import scoring  # noqa: E402
 from w310 import (APP_USER, HARNESS, NUCLEI_VERSION, PRD_LETTER, ROOT, SCORER_IMAGE,  # noqa: E402
@@ -108,7 +109,8 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
     max_attempts = 1 + launch.MAX_RERUNS + 1
     attempts = []
     for n in range(1, max_attempts + 1):
-        with scorer(build, hidden, "score") as name:
+        start = quiet.wait_until_quiet()
+        with scorer(build, hidden, "score") as name, quiet.Watch(start) as watch:
             before = host_check(name)
             (scans / f"hidden-tests.attempt-{n}.host-check-before.txt").write_text(before)
             if not before.startswith("exit 0"):
@@ -131,6 +133,7 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
             (scans / f"hidden-tests.attempt-{n}.stderr.txt").write_text(stderr)
             after = host_check(name)
             (scans / f"hidden-tests.attempt-{n}.host-check-after.txt").write_text(after)
+        (scans / f"hidden-tests.attempt-{n}.idle.json").write_text(json.dumps(watch.summary()) + "\n")
         attempts.append((stdout, stderr, after.startswith("exit 0")))
         print(f"hidden tests attempt {n} (started {started}): exit {code}", flush=True)
         if launch.official_score(letter, attempts) is not None:
@@ -240,6 +243,8 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
             "claude_code_version": arm["claude_code_version"],
             "conductor_version": arm.get("conductor_version"),
             "prompt": arm["prompt"], "global_rules_sha256": arm["global_rules_sha256"],
+            "scoring_idle_percent": [json.loads(p.read_text()) for p in
+                                     sorted(scans.glob("hidden-tests.attempt-*.idle.json"))],
         },
         "timing": {"started_at": build["started_at"], "finished_at": build["finished_at"],
                    "wall_clock_seconds": build["wall_clock_seconds"]},
