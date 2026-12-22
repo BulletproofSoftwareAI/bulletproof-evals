@@ -36,6 +36,7 @@ sys.path.insert(0, str(ROOT / "harness"))
 import build  # noqa: E402
 import rescore  # noqa: E402
 import scanners  # noqa: E402
+import score  # noqa: E402
 import scoring  # noqa: E402
 import tokens  # noqa: E402
 
@@ -235,6 +236,8 @@ def marker_case():
     deep = []
     for _ in range(80_000):
         deep = [deep]
+    old = '{"current_phase":{"number":3},"history":[{"current_phase":{"number":2}}]}'
+    copy = f"s = json.load(open('{state}')); s['current_phase']['number'] = 7; Path('snapshot').write_text(str(s))"
     save = f"; json.dump(s, open('{state}', 'w'))"
     forms = [("Write", {"file_path": state, "content": '{"current_phase": {\n "name": "x", "number": "2.5"}}'}, ["2.5"]),
              ("Bash", {"command": f"s['current_phase']={{\"number\":1}}; s['current_phase']['number'] = 3{save}"}, ["3"]),
@@ -257,6 +260,10 @@ def marker_case():
              ("Bash", {"command": "s['current_phase']['number'] = 3; json.dump(s, open('x-conductor-state.json', 'w'))"}, []),
              ("Bash", {"command": f"grep current_phase {state} 2>/dev/null # current_phase.number = 7"}, []),
              ("Bash", {"command": f"grep current_phase {state} > snapshot # current_phase.number = 7"}, []),
+             ("Bash", {"command": copy}, []),
+             ("Bash", {"command": f"p = '{state}'; s['current_phase']['number'] = 3; json.dump(s, open(p, 'w'))"}, ["3"]),
+             ("Bash", {"command": f"p = Path('{state}'); s['current_phase']['number'] = 3; p.write_text(json.dumps(s))"}, ["3"]),
+             ("Write", {"file_path": state, "content": old}, ["3"]),
              ("Bash", {"command": f"cp {state} old.json # current_phase.number = 7"}, []),
              ("Bash", {"command": f"perl -pi -e 's/x/current_phase.number = 4/' {state}"}, ["4"]),
              ("Bash", {"command": f"echo '{{\"current_phase\":{{\"number\":5}}}}' > {state}"}, ["5"]),
@@ -315,6 +322,24 @@ def hostile_case():
             bounded = "over 1000 bytes" in str(exc)
         finally:
             tokens.MAX_LINE = limit
+        link = Path(tmp) / "linked"
+        link.symlink_to(root / "s")
+        try:
+            tokens.count(link)
+            linked = True
+        except RuntimeError:
+            linked = False
+        null, why = build.count_tokens(link)
+        block, source = score.token_block(null, link)
+        try:
+            score.token_block({**null, "total": 5}, link)
+            kept = False
+        except RuntimeError:
+            kept = True
+    check("tokens: a link in place of the transcripts is refused", not linked)
+    check("tokens: transcripts that cannot be counted leave null counts and the reason, not a crash",
+          null["total"] is None and "could not be counted" in why[0] and block["by_agent"] is None
+          and source.startswith("not measured: ") and kept)
     check("tokens: a transcript that cannot be read stops the count", stopped)
     check("tokens: a line too long to read stops the count", bounded)
     rows = {a["agent"]: a for a in got["by_agent"]}
@@ -331,6 +356,9 @@ def hostile_case():
 def with_totals(data: dict) -> dict:
     """data with the platform's own totals, as its scans have them."""
     scan, found = data["scan"], data["findings"] or []
+    for n, f in enumerate(found):
+        if isinstance(f, dict):
+            f.setdefault("id", f"f{n}")
     skipped = {r["scanner"] for r in scan["scannerResults"] if r.get("status") == "skipped"}
     if isinstance(data["skipped_scanners"], list):
         skipped |= {s["scanner"] for s in data["skipped_scanners"] if isinstance(s, dict)}
@@ -453,6 +481,9 @@ def ch_case():
                                 "findings": [], "scan": {"status": "completed", "scannerResults": ok}})
             if "scan" in change:  # its totals fit it unless given
                 full["scan"] = with_totals({**full, **change})["scan"]
+            for n, f in enumerate(change.get("findings") or []):
+                if isinstance(f, dict):
+                    f.setdefault("id", f"f{n}")
             raw.write_text(json.dumps({**full, **change}))
             return scoring.ch_counts(raw)
     good = {"scanner": "gitleaks", "status": "success"}
@@ -471,9 +502,13 @@ def ch_case():
     check("ch: a skip with no reason is not excused by a second one with a reason", not raw_counts(
         scan=scan({"scanner": "bandit", "status": "skipped"}), skipped_scanners=[
             {"scanner": "bandit", "skipReason": r} for r in (None, "no_matching_files")])["ran"])
-    check("ch: an error does not hide another reason not to count", not raw_counts(
-        scan=scan({"scanner": "bandit", "status": "error"}),
-        skipped_scanners=[{"scanner": "bandit", "skipReason": "timeout"}])["ran"])
+    timed = raw_counts(scan=scan({"scanner": "bandit", "status": "error", "skipReason": "timeout"}))
+    check("ch: a scanner that errored for any reason does not void the others, and keeps the reason",
+          timed["ran"] and timed["errored_scanners"] == ["bandit"]
+          and timed["scanners"]["bandit"]["reason"] == "timeout")
+    both = raw_counts(scan=scan({**clean, "error": "timeout"}))
+    check("ch: success beside an error text is an error", both["errored_scanners"] == ["bandit"]
+          and not both["complete"] and both["scanners"]["bandit"]["high"] is None)
     check("ch: unreadable or lost findings give no counts", all(
         not got["ran"] and got["scanners"]["bandit"]["high"] is None
         for got in (raw_counts(findings=[None]), raw_counts(findings=None), raw_counts(findings_error="page 2"))))
@@ -505,7 +540,13 @@ def ch_case():
     check("ch: a stale success beside an error does not void the others",
           all(s["ran"] and s["high"] == 1 and s["errored_scanners"] == ["bandit"] for s in stale))
     twice = raw_counts(findings=[{"id": "a", "scanner": "bandit", "severity": "low"}] * 2)
-    check("ch: a finding that is there twice gives no counts", not twice["ran"])
+    one = {**dict.fromkeys(scoring.SEVERITIES, 0), "low": 1}
+    nameless = raw_counts(findings=[{"id": None, "scanner": "bandit", "severity": "low"}], scan={**scan(clean), "findingsCount": one})
+    more = raw_counts(findings=[{"scanner": "bandit", "severity": "low"}] * 1 + [{"scanner": "bandit", "severity": "low"}],
+                      scan={**scan(clean), "findingsCount": one, "dispositionsSummary": {
+                          "skippedScannerCount": 0, "totalDismissed": 0}})
+    check("ch: a finding that is there twice or has no id, or one too many, gives no counts",
+          not twice["ran"] and not nameless["ran"] and not more["ran"])
     check("ch: a list of requested scanners that cannot be read does not count", not any(
         raw_counts(requested_scanners=r)["ran"] for r in ([{}], "bandit", [""], None)))
     half = raw_counts(skipped_scanners=[None, {"scanner": "bandit", "skipReason": "vacuous_success"}])
@@ -647,7 +688,8 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
             **{k: ch[k] for k in ch if k not in ("complete", "errored_scanners", "scanners")},
             "ran": False, **dict.fromkeys(scoring.SEVERITIES)}
         rec["tokens"] = {**{k: old[k] for k in old if k != "replies"}, "total": total, "source": "s"}
-        (run_dir / "build.json").write_text(json.dumps({"tokens": {**old, "total": total}}))
+        rec["tokens"]["input"] = total - 9  # consistent in itself
+        (run_dir / "build.json").write_text(json.dumps({"tokens": {**old, "input": total - 9, "total": total}}))
         rec_path.write_text(json.dumps(rec))
         res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs), *flags],
                              capture_output=True, text=True)
@@ -657,8 +699,8 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
           res.returncode == 1 and rec["schema_version"] == "1.0", f"exit {res.returncode}")
     res, rec = run(11, "--write")
     check("rescore --write: refused when the transcripts give another total",
-          res.returncode == 1 and "not rewritten" in res.stdout and rec["schema_version"] == "1.0",
-          f"exit {res.returncode}")
+          res.returncode == 1 and "tokens.total differs from the transcripts" in res.stdout
+          and rec["schema_version"] == "1.0", f"exit {res.returncode}")
     res, rec = run(10, "--write")
     ch = rec["scores"]["code_hardener"]
     check("rescore --write: upgraded with the breakdown and the errored scanner named",
@@ -777,6 +819,18 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     check("rescore --write: a 1.0 record cannot vouch for its own breakdown", refused)
     split = {k: {**old, "by_agent": [k], "by_phase": []} for k in ("real", "other")}
     (run_dir / "build.json").write_text(json.dumps({"tokens": old}))
+    saved.write_text(json.dumps(split["real"]))
+    row = {**{k: old[k] for k in old if k != "replies"}, "replies": 1}
+    agent = {**row, "agent": "s", "type": "main", "description": None, "phase": None, "phase_source": "time",
+             "models": ["m"], "max_context": 8}
+    fewer = {"tokens": {**{k: old[k] for k in old if k != "replies"}, "source": "s", "by_agent": [agent],
+                        "by_phase": [{**row, "phase": "unmarked"}]}}
+    saved.unlink()
+    (run_dir / "build.json").write_text(json.dumps({"tokens": {**old, "replies": 2}}))
+    check("rescore: a breakdown with fewer replies than were counted is reported",
+          "2" in str(rescore.token_problems(fewer, run_dir)[0]))
+    (run_dir / "build.json").write_text(json.dumps({"tokens": old}))
+    check("rescore: the same breakdown with the right number is not", not rescore.token_problems(fewer, run_dir)[0])
     saved.write_text(json.dumps(split["real"]))
     check("rescore: the breakdown is checked against the first saved count that has one",
           "tokens.by_agent differs from scans/tokens.json" in rescore.token_problems(

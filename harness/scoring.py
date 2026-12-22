@@ -203,12 +203,14 @@ def ch_requested(data: dict) -> list[str]:
 
 def ch_status(data: dict) -> dict[str, tuple[dict, str]]:
     """Each scanner's result row and how it ended: success, skipped or errored (any other
-    word of the platform, or no evidence that it ran). If it has two rows, an error stands."""
+    word of the platform, an error text beside "success", or no evidence that it ran). If it
+    has two rows, an error stands."""
     out: dict[str, tuple[dict, str]] = {}
     reasons = ch_reasons(data)
     for r in ch_results(data):
         name, status = r["scanner"], r.get("status")
-        if status not in ("success", "skipped") or CH_VACUOUS in reasons.get(name, ()):
+        if status not in ("success", "skipped") or status == "success" and r.get("error") \
+                or CH_VACUOUS in reasons.get(name, ()):
             status = "errored"
         if name not in out or out[name][1] != "errored":
             out[name] = (r, status)
@@ -217,16 +219,16 @@ def ch_status(data: dict) -> dict[str, tuple[dict, str]]:
 
 def ch_findings(data: dict) -> list | None:
     """The findings, or None if they cannot be read or are not exactly what the scan found:
-    the collector lost some, one is there twice, or they are fewer than the platform's own
-    counts. Those counts leave out dismissed findings (`totalDismissed` gives them). Only a
+    the collector lost some, one has no id or is there twice, or they are not as many as the
+    platform's own counts say. Those counts leave out dismissed findings (`totalDismissed` gives them). Only a
     scanner that errored may have claimed more than it delivered: its counts are null."""
     found = data.get("findings")
     if data.get("findings_error") or not isinstance(found, list) or not all(
             isinstance(f, dict) and all(isinstance(f.get(k), str) and f[k] for k in ("severity", "scanner"))
             for f in found):
         return None
-    ids = [f["id"] for f in found if isinstance(f.get("id"), str)]
-    if len(set(ids)) != len(ids):
+    ids = [f.get("id") for f in found]
+    if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
         return None
     undelivered, unsure = 0, False
     for name, (_row, status) in ch_status(data).items():
@@ -245,6 +247,8 @@ def ch_findings(data: dict) -> list | None:
     gap = max(total - len(found), sum(max(0, n - saved[s]) for s, n in claimed.items()))
     # A gap must be the errored scanners', and no other scanner may be the one it belongs to.
     if gap > undelivered or gap > 0 and unsure:
+        return None
+    if len(claimed) == len(SEVERITIES) and _number(dismissed) and len(found) > total:
         return None
     return found
 
@@ -289,9 +293,8 @@ def ch_scanners(data: dict) -> dict:
         if result is not None:
             reason = None
             if status == "errored":
-                reason = str(result.get("error") or (
-                    CH_VACUOUS if CH_VACUOUS in reasons.get(name, ())
-                    else f"{CH_NO_REASON} (status {result.get('status')})"))[:300]
+                reason = str(result.get("error") or ", ".join(sorted(reasons.get(name, ())))
+                             or f"{CH_NO_REASON} (status {result.get('status')})")[:300]
             elif status == "skipped":
                 reason = ", ".join(sorted(reasons.get(name, ()))) or CH_NO_REASON
         elif name in reasons and name not in requested:  # named only in the skip list
@@ -325,8 +328,10 @@ def ch_ran(data: dict, scanners: dict) -> bool:
     asked = {n: s for n, s in scanners.items() if s["requested"]}
     for name, s in asked.items():
         given = reasons.get(name, set())
+        if s["status"] == "errored":  # whatever it gives as the reason, the others count
+            continue
         if s["status"] == "missing" or (s["status"] == "skipped" and not given) \
-                or not given <= CH_ALLOWED_SKIPS | {CH_VACUOUS}:
+                or not given <= CH_ALLOWED_SKIPS:
             return False
     return (all(s["status"] != "errored" for s in scanners.values())
             or any(s["status"] == "success" for s in asked.values()))

@@ -76,8 +76,17 @@ def counted(phase="2.5", **change):
         **{**row, "by_agent": [agent], "by_phase": [{"phase": phase, "replies": 1, **row}], **change}))
 
 
+def with_agent(**change):
+    record = counted()
+    record["tokens"]["by_agent"][0].update(change)
+    return record
+
+
 CASES = [
     ("positive: a filled token breakdown", counted(), True),
+    ("negative: a subagent with no phase", with_agent(phase=None), False),
+    ("negative: a main session kept in one phase", with_agent(type="main"), False),
+    ("positive: a main session", with_agent(type="main", phase=None), True),
     ("negative: a phase that is not a number", counted(phase="two"), False),
     ("negative: a total with one breakdown missing", counted(by_agent=None), False),
     ("positive: fixture record validates", VALID, True),

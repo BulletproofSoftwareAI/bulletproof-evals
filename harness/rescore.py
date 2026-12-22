@@ -83,7 +83,13 @@ def split_evidence(evidence: list[tuple[str, dict]]) -> dict | None:
 
 def token_problems(record: dict, run_dir: Path) -> tuple[list[str], str]:
     """What is wrong with a record's token block, and what it was checked against."""
-    toks, evidence = record["tokens"], token_evidence(run_dir)
+    toks = record["tokens"]
+    try:
+        evidence = token_evidence(run_dir)
+    except (OSError, RuntimeError):  # transcripts that cannot be counted
+        if toks.get("total") is not None:
+            raise
+        evidence = []
     if toks.get("total") is None:
         return (["the record has no token total but the run was measured"] if evidence else []), "not measured"
     problems = token_counter.breakdown_problems(toks)
@@ -94,6 +100,9 @@ def token_problems(record: dict, run_dir: Path) -> tuple[list[str], str]:
         parts = (*token_counter.FIELDS, "total", *(("by_agent", "by_phase") if count is settles else ()))
         problems += [f"tokens.{part} differs from {name}" for part in parts
                      if part in count and diff(count[part], toks.get(part))]
+        replies = sum(row["replies"] for row in toks["by_agent"]) if not problems else None
+        if replies is not None and count.get("replies", replies) != replies:
+            problems.append(f"the breakdown has {replies} replies, {name} {count['replies']}")
     return problems, f"checked against {evidence[0][0]}" if evidence else "checked only to add up"
 
 

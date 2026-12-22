@@ -193,6 +193,22 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
     return meta
 
 
+def token_block(saved: dict, transcripts: Path) -> tuple[dict, str]:
+    """The run's token counts with their breakdowns, and where they come from. If the
+    transcripts could not be counted when the run was built, all null: the scores do not
+    depend on them. A count that was made and cannot be made again is an error."""
+    try:
+        toks = token_counter.with_breakdown(saved, transcripts)
+    except (OSError, RuntimeError) as exc:
+        if saved.get("total") is not None:
+            raise
+        source = f"not measured: {exc}"[:300]
+        print(f"PROBLEM: tokens {source}", file=sys.stderr)
+        return dict.fromkeys((*token_counter.FIELDS, "total", "by_agent", "by_phase", "by_model")), source
+    return toks, (f"harness/tokens.py over every session transcript (main + {toks['subagent_files']} "
+                  f"subagent files), {toks['replies']} replies deduplicated by message id")
+
+
 def seal_info() -> dict:
     manifest = (ROOT / "sealed/MANIFEST.sha256").read_text()
     tree = re.search(r"^# tree-sha256: ([0-9a-f]{64})$", manifest, re.M).group(1)
@@ -215,7 +231,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
                   **scoring.scanner_scores(scans),
                   "requirement_coverage": {"criteria_total": None, "criteria_met": None,
                                            "map_path": None}}
-    toks = token_counter.with_breakdown(build["tokens"], run_dir / "transcripts")
+    toks, source = token_block(build["tokens"], run_dir / "transcripts")
     result = build.get("stream_result") or {}
     limits = build.get("service_limit_events") or []
     stopped_on_own = (not build["stopped_by_harness"] and build["claude_exit_code"] == 0
@@ -246,9 +262,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
                    "wall_clock_seconds": build["wall_clock_seconds"]},
         "tokens": {k: toks[k] for k in ("input", "output", "cache_read", "cache_creation", "total",
                                         "by_agent", "by_phase")}
-        | {"source": "harness/tokens.py over every session transcript (main + "
-                     f"{toks['subagent_files']} subagent files), {toks['replies']} replies "
-                     "deduplicated by message id"},
+        | {"source": source},
         "completion": {"completed": completed, "reason": reason},
         "human_interventions": build["interventions"] + json.loads(a.interventions or "[]"),
         "scores": scores,

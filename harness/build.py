@@ -158,6 +158,16 @@ def model_usage_check(counted: dict, result: dict | None) -> dict:
                             if stream["total"] else None)}
 
 
+def count_tokens(transcripts: Path) -> tuple[dict, list[str]]:
+    """The token count, or null counts and the reason: the rest of a run's record is saved
+    whether or not its transcripts can be counted."""
+    try:
+        return token_counter.count(transcripts), []
+    except (OSError, RuntimeError) as exc:
+        return ({**dict.fromkeys((*token_counter.FIELDS, "total")), "replies": 0, "files": 0},
+                [f"the transcripts could not be counted: {exc}"])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--prd", required=True, choices=sorted(PRD_FILES))
@@ -249,14 +259,8 @@ def main() -> int:
     too_big = []
     scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"], too_big)
     result = token_counter.stream_result(stream)
-    problems = []
-    try:
-        counted = token_counter.count(out / "transcripts")
-        cross = model_usage_check(counted, result)
-    except (OSError, RuntimeError) as exc:  # the rest of the run's record is still saved
-        problems.append(f"the transcripts could not be counted: {exc}")
-        counted = {**dict.fromkeys((*token_counter.FIELDS, "total")), "replies": 0, "files": 0}
-        cross = {"total_ratio": None}
+    counted, problems = count_tokens(out / "transcripts")
+    cross = model_usage_check(counted, result) if not problems else {"total_ratio": None}
     if counted["replies"] == 0:
         problems.append("no assistant replies in the transcripts: token count impossible")
     ratio = cross["total_ratio"]

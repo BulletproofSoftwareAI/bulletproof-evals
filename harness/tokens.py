@@ -67,10 +67,12 @@ _STATE_ARG = r"[^\n;&|]*?(?<![\w.-])conductor-state\.json(?![\w.-])"
 WRITES = re.compile(
     r"(?<![0-9&=-])>>?\s*[\"']?[^\s\"';&|]*(?<![\w.-])conductor-state\.json(?![\w.-])"
     r"|\b(?:mv|cp)\b" + _STATE_ARG + r"[\"']?\s*(?:$|[\n;&|)])|\b(?:tee|sponge)\b" + _STATE_ARG
-    + r"|\b(?:sed|perl|yq)\b[^\n;&|]*?\s(?:-\w*i|--in-place)" + _STATE_ARG
-    + r"|\bdump\(|\.write(?:_text|FileSync|File)?\(")
+    + r"|\b(?:sed|perl|yq)\b[^\n;&|]*?\s(?:-\w*i|--in-place)" + _STATE_ARG)
+# In a script: open(X, 'w'), X.write_text(, Path(X).write_text( or writeFileSync(X, where X is
+# the quoted file name or a variable set to it.
+_QUOTED = r"""["'](?:[^"'\n]*/)?conductor-state\.json["']"""
+STATE_NAMED = re.compile(r"\b(\w+)\s*=\s*(?:\w+(?:\.\w+)*\(\s*)?" + _QUOTED + r"\s*\)?\s*(?:$|[\n;,)])")
 MAX_LINE = 64 * 2**20  # bytes; a longer line or sidecar is not read
-STATE_IN_COMMAND = re.compile(r"(?<![\w.-])conductor-state\.json(?![\w.-])")
 NAMED_PHASE = re.compile(r"\bphase\s*" + _N, re.I)
 
 
@@ -112,6 +114,26 @@ def _blocks(entry: dict, kind: str) -> list[dict]:
             if isinstance(b, dict) and b.get("type") == kind]
 
 
+def _writes_state(command: str) -> bool:
+    """Whether a shell command writes the state file. One that only reads it, or writes what
+    it read somewhere else, does not."""
+    if WRITES.search(command):
+        return True
+    names = "|".join([_QUOTED, *(rf"\b{re.escape(n)}\b" for n in sorted(set(STATE_NAMED.findall(command)))[:20])])
+    return bool(re.search(
+        rf"""\bopen\(\s*(?:{names})\s*,\s*["'](?:w|r\+)|(?:{names})\s*\)?\s*\.(?:write_text\(|open\(\s*["']w)"""
+        rf"""|\bwriteFile(?:Sync)?\(\s*(?:{names})""", command))
+
+
+def _written_phase(content: str) -> list[str]:
+    """The phase in a whole state file: its own current_phase, not one in a history list."""
+    phase = _load(content)
+    for key in ("current_phase", "number"):
+        phase = phase.get(key) if isinstance(phase, dict) else None
+    text = str(phase) if type(phase) in (int, float, str) else ""
+    return [text] if re.fullmatch(_N, text) else []
+
+
 def _events(entry: dict) -> list[tuple]:
     """What a main-session reply says about phases, as (kind, tool id, old, new): a "dispatch"
     of a subagent (new is None if it names no phase), a "state" write of the state file, or
@@ -126,10 +148,10 @@ def _events(entry: dict) -> list[tuple]:
             found.append(("dispatch", tool, None, _phase(named[1]) if named else None))
             continue
         command = _text(given.get("command"))
-        if name == "Bash" and STATE_IN_COMMAND.search(command) and WRITES.search(command) \
+        if name == "Bash" and _writes_state(command) \
                 or name in ("Write", "Edit") and Path(_text(given.get("file_path"))).name == STATE_FILE:
-            text = "\n".join((command, _text(given.get("content")), _text(given.get("new_string"))))
-            hits = [a or b for a, b in STATE_PHASE.findall(text)]
+            hits = _written_phase(_text(given.get("content"))) if name == "Write" else [
+                a or b for a, b in STATE_PHASE.findall(command or _text(given.get("new_string")))]
             if hits:
                 # A shell command that failed may have written the file first: its id is not kept.
                 found.append(("state", "" if name == "Bash" else tool, None, _phase(hits[-1])))
@@ -212,7 +234,9 @@ def _stop(error: OSError):
 def count(transcripts: Path) -> dict:
     # key -> (usage, model, file, timestamp)
     replies: dict[str, tuple[dict, str, Path, datetime | None]] = {}
-    # Never follow a link the builder may have planted in its transcripts directory.
+    # Never follow a link the builder may have planted, the directory itself included.
+    if transcripts.is_symlink():
+        raise RuntimeError(f"{transcripts} is a link, not a run's transcripts")
     files = sorted(Path(d) / f for d, _dirs, names in os.walk(transcripts, onerror=_stop, followlinks=False)
                    for f in names if f.endswith(".jsonl")
                    and not os.path.islink(os.path.join(d, f)) and os.path.isfile(os.path.join(d, f)))

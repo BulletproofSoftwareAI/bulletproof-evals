@@ -82,6 +82,9 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["agent", "type", "description", "phase", "phase_source", "models", "replies", "max_context", "input", "output", "cache_read", "cache_creation", "total"],
+            "if": { "properties": { "type": { "const": "main" } } },
+            "then": { "properties": { "phase": { "type": "null" }, "phase_source": { "const": "time" } } },
+            "else": { "properties": { "phase": { "type": "string" } } },
             "properties": {
               "agent": { "type": "string", "minLength": 1, "description": "Transcript file name without its extension" },
               "type": { "type": "string", "minLength": 1, "description": "main, or the subagent type" },
