@@ -314,6 +314,33 @@ started and before any of them was scored; the same for both arms).
 - All builds of one block are scored in the order of the table. The first valid official run
   of a build is its score, whatever a later run shows.
 
+**Could a builder have seen the hidden tests?** (written 2026-12-22, after the five plain
+builds and before any of them was scored)
+
+First, what rules it out by construction. No file of the hidden tests is in either builder
+image (searched by name, 0 found). A builder container has no mount of the host and gets one
+file, `PRD.md`. Its only way out is the proxy, which allows the Claude service and the package
+registries and nothing else. In all five builds the proxy log shows the Claude service only.
+
+Second, a search of each build's files, transcripts and stream for hidden content. **The rule
+of this search was changed three times after builds had been seen**, each time because it
+reported everyday code or PRD text:
+
+1. *At first*: any line of 45 or more characters that is in the hidden set and not in a PRD.
+   Build 1 matched on one import from Python's own library.
+2. *Then*: the same, without imports from Python's own library. Build 2 matched on two
+   common lines of HTTP server code.
+3. *Then*: a hidden test's number or file name, or five different hidden lines in one file, is
+   a leak; one to four lines are looked at by a person. Builds 2 and 3 had two and one such
+   lines, all common code. Build 4 reached five: four that the builder had written itself, and
+   one sentence of the PRD that the search had failed to recognise.
+4. *Final*: a leak is a hidden number or file name anywhere, one hidden line that the builder
+   received before it wrote it itself, or a hidden line of unknown origin.
+
+All five builds were checked again with the final rule: no hidden name, no line received, none of
+unknown origin. Lines planted in a trial copy are found. The search cannot see content that was
+reworded. The Conductor runs are checked with the final rule, unchanged.
+
 **The usage meter.** The runs share the subscription's weekly allowance with other work.
 The weekly percentage is read and written down before and after every run.
 
