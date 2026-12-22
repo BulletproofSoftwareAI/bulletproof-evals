@@ -2,6 +2,7 @@
 """Offline tests of the W3-10 harness's scoring and counting (PLAN tasks 7, 11, 12).
 
 Usage: python3 tests/test-harness.py <hidden-tests-dir>
+       python3 tests/test-harness.py --without-hidden-tests   (CI: names each case it cannot run)
 
   coverage  a known pass/fail pattern on PRD-A gives exactly the expected criteria count,
             and matches what the sealed runner's own summary rule gives
@@ -391,24 +392,27 @@ def rescore_case(hidden: Path):
               f"exit {res.returncode}: {res.stdout.strip().splitlines()[-1] if res.stdout.strip() else ''}")
 
 
+# In the order they run. A case with True needs the hidden tests, which are not in this repository.
+CASES = [(coverage_case, True), (tokens_case, False), (scanners_case, False), (unscored_case, True),
+         (ch_case, False), (build_case, False), (arms_case, False), (sealed_case, True), (quiet_case, True),
+         (busy_attempt_case, True), (seal_commit_case, False), (rescore_case, True)]
+
+
 def main() -> int:
-    if len(sys.argv) != 2 or not (Path(sys.argv[1]) / "criteria-map.json").exists():
-        print("usage: python3 tests/test-harness.py <hidden-tests-dir>", file=sys.stderr)
+    without = sys.argv[1:] == ["--without-hidden-tests"]
+    if not without and (len(sys.argv) != 2 or not (Path(sys.argv[1]) / "criteria-map.json").exists()):
+        print("usage: python3 tests/test-harness.py <hidden-tests-dir> | --without-hidden-tests", file=sys.stderr)
         return 2
-    hidden = Path(sys.argv[1]).resolve()
-    coverage_case(hidden)
-    tokens_case()
-    scanners_case()
-    unscored_case(hidden)
-    ch_case()
-    build_case()
-    arms_case()
-    sealed_case(hidden)
-    quiet_case(hidden)
-    busy_attempt_case(hidden)
-    seal_commit_case()
-    rescore_case(hidden)
-    print(f"{len(failures)} failure(s)")
+    skipped = []
+    for case, needs_hidden in CASES:
+        if not needs_hidden:
+            case()
+        elif without:
+            skipped.append(case.__name__.removesuffix("_case"))
+            print(f"NOT RUN HERE {skipped[-1]}: needs the hidden tests, which are not in this repository")
+        else:
+            case(Path(sys.argv[1]).resolve())
+    print(f"{len(failures)} failure(s)" + (f"; {len(skipped)} of {len(CASES)} cases NOT RUN HERE: {', '.join(skipped)}" if skipped else ""))
     return 1 if failures else 0
 
 
