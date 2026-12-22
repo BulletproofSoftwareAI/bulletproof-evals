@@ -22,6 +22,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 try:
@@ -67,14 +68,21 @@ def _json(path: Path) -> dict:
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
-def token_evidence(run_dir: Path) -> list[tuple[str, dict]]:
+def token_evidence(run_dir: Path) -> tuple[list[tuple[str, dict]], str | None]:
     """Every count saved with a run, the strongest first: the transcripts counted again,
-    then what was counted from them when the run was built and scored."""
-    logs = run_dir / "transcripts"
-    found = [("the transcripts", token_counter.count(logs) if logs.is_dir() else {}),
+    then what was counted from them when the run was built and scored. Then why the
+    transcripts could not be counted, if they are there and could not."""
+    logs, again, unread = run_dir / "transcripts", {}, None
+    if logs.is_dir():
+        try:
+            again = token_counter.count(logs)
+        except (OSError, RuntimeError) as exc:
+            unread = str(exc)
+    found = [("the transcripts", again),
              ("build.json", _json(run_dir / "build.json").get("tokens") or {}),
              ("scans/tokens.json", _json(run_dir / "scans/tokens.json"))]
-    return [(name, count) for name, count in found if count.get("replies") or count.get("total") is not None]
+    return [(name, count) for name, count in found
+            if count.get("replies") or count.get("total") is not None], unread
 
 
 def split_evidence(evidence: list[tuple[str, dict]]) -> dict | None:
@@ -84,15 +92,12 @@ def split_evidence(evidence: list[tuple[str, dict]]) -> dict | None:
 def token_problems(record: dict, run_dir: Path) -> tuple[list[str], str]:
     """What is wrong with a record's token block, and what it was checked against."""
     toks = record["tokens"]
-    try:
-        evidence = token_evidence(run_dir)
-    except (OSError, RuntimeError):  # transcripts that cannot be counted
-        if toks.get("total") is not None:
-            raise
-        evidence = []
+    evidence, unread = token_evidence(run_dir)
     if toks.get("total") is None:
         return (["the record has no token total but the run was measured"] if evidence else []), "not measured"
     problems = token_counter.breakdown_problems(toks)
+    if unread:
+        problems.append(f"the transcripts cannot be counted: {unread}")
     settles = split_evidence(evidence)
     for name, count in evidence:
         # The strongest evidence that has a breakdown settles it; a weaker one was counted from
@@ -135,7 +140,7 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     toks = record["tokens"]
     parts = {"by_agent": None, "by_phase": None}
     if toks.get("total") is not None:
-        evidence = token_evidence(run_dir)
+        evidence, _unread = token_evidence(run_dir)
         if record["schema_version"] == "1.0" and (not evidence or set(parts) & set(toks)):
             raise RuntimeError("a 1.0 record has no breakdown of its own, and needs a saved count to get one")
         full = token_counter.with_breakdown(split_evidence(evidence) or toks, run_dir / "transcripts")
@@ -153,12 +158,16 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
 
 def replace(path: Path, text: str) -> None:
     """Write text beside path and move it into place, so a failed write loses nothing."""
-    fresh = path.with_name(path.name + ".new")
-    with open(fresh, "w") as handle:
-        handle.write(text)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(fresh, path)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=path.name + ".", delete=False) as handle:
+        try:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.chmod(handle.name, path.stat().st_mode & 0o777)
+            os.replace(handle.name, path)
+        except BaseException:
+            os.unlink(handle.name)
+            raise
 
 
 def check(path: Path, hidden: Path, write: bool) -> tuple[list[str], str]:

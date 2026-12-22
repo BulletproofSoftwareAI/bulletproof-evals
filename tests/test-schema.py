@@ -51,10 +51,10 @@ def complete_into(record):
     ch["scanners"]["bandit"].update(status="success", reason=None, critical=0, high=0, medium=0, low=0, info=0)
 
 
-def missing_into(record):
+def missing_into(record, requested=False):
     ch = record["scores"]["code_hardener"]
     ch.update(complete=True, errored_scanners=[])
-    ch["scanners"]["bandit"]["status"] = "missing"
+    ch["scanners"]["bandit"].update(status="missing", requested=requested)
 
 
 def partial_into(record):
@@ -117,6 +117,9 @@ CASES = [
     ("positive: the same record without the fault", broken(lambda r: (partial_into(r), complete_into(r))), True),
     ("negative: a breakdown with no total", counted(total=None, input=None, output=None, cache_read=None,
                                                     cache_creation=None), False),
+    ("negative: a skipped scanner with zero for every count",
+     broken(lambda r: (partial_into(r), complete_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(
+         status="skipped", reason="x"))), False),
     ("negative: a skipped scanner with some counts",
      broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(
          status="skipped", reason="x", high=0))), False),
@@ -134,7 +137,7 @@ CASES = [
      broken(lambda r: r.update(llm_judge_score=9)), False),
     ("negative: negative token count",
      counted(input=-1), False),
-    ("negative: ran with a requested scanner missing", broken(lambda r: (partial_into(r), missing_into(r),
+    ("negative: ran with a requested scanner missing", broken(lambda r: (partial_into(r), missing_into(r, True),
         r["scores"]["code_hardener"].update(complete=False))), False),
     ("negative: intervention without kind",
      broken(lambda r: r["human_interventions"].append(

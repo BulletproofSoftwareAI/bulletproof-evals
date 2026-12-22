@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -194,23 +195,32 @@ def _number(value) -> bool:
     return type(value) is int and value >= 0
 
 
+def _open(finding: dict) -> bool:
+    """Not dismissed: only these are in the platform's own counts."""
+    return finding.get("status") in (None, "open") and not finding.get("dismissedAt")
+
+
 def ch_requested(data: dict) -> list[str]:
-    """The scanners asked for; none if the list cannot be read, and then no scan counts."""
+    """The scanners asked for; none if the list cannot be read, or is not the configured set
+    that the tool version names, and then no scan counts."""
     asked = data.get("requested_scanners")
-    good = isinstance(asked, list) and all(isinstance(n, str) and n for n in asked)
-    return list(dict.fromkeys(asked)) if good else []
+    if not isinstance(asked, list) or not all(isinstance(n, str) and n for n in asked):
+        return []
+    named = re.search(r", scanners (\S+)$", str(data.get("tool_version")))
+    if named and set(named[1].split(",")) != set(asked):
+        return []
+    return list(dict.fromkeys(asked))
 
 
 def ch_status(data: dict) -> dict[str, tuple[dict, str]]:
     """Each scanner's result row and how it ended: success, skipped or errored (any other
-    word of the platform, an error text beside "success", or no evidence that it ran). If it
-    has two rows, an error stands."""
+    word of the platform, an error text beside any of them, or no evidence that it ran). If
+    it has two rows, an error stands."""
     out: dict[str, tuple[dict, str]] = {}
     reasons = ch_reasons(data)
     for r in ch_results(data):
         name, status = r["scanner"], r.get("status")
-        if status not in ("success", "skipped") or status == "success" and r.get("error") \
-                or CH_VACUOUS in reasons.get(name, ()):
+        if status not in ("success", "skipped") or r.get("error") or CH_VACUOUS in reasons.get(name, ()):
             status = "errored"
         if name not in out or out[name][1] != "errored":
             out[name] = (r, status)
@@ -234,8 +244,9 @@ def ch_findings(data: dict) -> list | None:
     for name, (_row, status) in ch_status(data).items():
         claims = [r["findingsCount"] for r in ch_results(data)
                   if r["scanner"] == name and _number(r.get("findingsCount"))]
-        short = max(claims, default=0) - sum(f["scanner"] == name for f in found)
-        if short > 0 and status != "errored":
+        mine = [f for f in found if f["scanner"] == name]
+        short = max(claims, default=0) - len(mine)
+        if status != "errored" and (short > 0 or claims and max(claims) < sum(map(_open, mine))):
             return None
         undelivered += max(0, short)
         unsure = unsure or status == "success" and not claims
@@ -248,7 +259,9 @@ def ch_findings(data: dict) -> list | None:
     # A gap must be the errored scanners', and no other scanner may be the one it belongs to.
     if gap > undelivered or gap > 0 and unsure:
         return None
-    if len(claimed) == len(SEVERITIES) and _number(dismissed) and len(found) > total:
+    left = {s: sum(f["severity"].lower() == s and _open(f) for f in found) for s in claimed}
+    if any(left[s] > n for s, n in claimed.items()) \
+            or len(claimed) == len(SEVERITIES) and _number(dismissed) and len(found) > total:
         return None
     return found
 

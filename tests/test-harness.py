@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Offline tests of the W3-10 harness's scoring and counting (PLAN tasks 7, 11, 12).
 
-Usage: python3 tests/test-harness.py <hidden-tests-dir>
+Usage: python3 tests/test-harness.py [<hidden-tests-dir>]
+
+Without the directory the cases that need it (coverage, unscored, sealed, rescore) are left
+out, and the last line says so.
 
   coverage  a known pass/fail pattern on PRD-A gives exactly the expected criteria count,
             and matches what the sealed runner's own summary rule gives
@@ -29,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -184,6 +188,14 @@ def breakdown_case():
                         {"type": "tool_result", "tool_use_id": "same", "is_error": error}]}}]) + "\n")
             apart = {p["phase"]: p["output"] for p in tokens.count(Path(odd))["by_phase"]}
         at = tokens._instant("2026-01-01T00:00:00Z")
+        with tempfile.TemporaryDirectory() as odd:  # one timestamp; a failure with no id
+            noon = "2026-01-01T00:00:00Z"
+            (Path(odd) / "s.jsonl").write_text("\n".join(json.dumps(e) for e in [
+                reply("a", noon, 1), reply("b", noon, 2, [tool(
+                    "Bash", command="echo '{\"current_phase\":{\"number\":2}}' > conductor-state.json")]),
+                {"type": "user", "timestamp": noon, "message": {"content": [
+                    {"type": "tool_result", "is_error": True}]}}]) + "\n")
+            tied = {p["phase"]: p["output"] for p in tokens.count(Path(odd))["by_phase"]}
         moved = tokens._timeline([(at, ("state", "", None, "3")), (at, ("dispatch", "", None, "2")),
                                   (at, ("edit", "", "3", "4"))])
         lost = {k: v for k, v in got.items() if k != "by_agent"}
@@ -203,6 +215,9 @@ def breakdown_case():
     check("breakdown: an edit is read in time order, and a copied reply stays the main session's",
           {p["phase"]: p["output"] for p in mixed["by_phase"]} == {"2": 1, "3": 2 + 4}
           and {a["agent"]: a["replies"] for a in mixed["by_agent"]} == {"s1": 2, "agent-f": 1}, json.dumps(mixed["by_phase"]))
+    check("breakdown: entries with one timestamp keep their order", tied == {"unmarked": 1, "2": 2}, json.dumps(tied))
+    check("breakdown: a reply count that is not a number is reported",
+          tokens.breakdown_problems({**got, "replies": []}) == ["tokens.replies is not a count"])
     check("breakdown: projects are kept apart, and a failed write sets no phase",
           apart == {"unmarked": 1, "5": 1}, json.dumps(apart))
     check("breakdown: a dispatch does not hide the state file's next change", [n for _at, n in moved] == ["3", "2", "4"])
@@ -261,6 +276,7 @@ def marker_case():
              ("Bash", {"command": f"grep current_phase {state} 2>/dev/null # current_phase.number = 7"}, []),
              ("Bash", {"command": f"grep current_phase {state} > snapshot # current_phase.number = 7"}, []),
              ("Bash", {"command": copy}, []),
+             ("Bash", {"command": f"cat {state} # current_phase.number = 7 > {state}"}, []),
              ("Bash", {"command": f"p = '{state}'; s['current_phase']['number'] = 3; json.dump(s, open(p, 'w'))"}, ["3"]),
              ("Bash", {"command": f"p = Path('{state}'); s['current_phase']['number'] = 3; p.write_text(json.dumps(s))"}, ["3"]),
              ("Write", {"file_path": state, "content": old}, ["3"]),
@@ -269,6 +285,15 @@ def marker_case():
              ("Bash", {"command": f"echo '{{\"current_phase\":{{\"number\":5}}}}' > {state}"}, ["5"]),
              ("Agent", {"description": "Phase 3.5 critic"}, ["3.5"]),
              ("Agent", {"description": "Phase " + "1" * 5000}, [])]
+    slow, name = 0.0, "cat conductor-state.json\n"
+    for part in ("sed -i ", ">", "mv ", "tee ", "sed -i conductor-state.jso ", " ", '"', "'/", "p = ", "a.", "(",
+                 '"conductor-state.json" ', "open('conductor-state.json' ", "p='conductor-state.json';",
+                 '"current_phase": {', "current_phase.number", "current_phase = "):
+        for command in (name + part * 60_000, part * 60_000 + name, 'open("' + part * 60_000 + name):
+            begin = time.monotonic()
+            phase("Bash", command=command)
+            slow = max(slow, time.monotonic() - begin)
+    check("markers: no repeated text makes a command slow to read", slow < 5, f"{slow:.2f} s")
     wrong = [(n, g, phase(n, **g)) for n, g, want in forms if phase(n, **g) != want]
     check("markers: every form of a phase change is read, and nothing else", not wrong, str(wrong)[:200])
 
@@ -506,9 +531,11 @@ def ch_case():
     check("ch: a scanner that errored for any reason does not void the others, and keeps the reason",
           timed["ran"] and timed["errored_scanners"] == ["bandit"]
           and timed["scanners"]["bandit"]["reason"] == "timeout")
-    both = raw_counts(scan=scan({**clean, "error": "timeout"}))
-    check("ch: success beside an error text is an error", both["errored_scanners"] == ["bandit"]
-          and not both["complete"] and both["scanners"]["bandit"]["high"] is None)
+    for word in ({"status": "success"}, {"status": "skipped", "skipReason": "no_matching_files"}):
+        both = raw_counts(scan=scan({**clean, **word, "error": "Traceback"}))
+        check(f"ch: {word['status']} beside an error text is an error", both["errored_scanners"] == ["bandit"]
+              and both["ran"] and not both["complete"] and both["scanners"]["bandit"]["high"] is None
+              and both["scanners"]["bandit"]["reason"] == "Traceback")
     check("ch: unreadable or lost findings give no counts", all(
         not got["ran"] and got["scanners"]["bandit"]["high"] is None
         for got in (raw_counts(findings=[None]), raw_counts(findings=None), raw_counts(findings_error="page 2"))))
@@ -545,6 +572,15 @@ def ch_case():
     more = raw_counts(findings=[{"scanner": "bandit", "severity": "low"}] * 1 + [{"scanner": "bandit", "severity": "low"}],
                       scan={**scan(clean), "findingsCount": one, "dispositionsSummary": {
                           "skippedScannerCount": 0, "totalDismissed": 0}})
+    claims = {**scan({**clean, "findingsCount": 0}), "findingsCount": one}
+    low = {"scanner": "bandit", "severity": "low"}
+    check("ch: more findings than a scanner says it has give no counts", not raw_counts(findings=[low], scan=claims)["ran"])
+    waved = raw_counts(findings=[{**low, "status": "ignored"}], scan={
+        **claims, "findingsCount": none, "dispositionsSummary": {"skippedScannerCount": 0, "totalDismissed": 1}})
+    check("ch: a dismissed finding is not one too many, and still counts", waved["ran"] and waved["low"] == 1)
+    version = "Code Hardener x, profile security, scanners bandit,gitleaks"
+    check("ch: a request that is not the configured set does not count", raw_counts(tool_version=version)["ran"]
+          and not raw_counts(tool_version=version + ",checkov")["ran"])
     check("ch: a finding that is there twice or has no id, or one too many, gives no counts",
           not twice["ran"] and not nameless["ran"] and not more["ran"])
     check("ch: a list of requested scanners that cannot be read does not count", not any(
@@ -836,6 +872,15 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
           "tokens.by_agent differs from scans/tokens.json" in rescore.token_problems(
               {"tokens": {**split["other"], "source": "s"}}, run_dir)[0])
     saved.unlink()
+    logs.symlink_to(run_dir / "away")
+    nulls = {"tokens": {**dict.fromkeys(("input", "output", "cache_read", "cache_creation", "total",
+                                         "by_agent", "by_phase")), "source": "s"}}
+    measured = rescore.token_problems(nulls, run_dir)[0]
+    (run_dir / "build.json").rename(run_dir / "hold.json")
+    check("rescore: null tokens are wrong if any saved count has a total, even if the transcripts cannot be read",
+          measured and not rescore.token_problems(nulls, run_dir)[0])
+    (run_dir / "hold.json").rename(run_dir / "build.json")
+    logs.unlink()
     (run_dir / "away").rename(logs)
     (run_dir / "away.json").rename(run_dir / "build.json")
     run(10, "--write")
@@ -879,24 +924,26 @@ def rescore_case(hidden: Path):
 
 
 def main() -> int:
-    if len(sys.argv) != 2 or not (Path(sys.argv[1]) / "criteria-map.json").exists():
-        print("usage: python3 tests/test-harness.py <hidden-tests-dir>", file=sys.stderr)
+    if len(sys.argv) > 2 or sys.argv[1:] and not (Path(sys.argv[1]) / "criteria-map.json").exists():
+        print("usage: python3 tests/test-harness.py [<hidden-tests-dir>]", file=sys.stderr)
         return 2
-    hidden = Path(sys.argv[1]).resolve()
-    coverage_case(hidden)
+    hidden = Path(sys.argv[1]).resolve() if sys.argv[1:] else None
     tokens_case()
     breakdown_case()
     marker_case()
     hostile_case()
     scanners_case()
-    unscored_case(hidden)
     ch_case()
     collect_case()
     build_case()
     arms_case()
-    sealed_case(hidden)
-    rescore_case(hidden)
-    print(f"{len(failures)} failure(s)")
+    if hidden:
+        coverage_case(hidden)
+        unscored_case(hidden)
+        sealed_case(hidden)
+        rescore_case(hidden)
+    print(f"{len(failures)} failure(s)" + ("" if hidden else
+          "; NOT RUN without the hidden tests: coverage, unscored, sealed, rescore"))
     return 1 if failures else 0
 
 

@@ -39,7 +39,7 @@ decision, 2026-12-21; the same rule for both arms). In the record,
 
 - the scan did not complete, or a scanner errored and no requested one succeeded;
 - a requested scanner is missing, or was skipped for any reason but having no files of its kind;
-- the platform's skip list cannot be read;
+- the platform's skip list cannot be read, or the scanners asked for are not the configured set;
 - the findings cannot be read (one has no id, scanner or severity) or are not what the scan
   found: a page was lost, a finding is there twice, or there are more or fewer than the
   platform's own counts. Only a scanner that errored may have claimed more than it delivered.
@@ -113,7 +113,7 @@ transcripts do not give the token totals already recorded.
 | `python3 harness/controls/egress.py` | `evidence/egress.txt` (no DNS channel through the proxy, with a negative control; Claude Code's tools and API path in both arms; the internal network alone) |
 | `python3 harness/controls/code-hardener.py` | `evidence/code-hardener.txt` (task 9) |
 | `python3 harness/controls/zap-nuclei.py --templates DIR` | `evidence/zap-nuclei.txt` (task 10) |
-| `python3 tests/test-harness.py DIR` | coverage (task 11), tokens, scanner counts, re-score (task 12) |
+| `python3 tests/test-harness.py [DIR]` (without DIR, only the cases that need no hidden test) | coverage (task 11), tokens, scanner counts, re-score (task 12) |
 
 `DIR` is the hidden-test directory, extracted with `git archive` from the sceptic's
 repository outside this one; `scripts/verify-seal.sh DIR` must exit 0. The Nuclei

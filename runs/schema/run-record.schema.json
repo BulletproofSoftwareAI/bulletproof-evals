@@ -264,7 +264,7 @@
       },
       "if": { "properties": { "status": { "enum": ["errored", "missing"] } } },
       "else": { "if": { "properties": { "status": { "const": "success" } } }, "then": { "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } },
-        "else": { "properties": { "reason": { "type": "string", "minLength": 1 } }, "anyOf": [{ "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } } }, { "properties": { "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }] } },
+        "else": { "properties": { "reason": { "type": "string", "minLength": 1 } }, "anyOf": [{ "properties": { "critical": { "type": "integer" }, "high": { "type": "integer" }, "medium": { "type": "integer" }, "low": { "type": "integer" }, "info": { "type": "integer" } }, "not": { "properties": { "critical": { "const": 0 }, "high": { "const": 0 }, "medium": { "const": 0 }, "low": { "const": 0 }, "info": { "const": 0 } } } }, { "properties": { "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }] } },
       "then": { "properties": { "reason": { "type": "string", "minLength": 1 }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
     }
   }

@@ -62,16 +62,13 @@ STATE_PHASE = re.compile(
 # An Edit of the state file that starts at the number itself, naming no key it belongs to.
 STATE_EDIT = re.compile(r"""\s*["']number["']\s*:\s*["']?""" + _N)
 STATE_FILE = "conductor-state.json"
-# A command that writes the state file: it is where output goes, or a script saves to a file.
-_STATE_ARG = r"[^\n;&|]*?(?<![\w.-])conductor-state\.json(?![\w.-])"
-WRITES = re.compile(
-    r"(?<![0-9&=-])>>?\s*[\"']?[^\s\"';&|]*(?<![\w.-])conductor-state\.json(?![\w.-])"
-    r"|\b(?:mv|cp)\b" + _STATE_ARG + r"[\"']?\s*(?:$|[\n;&|)])|\b(?:tee|sponge)\b" + _STATE_ARG
-    + r"|\b(?:sed|perl|yq)\b[^\n;&|]*?\s(?:-\w*i|--in-place)" + _STATE_ARG)
 # In a script: open(X, 'w'), X.write_text(, Path(X).write_text( or writeFileSync(X, where X is
-# the quoted file name or a variable set to it.
-_QUOTED = r"""["'](?:[^"'\n]*/)?conductor-state\.json["']"""
-STATE_NAMED = re.compile(r"\b(\w+)\s*=\s*(?:\w+(?:\.\w+)*\(\s*)?" + _QUOTED + r"\s*\)?\s*(?:$|[\n;,)])")
+# the quoted file name or a variable set to it. Every repeat is bounded or ends at a quote:
+# the text is not trusted, and a slow pattern would hang the count.
+_QUOTED = r"""["'](?:[^"'\n]{0,300}/)?conductor-state\.json["']"""
+STATE_NAMED = re.compile(r"\b(\w{1,60})\s{0,9}=\s{0,9}(?:[\w.]{1,60}\(\s{0,9})?" + _QUOTED + r"\s{0,9}\)?\s{0,9}(?:$|[\n;,)])")
+COMMENT = re.compile(r"(?:^|(?<=\s))#[^\n]*", re.M)
+IN_PLACE = re.compile(r"-[A-Za-z]{0,9}i(?:\.\w{1,9})?|--in-place\S{0,20}")
 MAX_LINE = 64 * 2**20  # bytes; a longer line or sidecar is not read
 NAMED_PHASE = re.compile(r"\bphase\s*" + _N, re.I)
 
@@ -117,12 +114,22 @@ def _blocks(entry: dict, kind: str) -> list[dict]:
 def _writes_state(command: str) -> bool:
     """Whether a shell command writes the state file. One that only reads it, or writes what
     it read somewhere else, does not."""
-    if WRITES.search(command):
-        return True
+    for piece in re.split(r"[\n;&|]", command):
+        if STATE_FILE not in piece:
+            continue
+        words = [w.strip("\"'(){},") for w in piece.replace(">", " > ").split()]
+        state = [w.rsplit("/", 1)[-1] == STATE_FILE for w in words]
+        verbs = set(words)
+        if any(w == ">" and is_state for w, is_state in zip(words, state[1:])) \
+                or verbs & {"mv", "cp"} and state[-1] \
+                or any(state) and (verbs & {"tee", "sponge"}
+                                   or verbs & {"sed", "perl", "yq"} and any(map(IN_PLACE.fullmatch, words))):
+            return True
     names = "|".join([_QUOTED, *(rf"\b{re.escape(n)}\b" for n in sorted(set(STATE_NAMED.findall(command)))[:20])])
     return bool(re.search(
-        rf"""\bopen\(\s*(?:{names})\s*,\s*["'](?:w|r\+)|(?:{names})\s*\)?\s*\.(?:write_text\(|open\(\s*["']w)"""
-        rf"""|\bwriteFile(?:Sync)?\(\s*(?:{names})""", command))
+        rf"""\bopen\(\s{{0,9}}(?:{names})\s{{0,9}},\s{{0,9}}["'](?:w|r\+)"""
+        rf"""|(?:{names})\s{{0,9}}\)?\s{{0,9}}\.(?:write_text\(|open\(\s{{0,9}}["']w)"""
+        rf"""|\bwriteFile(?:Sync)?\(\s{{0,9}}(?:{names})""", command))
 
 
 def _written_phase(content: str) -> list[str]:
@@ -147,7 +154,7 @@ def _events(entry: dict) -> list[tuple]:
             named = NAMED_PHASE.search(_text(given.get("description")))
             found.append(("dispatch", tool, None, _phase(named[1]) if named else None))
             continue
-        command = _text(given.get("command"))
+        command = COMMENT.sub("", _text(given.get("command")))
         if name == "Bash" and _writes_state(command) \
                 or name in ("Write", "Edit") and Path(_text(given.get("file_path"))).name == STATE_FILE:
             hits = _written_phase(_text(given.get("content"))) if name == "Write" else [
@@ -162,11 +169,11 @@ def _events(entry: dict) -> list[tuple]:
     return found
 
 
-def _timeline(events: list[tuple]) -> list[tuple[datetime, str]]:
+def _timeline(events: list[tuple]) -> list[tuple[tuple, str]]:
     """When each phase came into force, from (time, event) pairs in any order. An edit counts
     only if it replaces the number the state file had by then (before any write of it was
     seen, the phase in force): a dispatch does not change the file."""
-    out: list[tuple[datetime, str]] = []
+    out: list[tuple[tuple, str]] = []
     written = None
     for when, (kind, _tool, old, new) in sorted(events, key=lambda e: e[0]):  # stable
         if new is None or kind == "edit" and old != (written or (out[-1][1] if out else None)):
@@ -212,7 +219,7 @@ def _session(path: Path, root: Path) -> Path:
     return Path(*parts[:parts.index("subagents")]) if "subagents" in parts else inside.with_suffix("")
 
 
-def _phase_at(timeline: list[tuple[datetime, str]], when: datetime | None) -> str:
+def _phase_at(timeline: list[tuple[tuple, str]], when: tuple | None) -> str:
     at = bisect.bisect_right(timeline, when, key=lambda m: m[0]) if when else 0
     return timeline[at - 1][1] if at else UNMARKED
 
@@ -232,8 +239,10 @@ def _stop(error: OSError):
 
 
 def count(transcripts: Path) -> dict:
-    # key -> (usage, model, file, timestamp)
-    replies: dict[str, tuple[dict, str, Path, datetime | None]] = {}
+    # key -> (counts, model, file, when); when is (timestamp, line number over all files), so
+    # that entries with one timestamp keep their order
+    replies: dict[str, tuple[dict, str, Path, tuple | None]] = {}
+    lines = 0
     # Never follow a link the builder may have planted, the directory itself included.
     if transcripts.is_symlink():
         raise RuntimeError(f"{transcripts} is a link, not a run's transcripts")
@@ -246,11 +255,12 @@ def count(transcripts: Path) -> dict:
     events: dict[Path, list[tuple]] = {}  # per main session
     failed: set[tuple] = set()  # (session, tool id) of calls that came back as an error
     known: set[str] = set()  # ids of main-session entries: a subagent's file may start with copies
-    started: dict[Path, datetime] = {}
+    started: dict[Path, tuple] = {}
     for path in files:
         said = events.setdefault(_session(path, transcripts), [])
         # A file that cannot be read stops the count: a total without it would look exact.
         for raw in _lines(path):
+            lines += 1
             line = raw.decode(errors="replace")
             if not line.strip():
                 continue
@@ -258,13 +268,15 @@ def count(transcripts: Path) -> dict:
             if not isinstance(entry, dict):
                 bad += 1
                 continue
-            when = _instant(entry.get("timestamp"))
+            instant = _instant(entry.get("timestamp"))
+            when = (instant, lines) if instant else None
             message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
             ids = {_text(entry.get("uuid")), _text(message.get("id"))} - {""}
             if path not in subagents:
                 known |= ids
-                failed |= {(_session(path, transcripts), _text(b.get("tool_use_id"))) for b in _blocks(entry, "tool_result")
-                           if b.get("is_error") is True}
+                failed |= {(_session(path, transcripts), _text(b.get("tool_use_id")))
+                           for b in _blocks(entry, "tool_result")
+                           if b.get("is_error") is True and _text(b.get("tool_use_id"))}
             elif when and not ids & known:
                 started[path] = min(when, started.get(path, when))
             if entry.get("type") != "assistant":
@@ -281,9 +293,10 @@ def count(transcripts: Path) -> dict:
             if key is None:
                 continue
             model = _label(message.get("model"), "unknown")
+            values = {name: _amount(usage.get(field)) for name, field in FIELDS.items()}
             held = replies.get(key)
-            if held is None or _amount(usage.get("output_tokens")) > _amount(held[0].get("output_tokens")):
-                replies[key] = (usage, model, path, when)
+            if held is None or values["output"] > held[0]["output"]:
+                replies[key] = (values, model, path, when)
     # A Write or Edit that failed changed nothing. A subagent may do its work and then fail.
     events = {session: [e for e in said if e[1][0] == "dispatch" or (session, e[1][1]) not in failed]
               for session, said in events.items()}
@@ -294,7 +307,7 @@ def count(transcripts: Path) -> dict:
     by_model: dict[str, dict[str, int]] = {}
     agents: dict[Path, dict] = {}
     phases: dict[str, dict] = {}
-    for usage, model, path, when in replies.values():
+    for values, model, path, when in replies.values():
         timeline = timelines[_session(path, transcripts)]
         if path not in agents:
             who = _agent(path, path not in subagents)
@@ -316,7 +329,6 @@ def count(transcripts: Path) -> dict:
         phase = phases.setdefault(number, {"phase": number, "replies": 0,
                                            **{name: 0 for name in FIELDS}, "total": 0})
         slot = by_model.setdefault(model, {name: 0 for name in FIELDS})
-        values = {name: _amount(usage.get(field)) for name, field in FIELDS.items()}
         for name, value in values.items():
             totals[name] += value
             slot[name] += value
@@ -377,6 +389,8 @@ def breakdown_problems(toks: dict) -> list[str]:
             got = sum(row[name] for row in rows)
             if got != toks.get(name):
                 problems.append(f"tokens.{part} {name} adds up to {got}, not {toks.get(name)}")
+    if "replies" in toks and (type(toks["replies"]) is not int or toks["replies"] < 0):
+        problems.append("tokens.replies is not a count")
     if not problems:
         replies = {part: sum(row["replies"] for row in toks[part]) for part in ("by_agent", "by_phase")}
         if len({*replies.values(), toks.get("replies", replies["by_agent"])}) != 1:
