@@ -96,7 +96,18 @@ def live_scanners():
           [got[t]["state"] for t in ("zap", "nuclei")] == ["failed"] * 2, str(got))
 
 
+def beside_score():
+    row = '{"test_id": "Z-X1", "outcome": "pass"}\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        check("beside: not run is no number", scoring.beside_score(Path(tmp)) is None)
+        for text, total in ((row + '{"summary": true}\n', 1), (row, None)):
+            (Path(tmp) / "beside.stdout.jsonl").write_text(text)
+            got = scoring.beside_score(Path(tmp))
+            check(f"beside: total is {total}{' after a cut-off run' if total is None else ''}", got == {"passed": 1, "total": total}, str(got))
+
+
 test_scores()
+beside_score()
 try:
     live_scanners()
 except Exception as exc:  # noqa: BLE001 - the old code crashes here; that is a failure, not the end

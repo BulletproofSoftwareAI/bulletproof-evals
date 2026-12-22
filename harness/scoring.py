@@ -181,8 +181,20 @@ def scanner_scores(scans: Path) -> dict:
             "nuclei": _live(scans / "nuclei.jsonl", nuclei_counts, meta.get("nuclei_version"), meta)}
 
 
+def beside_score(scans: Path) -> dict | None:
+    """The tests reported beside the score, or None if they were not run. Without the closing summary the
+    run was cut off, so how many there are is unknown: total stays null."""
+    path = scans / "beside.stdout.jsonl"
+    if not path.exists():
+        return None
+    text = path.read_text()
+    outcomes = [r.get("outcome") for r in rows(text)]
+    ended = any(line.startswith("{") and json.loads(line).get("summary") for line in text.splitlines())
+    return {"passed": outcomes.count("pass"), "total": len(outcomes) if ended else None}
+
+
 def all_scores(prd_letter: str, scans: Path, hidden: Path) -> dict:
     ht = hidden_tests(prd_letter, scans, hidden)
     cov = coverage(prd_letter, scans, hidden, ht.pop("_attempt"), ht.pop("_result"))
     ht.pop("_criteria_total", None)
-    return {"hidden_tests": ht, **scanner_scores(scans), "requirement_coverage": cov}
+    return {"hidden_tests": ht, **scanner_scores(scans), "requirement_coverage": cov, "beside": beside_score(scans)}

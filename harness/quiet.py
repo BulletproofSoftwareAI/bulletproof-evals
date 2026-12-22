@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 MIN_IDLE = 60  # percent of the whole processor, before an attempt starts
+MIN_SCAN_IDLE = 30  # before a scanner starts; its one repeat needs MIN_IDLE
 WAIT_SECONDS = 600
 MIN_MEDIAN = 30  # percent; an attempt with a lower median, or with no reading, is void
 MAX_REPEATS = 2  # repeats of void attempts per build; after that the build waits for the operator
@@ -36,16 +37,16 @@ def idle_percent() -> float:
     return 100 * (idle2 - idle) / max(1, total2 - total)
 
 
-def wait_until_quiet(read=idle_percent, wait=WAIT_SECONDS) -> float:
-    """The idle percentage once it is at least MIN_IDLE; exits, with nothing scored, if it stays lower."""
+def wait_until_quiet(read=idle_percent, wait=WAIT_SECONDS, least=MIN_IDLE) -> float:
+    """The idle percentage once it is at least `least`; exits, with nothing scored, if it stays lower."""
     best, end = 0.0, time.monotonic() + wait
     while True:
         now = read()
-        if now >= MIN_IDLE:
+        if now >= least:
             return now
         best = max(best, now)
         if time.monotonic() >= end:
-            sys.exit(f"the host is too busy to score: at most {best:.0f}% idle, {MIN_IDLE}% needed; nothing run")
+            sys.exit(f"the host is too busy to score: at most {best:.0f}% idle, {least}% needed; nothing run")
 
 
 class Watch:

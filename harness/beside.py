@@ -8,6 +8,7 @@ rule as the scored tests. Writes beside.stdout.jsonl, beside.stderr.txt and besi
 the scans directory; an attempt on a busy host is void and named beside.void-<k>.*, at most two are repeated."""
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -33,8 +34,12 @@ sys.exit(official.main())
 
 def run(letter: str, build: Path, scans: Path, hidden: Path, start: float) -> bool:
     with score.scorer(build, hidden, "beside") as name, quiet.Watch(start) as watch:
-        res = score.docker("exec", "-e", f"TMPDIR={score.TMPDIR}", name, "python3", "-c", INSIDE, letter,
-                           score.BUILD_PATH, check=False, timeout=3600)
+        try:
+            res = score.docker("exec", "-e", f"TMPDIR={score.TMPDIR}", name, "python3", "-c", INSIDE, letter,
+                               score.BUILD_PATH, check=False, timeout=3600)
+        except subprocess.TimeoutExpired as exc:  # what was measured until then is kept; the rest has no row
+            out, err = ((t or b"").decode(errors="replace") if not isinstance(t, str) else t for t in (exc.stdout, exc.stderr))
+            res = subprocess.CompletedProcess([], "timeout", out, err + "\nw310 harness: stopped after 1 h\n")
     idle = watch.summary()
     label = f"void-{len(list(scans.glob('beside.void-*.idle.json'))) + 1}" if idle["void"] else None
     for suffix, text in (("stdout.jsonl", res.stdout), ("stderr.txt", res.stderr), ("idle.json", json.dumps(idle) + "\n")):
