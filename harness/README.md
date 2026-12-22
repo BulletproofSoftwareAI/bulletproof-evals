@@ -8,13 +8,15 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | File | Task | What it does |
 |---|---|---|
 | `images/builder.Dockerfile`, `images/builder-entry.sh` | 5, 7 | Builder and scorer image: Claude Code 2.1.353 on node:24-bookworm (pinned digest), users `builder` (the agent) and `w310app` (the app while scored). The entry point fences egress to the egress proxy only, then drops to `builder` with no capabilities (all five capability sets 0, probed). `squid.conf` is the egress allow-list. |
-| `images/conductor.Dockerfile` | 6 | The same image plus conductor-kernel 0.2.15 and conductor-dev 1.3.2 from the BulletproofSoftwareAI marketplace at a pinned commit. |
+| `images/conductor.Dockerfile` | 6 | The same image plus conductor-kernel 0.2.16 and conductor-dev 1.4.0 from the BulletproofSoftwareAI marketplace at a pinned commit. |
 | `images/global-rules.md` | 6 | The global rules file of both arms (installed as the builder's `~/.claude/CLAUDE.md`). |
 | `build.py`, `run-slot.sh` | 7 | One build: PRD in, one prompt, no human; records timing, exit, final message and tokens. Signs in with the Max subscription (`claude setup-token` login from the vault, passed by name); refuses to start if `ANTHROPIC_API_KEY` is set. |
 | `tokens.py` | 7 | Token counts from the session transcripts, main and subagents, each reply counted once (method in its docstring). |
 | `official.py` | 8 | Runs the sealed `launch.py` unchanged, as root in the scorer container, with every `start.sh` under `w310app` (O9-2, O15-3). |
 | `score.py` | 8-11 | Seal check, official hidden-test attempts (sealed rerun rule), app start, ZAP, Nuclei, Code Hardener, record. |
 | `scanners.py` | 9, 10 | Fixed scanner configuration and raw output. |
+| `quiet.py` | 8 | Refuses to score on a busy host and samples the idle percentage for the record. |
+| `beside.py` | 8 | Runs the sealed tests that are reported beside the score; they change no score. |
 | `scoring.py` | 8-12 | Pure functions from raw output to scores; used by `score.py` and `rescore.py` alike. |
 | `rescore.py` (`scripts/rescore.sh`) | 12 | Re-scores every record from the sealed tests and saved output, after the seal check. |
 | `controls/` | 5-10 | Positive and negative controls; their saved output is in `evidence/`. |

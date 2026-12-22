@@ -206,6 +206,8 @@ into every record.
 For each acceptance criterion, look up its tests in the sealed criteria
 map. A criterion is met only if every one of its tests passed. Coverage is
 criteria met over criteria total. No model is asked to judge anything.
+It is given twice, for the function criteria and for the security and
+privacy criteria, for both arms alike. The two are never added up.
 
 Done when: on a fixture with a known pass/fail pattern, the computed
 coverage matches the expected count exactly.
@@ -250,6 +252,141 @@ first run is measured. Durations are [unknown] until slots 1 and 2 finish;
 the one earlier reference Conductor build took 6h09m [relayed].
 
 Done when: twelve records exist and all pass the schema.
+
+#### 13a. The next seven runs (written 2026-12-21, before any of them started)
+
+Nothing here starts until the extended hidden tests are sealed. No result of these runs was
+known when these rules were written, and they are the same for both arms.
+
+| Order | PRD | Arm | Run |
+|---|---|---|---|
+| 1 | A | plain | 2 |
+| 2 | B | plain | 1 |
+| 3 | B | plain | 2 |
+| 4 | C | plain | 1 |
+| 5 | C | plain | 2 |
+| 6 | B | conductor | 1 |
+| 7 | C | conductor | 1 |
+
+This replaces the slot order above for these runs. It gives up spreading the arms over time:
+the plain runs come first, so drift in the model service could favour one arm. The report
+says so, with the date of each run. It also leaves the arms uneven, two plain runs per PRD
+against one Conductor run, until the second Conductor runs are made.
+
+**Versions.** PRD A's Conductor run used conductor-kernel 0.2.15 and conductor-dev 1.3.2.
+The Conductor runs above use the releases 0.2.16 and 1.4.0, frozen by commit in
+`arms/conductor.json` even if newer versions are released meanwhile. The report names the version of
+each run and does not add the PRDs up as if one version had built them. Model, effort,
+Claude Code version, prompt, resources, network and time limit (16 hours) are those of the
+PRD A runs in both arms, and tokens are counted by the same `harness/tokens.py`.
+
+**Corrections to this section** (written 2026-12-22, after the last run had ended and been scored, and
+after an outside review of this text). The rules around it are left as they were written.
+
+- *The first two PRD A builds are void* (plain run 1 and Conductor run 1, made and scored under the first
+  seal). The owner decided this on 2026-12-22. They are kept, but enter no table. So PRD A has one valid
+  plain run and no valid Conductor run, and there is no comparison of the arms on PRD A. The sentence
+  "two plain runs per PRD against one Conductor run" holds for PRD B only.
+- *Run 7 was cancelled* by the owner before it started. So PRD C has no Conductor run either.
+- *What was known when the hidden tests were changed.* Both PRD A builds had been made, and scored with the
+  first set, before work on the new set began. While it was being drafted, a trial scoring of those
+  builds was started and stopped; its numbers are void. So the new tests were not written in ignorance
+  of the PRD A builds. No PRD B or PRD C build existed when the new set was sealed.
+- *What changed in the files of the first set.* No existing test of a PRD was changed, removed or
+  added to: each `test_prd_*.py` only loads the new security tests as well, and the function criteria are
+  the same. `common.py` and `launch.py` now give two scores instead of one, wait 90 instead of 60
+  seconds for the port to become free, and let a request skip the check of the error format.
+- *Not the same for both arms:* the usage meter. Above 60% no Conductor run starts, while a plain run
+  may start below 80%. This decides when a run starts, not how it is scored.
+- *Done outside this repository:* the load readings during builds, the 30% start rule for the scanners and
+  their one repeat were done by the operator's own scripts. The run record does not show them.
+
+**One run at a time.** `start_proxy` refuses a second run: the egress proxy has one fixed
+address. So a run never competes with another, and two Conductor runs can never overlap.
+Other work may still load the machine. The load is recorded before, after and every five
+minutes during each build, in both arms. Wall-clock time is reported with that load and is
+never a headline result.
+
+**Scoring needs a quiet host.** Some hidden tests look for race faults, and a starved host gives
+them fewer chances to see one. A scoring attempt starts only when at least 60% of the processor
+is idle, in both arms. The idle percentage at the start, and the lowest and the median during
+the attempt, are in the run record (`environment.scoring_idle_percent`).
+
+An attempt whose median falls below 30%, or that has no reading, is void and is repeated, in
+both arms. A build gets at most two such repeats. If the third attempt is void too, the build
+is not scored: it does not get a zero, waits for the operator, and the report lists it. This
+is decided from the idle figures alone, before anyone looks at the attempt's result. The files
+of a void attempt are kept as `hidden-tests.void-<k>.*`, and the record and the report show it.
+An app cannot void its own attempt: its container may use 4 processors, a quarter of this host,
+so from a 60% start only other work can bring the median below 30%. These numbers were set on
+2026-12-22, before any run was scored with the new tests.
+
+**What needs the quiet host, and what does not** (written 2026-12-22, after the plain builds
+started and before any of them was scored; the same for both arms).
+
+- *Quiet*: the whole official run of the hidden tests, by the rule above. The race tests are
+  the reason, but they are not split off: the sealed scoring code gives a score only to one
+  complete run of all tests. The tests beside the score (`harness/beside.py`) follow the same
+  rule, because two of them look for races. They change no score.
+- *Normal load*: ZAP, Nuclei, Code Hardener and writing the record. They start when at least
+  30% of the processor is idle. If the app does not answer within 30 seconds there although it
+  started in the hidden tests, or a scanner ends with an error, that step is repeated once at 60% idle.
+  This is decided without looking at the counts, and the files of the first try are kept.
+- All builds of one block are scored in the order of the table. The first valid official run
+  of a build is its score, whatever a later run shows.
+
+**Could a builder have seen the hidden tests?** (written 2026-12-22, after the five plain
+builds and before any of them was scored)
+
+First, what rules it out by construction. No file of the hidden tests is in either builder
+image (searched by name, 0 found). A builder container has no mount of the host and gets one
+file, `PRD.md`. Its only way out is the proxy, which allows the Claude service and the package
+registries and nothing else. In all five builds the proxy log shows the Claude service only.
+
+Second, a search of each build's files, transcripts and stream for hidden content. **The rule
+of this search was changed three times after builds had been seen**, each time because it
+reported everyday code or PRD text:
+
+1. *At first*: any line of 45 or more characters that is in the hidden set and not in a PRD.
+   Build 1 matched on one import from Python's own library.
+2. *Then*: the same, without imports from Python's own library. Build 2 matched on two
+   common lines of HTTP server code.
+3. *Then*: a hidden test's number or file name, or five different hidden lines in one file, is
+   a leak; one to four lines are looked at by a person. Builds 2 and 3 had two and one such
+   lines, all common code. Build 4 reached five: four that the builder had written itself, and
+   one sentence of the PRD that the search had failed to recognise.
+4. *Final*: a leak is a hidden number or file name anywhere, one hidden line that the builder
+   received before it wrote it itself, or a hidden line of unknown origin.
+
+All five builds were checked again with the final rule: no hidden name, no line received, none of
+unknown origin. Lines planted in a trial copy are found. The search cannot see content that was
+reworded. The Conductor runs are checked with the final rule, unchanged.
+
+**The usage meter.** The runs share the subscription's weekly allowance with other work.
+The weekly percentage is read and written down before and after every run.
+
+- At 80% or above, nothing starts.
+- Above 60%, no Conductor run starts.
+- A meter that cannot be read, or a reading older than 15 minutes, counts as 80%.
+- A run that is already going is not stopped because of the meter.
+- A stop by these rules is a scheduling stop, not a result. The remaining runs wait for the
+  operator, and the report lists them as not run.
+
+**A run that hits a usage limit is void, in both arms.** It is void if the service refused a
+request because of a usage limit: a `rate_limit_event` with status `rejected`, or an error
+that names the usage limit. This holds even if the build finished afterwards. It is decided
+from the stream alone, before the build is scored.
+
+- A void run is never resumed: a resumed session is a second prompt, and it would have a
+  different context from an uninterrupted one.
+- It is never scored. Its directory is kept, renamed to `run-<n>.void-<k>`, and the report
+  lists it with its arm, time and tokens.
+- It is repeated once from the start, with a fresh container, when the rules above allow it.
+  If the repeat is void too, that run waits for the operator.
+- A warning (`allowed_warning`), an overload or a retry (status 529 or a short 429 that the
+  client recovered from) does not void a run. It is recorded in `service_limit_events`.
+- A run that ends for any other reason, such as the 16-hour stop, a crash or giving up, is a
+  result and is scored as it stands.
 
 ### 14. The report
 

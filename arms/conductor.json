@@ -1,7 +1,7 @@
 {
   "arm": "conductor",
-  "image": "w310-builder-conductor:1",
-  "image_id": "sha256:5d273f2536d67eec7fa0b9f291e375ff91f43fff72d36995a1588b47431bf513",
+  "image": "w310-builder-conductor:2",
+  "image_id": "sha256:dc2e1aadda32915d2e330c8d77b0fb4126b1c9f1b0613a49010432c8717558d1",
   "model": "claude-opus-5-5",
   "effort": "high",
   "claude_code_version": "2.1.353",
@@ -15,26 +15,26 @@
   "marketplace": {
     "repo": "BulletproofSoftwareAI/bulletproof-marketplace",
     "name": "bulletproof",
-    "commit": "489bd82c029ce20017bc0afba9278d673a2219e2"
+    "commit": "a25e2222045e06a7adb43a97a2f1edc1e32992ee"
   },
   "plugins": [
     {
       "id": "conductor-kernel@bulletproof",
-      "version": "0.2.15",
-      "tag": "conductor-kernel--v0.2.15",
-      "gitCommitSha": "e0966d754e8ce9920b51e6feb8e3dbd45d7c8bde"
+      "version": "0.2.16",
+      "tag": "conductor-kernel--v0.2.16",
+      "gitCommitSha": "ec422f610a5dce16f0a63a517a6345104ad278a6"
     },
     {
       "id": "conductor-dev@bulletproof",
-      "version": "1.3.2",
-      "tag": "conductor-dev--v1.3.2",
-      "gitCommitSha": "358f5887857c1baf49065fdce4c1ab3644c7dfbd"
+      "version": "1.4.0",
+      "tag": "conductor-dev--v1.4.0",
+      "gitCommitSha": "ad7cb41549d13f2be5f038bd87779ebcd8beeeea"
     }
   ],
-  "conductor_version": "conductor-kernel 0.2.15 (e0966d7), conductor-dev 1.3.2 (358f588)",
+  "conductor_version": "conductor-kernel 0.2.16 (ec422f6), conductor-dev 1.4.0 (ad7cb41)",
   "prompt": "/conductor-dev:conduct --unattended new build this PRD to production: PRD.md",
   "prompt_note": "Conductor's own entry command. `new --prd` is not used: the three PRDs are not in Conductor's prd/v1 template, so its intake check refuses them (61+ of 66 sections missing) and starts nothing. --unattended is the documented headless mode (docs/UNATTENDED.md); claude -p would select it anyway.",
-  "plugin_check_result": "conductor-dev@bulletproof 1.3.2 (gitCommitSha 358f588) and conductor-kernel@bulletproof 0.2.15 (gitCommitSha e0966d7), enabled, beside the same 6 builtin entries as the plain arm",
+  "plugin_check_result": "conductor-dev@bulletproof 1.4.0 (gitCommitSha ad7cb41) and conductor-kernel@bulletproof 0.2.16 (gitCommitSha ec422f6), enabled, beside the same 6 builtin entries as the plain arm",
   "network": {
     "builder_network": "w310-egress (internal, 10.247.6.0/28): no route out, no external DNS",
     "egress": "allow-list proxy at 10.247.6.2:3128 only; the entry fence accepts only that address and port",

@@ -21,7 +21,7 @@ from build import builder_create_args, place_prd  # noqa: E402
 from w310 import (BUILD_NETWORK, PRD_FILES, ROOT, docker, ensure_network,  # noqa: E402
                   remove_container, start_proxy, stop_proxy, utcnow)
 
-IMAGES = {"plain": "w310-builder:1", "conductor": "w310-builder-conductor:1"}
+IMAGES = {"plain": "w310-builder:1", "conductor": "w310-builder-conductor:2"}
 # A mesh (CGNAT range) peer and port the operator's machine can reach; set W310_MESH_TARGET.
 MESH_TARGET = os.environ.get("W310_MESH_TARGET", "100.64.0.1:22")
 # Optional: this machine's public egress address and a port it serves (ip:port).

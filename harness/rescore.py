@@ -70,8 +70,9 @@ def main() -> int:
                 print(f"  {p}")
         else:
             ht, cov = again["hidden_tests"], again["requirement_coverage"]
-            print(f"OK   {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
-                  f"{cov['criteria_met']}/{cov['criteria_total']}, scanners reproduced "
+            print(f"OK   {rel}: FUNCTION {cov['criteria_met']}/{cov['criteria_total']} "
+                  f"(tests {ht['passed']}/{ht['total']}), SECURITY "
+                  f"{cov['security_met']}/{cov['security_total']}, scanners reproduced "
                   "(scores only: tokens and completion come from build.json and are not recomputed)")
     print(f"{len(records)} record(s), {bad} with a difference")
     return 1 if bad else 0

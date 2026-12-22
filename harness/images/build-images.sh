@@ -12,7 +12,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 arms="$here/../../arms"
 
 docker build --quiet --provenance=false --sbom=false -f "$here/builder.Dockerfile" -t w310-builder:1 "$here" >/dev/null
-docker build --quiet --provenance=false --sbom=false -f "$here/conductor.Dockerfile" -t w310-builder-conductor:1 "$here" >/dev/null
+docker build --quiet --provenance=false --sbom=false -f "$here/conductor.Dockerfile" -t w310-builder-conductor:2 "$here" >/dev/null
 
 fail=0
 for arm in plain conductor; do
@@ -25,12 +25,12 @@ done
 # The conductor image's layers start with every layer of the plain image.
 plain_layers="$(docker image inspect --format '{{json .RootFS.Layers}}' w310-builder:1 | jq -c .)"
 n="$(echo "$plain_layers" | jq length)"
-cond_prefix="$(docker image inspect --format '{{json .RootFS.Layers}}' w310-builder-conductor:1 | jq -c ".[:$n]")"
+cond_prefix="$(docker image inspect --format '{{json .RootFS.Layers}}' w310-builder-conductor:2 | jq -c ".[:$n]")"
 [ "$cond_prefix" = "$plain_layers" ] && echo "OK   conductor image is built on w310-builder:1 ($n layers)" \
   || { echo "DIFF conductor image is not built on the current w310-builder:1"; fail=1; }
 
 # The installed plugins, as the image itself recorded them at build time.
-installed="$(docker run --rm --entrypoint cat w310-builder-conductor:1 \
+installed="$(docker run --rm --entrypoint cat w310-builder-conductor:2 \
   /home/builder/.claude/plugins/installed_plugins.json)"
 for row in $(jq -c '.plugins[]' "$arms/conductor.json"); do
   id="$(echo "$row" | jq -r .id)"; ver="$(echo "$row" | jq -r .version)"; sha="$(echo "$row" | jq -r .gitCommitSha)"

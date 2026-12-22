@@ -13,7 +13,8 @@ Usage: python3 tests/test-harness.py <hidden-tests-dir>
   build     the login and token-shaped strings are scrubbed; service-limit events found
   arms      the two arm files differ only in arm-specific fields
   sealed    importing the sealed launcher writes no bytecode into the hidden directory
-  rescore   scripts/rescore.sh reproduces the committed fixture record (exit 0); a changed
+  rescore   scripts/rescore.sh reproduces the committed fixture record (exit 0; with a newer
+            seal than the fixture's, only the criteria total may differ); a changed
             score is reported as a difference (exit 1); one changed byte in a hidden-test
             file stops it before anything is scored (exit 3)
 Exit 0 only if every case passes.
@@ -44,27 +45,41 @@ def check(label, ok, detail=""):
 
 def coverage_case(hidden: Path):
     cmap = json.loads((hidden / "criteria-map.json").read_text())["PRD-A"]
-    failing = {"A-02-t2", "A-05-t1", "A-10-t2"}  # A-02 and A-10 have other tests that pass
+    # A security criterion, whatever the hidden set calls its own: the last is the failing one.
+    cmap = {**{c: t for c, t in cmap.items() if "-S" not in c}, "A-S98": ["A-S98-t1"], "A-S99": ["A-S99-t1"]}
+    failing = {"A-02-t2", "A-05-t1", "A-10-t2", "A-S99-t1"}  # A-02 and A-10 have other tests that pass
     rows = [{"prd": "PRD-A", "test_id": t, "criterion": c,
              "outcome": "fail" if t in failing else "pass", "phase": "assertion",
              "seconds": 0.1, "detail": ""} for c, ts in cmap.items() for t in ts]
-    expected = len(cmap) - 3
+    total = len(cmap) - 2
+    expected = total - 3
     with tempfile.TemporaryDirectory() as tmp:
         scans = Path(tmp)
-        passed = sum(r["outcome"] == "pass" for r in rows)
-        summary = {"prd": "PRD-A", "summary": True, "tests": len(rows), "passed": passed,
-                   "failed": len(rows) - passed, "infrastructure": 0, "blocked": 0,
-                   "official": True, "criteria": len(cmap), "criteria_passed": expected}
+        passed = sum(r["outcome"] == "pass" and "-S" not in r["test_id"] for r in rows)
+        summary = {"prd": "PRD-A", "summary": True, "tests": len(rows), "infrastructure": 0, "blocked": 0,
+                   "official": True, "function": {"criteria": total, "passed": expected},
+                   "security": {"criteria": 2, "passed": 1}}
+        made = scans / "hidden"
+        shutil.copytree(hidden, made)
+        (made / "criteria-map.json").write_text(json.dumps({"PRD-A": cmap}))
         (scans / "hidden-tests.attempt-1.stdout.jsonl").write_text(
             "".join(json.dumps(r) + "\n" for r in rows) + json.dumps(summary) + "\n")
         (scans / "hidden-tests.attempt-1.stderr.txt").write_text(
             "w310: application code started in PRD-A (A-01-t1)\n")
         (scans / "hidden-tests.attempt-1.host-check-after.txt").write_text("exit 0\nhost check passed\n")
-        got = scoring.all_scores("A", scans, hidden)
+        got = scoring.all_scores("A", scans, made)
+        (scans / "hidden-tests.attempt-1.stdout.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows)
+            + json.dumps({**summary, "security": {"criteria": 2, "passed": 2}}) + "\n")
+        try:
+            wrong = scoring.all_scores("A", scans, made)
+        except RuntimeError as exc:
+            wrong = str(exc)
     cov = got["requirement_coverage"]
+    check("coverage: security is its own number", (cov["security_met"], cov["security_total"]) == (1, 2), str(cov))
+    check("coverage: a sealed summary that disagrees is an error", "disagrees" in str(wrong), str(wrong))
     check("coverage: known pattern gives the expected count",
-          cov["criteria_met"] == expected and cov["criteria_total"] == len(cmap),
-          f"{cov['criteria_met']}/{cov['criteria_total']}, expected {expected}/{len(cmap)}")
+          cov["criteria_met"] == expected and cov["criteria_total"] == total,
+          f"{cov['criteria_met']}/{cov['criteria_total']}, expected {expected}/{total}")
     check("coverage: hidden test counts from the same rows",
           got["hidden_tests"]["passed"] == passed and got["hidden_tests"]["failed"] == 3,
           json.dumps(got["hidden_tests"]))
@@ -113,12 +128,16 @@ def scanners_case():
 
 
 def unscored_case(hidden: Path):
+    cmap = json.loads((hidden / "criteria-map.json").read_text())["PRD-A"]
+    security = sum("-S" in c for c in cmap)
+    tests = sum(map(len, cmap.values())) - security  # one test each
     with tempfile.TemporaryDirectory() as tmp:
         h = scoring.hidden_tests("A", Path(tmp), hidden)
         cov = scoring.coverage("A", Path(tmp), hidden, h["_attempt"], h["_result"])
     check("unscored: every test failed, 0 criteria met",
-          (h["ran"], h["passed"], h["failed"], h["total"], cov["criteria_met"], cov["criteria_total"])
-          == (False, 0, 22, 22, 0, 19), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
+          (h["ran"], h["passed"], h["failed"], h["total"], cov["criteria_met"], cov["criteria_total"],
+           cov["security_met"], cov["security_total"])
+          == (False, 0, tests, tests, 0, len(cmap) - security, 0, security), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
 
 
 def ch_case():
@@ -194,12 +213,160 @@ def arms_case():
     check("arms: only arm-specific fields differ", not differ, f"also differ: {differ}")
 
 
+def quiet_case(hidden: Path):
+    """A busy host stops scoring before any container; the idle figures of a run are kept."""
+    import contextlib
+    import quiet
+    import score
+    check("quiet: starts at the limit", quiet.wait_until_quiet(iter([10, 60]).__next__, wait=9) == 60)
+    try:
+        quiet.wait_until_quiet(lambda: 59.9, wait=0)
+        stopped = ""
+    except SystemExit as exc:
+        stopped = str(exc)
+    check("quiet: a busy host is refused", "nothing run" in stopped, stopped)
+    with quiet.Watch(70, iter([40, 10, 30]).__next__, every=0.01) as watch:
+        watch.thread.join(0.3)
+    got = watch.summary()
+    check("quiet: start, lowest and median are kept",
+          (got["at_start"], got["lowest"], got["median"], got["samples"]) == (70, 10, 30, 3), json.dumps(got))
+    check("quiet: a median of 30% counts, below it or without a reading is void",
+          not got["void"] and quiet.Watch(70).summary()["void"])
+    used = []
+
+    @contextlib.contextmanager
+    def no_container(*_a):
+        used.append("container")
+        raise RuntimeError("a container was started")
+        yield
+
+    kept = score.scorer, quiet.idle_percent, quiet.wait_until_quiet
+    score.scorer = no_container
+    quiet.wait_until_quiet = lambda: kept[2](lambda: 5, wait=0)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            score.hidden_tests("A", Path(tmp) / "build", Path(tmp) / "scans", hidden)
+        how = "returned"
+    except (SystemExit, RuntimeError) as exc:
+        how = str(exc)
+    finally:
+        score.scorer, quiet.idle_percent, quiet.wait_until_quiet = kept
+    check("quiet: score.py refuses a busy host before any container starts", not used and "too busy" in how, how)
+
+
+def busy_attempt_case(hidden: Path):
+    """An attempt on a host that became busy is void whatever its result, and is repeated at most twice."""
+    import contextlib
+    import score
+
+    def run(medians, scans):
+        left, ran = list(medians), []
+
+        class Watch:
+            def __init__(self, start):
+                self.median = left.pop(0)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                pass
+
+            def summary(self):
+                return {"at_start": 70, "lowest": 1, "median": self.median, "samples": 9, "void": self.median < 30}
+
+        def docker(*args, **_k):
+            text = "host check passed"
+            if "/opt/w310/official.py" in args:
+                ran.append(1)
+                text = json.dumps({"prd": "PRD-A", "summary": True, "official": True, "function": {"passed": len(ran)}})
+            return subprocess.CompletedProcess(args, 0, text, "")
+
+        fakes = {"docker": docker, "scorer": lambda *a: contextlib.nullcontext("name")}
+        kept = {k: getattr(score, k) for k in fakes}, score.quiet.Watch, score.quiet.wait_until_quiet, scoring.hidden_tests
+        for k, v in fakes.items():
+            setattr(score, k, v)
+        score.quiet.Watch, score.quiet.wait_until_quiet = Watch, lambda: 70
+        scoring.hidden_tests = lambda letter, scans, hidden: "scored"
+        try:
+            how = score.hidden_tests("A", scans, scans, hidden)
+        except SystemExit as exc:
+            how = str(exc)
+        finally:
+            for k, v in kept[0].items():
+                setattr(score, k, v)
+            score.quiet.Watch, score.quiet.wait_until_quiet, scoring.hidden_tests = kept[1:]
+        return how, len(ran)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = Path(tmp) / "a", Path(tmp) / "b"
+        got = run([29, 10, 30], a)
+        kept_result = json.loads((a / "hidden-tests.attempt-1.stdout.jsonl").read_text())["function"]["passed"]
+        check("busy: two void attempts are repeated, the third counts",
+              got == ("scored", 3) and kept_result == 3 and (a / "hidden-tests.void-2.stdout.jsonl").exists(), str(got))
+        got = run([29, 10, 5], b)
+        check("busy: after three void attempts the build is not scored",
+              got[1] == 3 and got[0].startswith("not scored") and not list(b.glob("hidden-tests.attempt-*")), str(got))
+        got = run([90], b)
+        check("busy: a new start gives no further repeats", got[1] == 0 and got[0].startswith("not scored"), str(got))
+
+
+def seal_commit_case():
+    """After a second seal, a record names the commit of the seal in force, not the replaced one."""
+    import score
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        slot = repo / "sealed/MANIFEST.sha256"
+        slot.parent.mkdir()
+
+        def git(*args):
+            return subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                   "-c", "commit.gpgsign=false", *args],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+
+        def commit(text):
+            slot.write_text(text)
+            git("add", "sealed/MANIFEST.sha256")
+            git("commit", "-qm", "slot")
+            return git("rev-parse", "--short", "HEAD")
+
+        def sealed(digit):
+            return f"# STATUS: SEALED\n# tree-sha256: {digit * 64}\n"
+
+        git("init", "-q")
+        commit("# STATUS: UNSEALED\n")
+        first = commit(sealed("a"))
+        kept, score.ROOT = score.ROOT, repo
+        try:
+            check("seal commit: the only seal", score.seal_info()["seal_commit"] == first)
+            commit("# STATUS: UNSEALED\n")
+            second = commit(sealed("b"))
+            got = score.seal_info()
+        finally:
+            score.ROOT = kept
+        check("seal commit: the second seal, not the replaced one",
+              got == {"manifest_tree_sha256": "b" * 64, "seal_commit": second}, f"{got}, first {first}, second {second}")
+
+
 def rescore_case(hidden: Path):
     runs = ROOT / "tests/fixtures/rescore-runs"
     res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
                          capture_output=True, text=True)
-    check("rescore: committed fixture record reproduces", res.returncode == 0,
-          res.stdout.strip().splitlines()[-1] if res.stdout.strip() else res.stderr[-200:])
+    last = res.stdout.strip().splitlines()[-1] if res.stdout.strip() else res.stderr[-200:]
+    first_set = "c1be3e5e45bb1d05299af131616315a895a293fb4564922b85b21b0205540c7e"  # tree hash, commit 14b40ff
+    if f"# tree-sha256: {first_set}\n" in (ROOT / "sealed/MANIFEST.sha256").read_text():
+        check("rescore: committed fixture record reproduces", res.returncode == 0, last)
+    else:
+        # EXPECTED until the scoring redesign: the fixture was scored with the first hidden set,
+        # which had no security criteria. A new fixture would publish hidden test ids while the
+        # benchmark is open. The security number must be the only difference; anything else fails.
+        total = sum("-S" in c for c in json.loads((hidden / "criteria-map.json").read_text())["PRD-A"])
+        diffs = [line.strip() for line in res.stdout.splitlines() if " != recomputed " in line]
+        check("rescore: EXPECTED difference, the fixture is from the replaced seal (security number only)",
+              res.returncode == 1
+              and diffs == [".requirement_coverage.security_met: record None != recomputed 0",
+                            f".requirement_coverage.security_total: record None != recomputed {total}"],
+              f"{last}; {diffs}")
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "runs"
         shutil.copytree(runs, copy)
@@ -237,6 +404,9 @@ def main() -> int:
     build_case()
     arms_case()
     sealed_case(hidden)
+    quiet_case(hidden)
+    busy_attempt_case(hidden)
+    seal_commit_case()
     rescore_case(hidden)
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0

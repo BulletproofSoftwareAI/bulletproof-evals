@@ -29,8 +29,22 @@ def broken(mutate):
     return rec
 
 
+def idle(**change):
+    return [{"at_start": 71.5, "lowest": 40, "median": 55.2, "samples": 12, "void": False, **change}]
+
+
 CASES = [
     ("positive: fixture record validates", VALID, True),
+    ("positive: idle percentages of the scoring",
+     broken(lambda r: r["environment"].update(scoring_idle_percent=idle())), True),
+    ("positive: a record of the first hidden set, without a security number",
+     json.loads((ROOT / "tests/fixtures/rescore-runs/prd-a/plain/run-1/record.json").read_text()), True),
+    ("positive: function and security as two numbers",
+     broken(lambda r: r["scores"]["requirement_coverage"].update(security_total=2, security_met=1)), True),
+    ("negative: security number below 0",
+     broken(lambda r: r["scores"]["requirement_coverage"].update(security_total=2, security_met=-1)), False),
+    ("negative: idle percentage over 100",
+     broken(lambda r: r["environment"].update(scoring_idle_percent=idle(lowest=101))), False),
     ("negative: unknown arm", broken(lambda r: r.update(arm="other")), False),
     ("negative: run_index 3", broken(lambda r: r.update(run_index=3)), False),
     ("negative: tokens block missing", broken(lambda r: r.pop("tokens")), False),

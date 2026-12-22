@@ -11,7 +11,8 @@ set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 seal="$root/scripts/seal.sh"
 verify="$root/scripts/verify-seal.sh"
-template="$root/sealed/MANIFEST.sha256"
+# Not the committed slot: that one is sealed once the benchmark has started.
+template="$root/tests/fixtures/MANIFEST.unsealed"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/evals-seal-test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -47,8 +48,8 @@ fresh_fixture() {
 M="$work/MANIFEST.sha256"
 H="$work/hidden"
 
-# The committed slot itself must read as unsealed.
-expect "committed slot: verify reports UNSEALED"            2 "$verify" "$H" "$template"
+# The template itself must read as unsealed.
+expect "template: verify reports UNSEALED"                  2 "$verify" "$H" "$template"
 
 fresh_fixture
 expect "negative: verify before sealing -> unsealed"         2 "$verify" "$H" "$M"

@@ -49,6 +49,22 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "description": "Hash of the global rules file used; identical across arms"
+        },
+        "scoring_idle_percent": {
+          "type": "array",
+          "description": "Idle share of the host's processor for each hidden-test attempt, void ones first; at_start is at least 60 (harness/quiet.py). Race tests can miss a fault on a busy host",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["at_start", "lowest", "median", "samples", "void"],
+            "properties": {
+              "at_start": { "type": "number", "minimum": 0, "maximum": 100 },
+              "lowest": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+              "median": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+              "samples": { "type": "integer", "minimum": 0 },
+              "void": { "type": "boolean", "description": "Median below 30 or no reading: the attempt was repeated and does not count" }
+            }
+          }
         }
       }
     },
@@ -115,12 +131,14 @@
           "additionalProperties": false,
           "required": ["criteria_total", "criteria_met", "map_path"],
           "properties": {
-            "criteria_total": { "type": ["integer", "null"], "minimum": 0 },
+            "criteria_total": { "type": ["integer", "null"], "minimum": 0, "description": "FUNCTION criteria. Never added to the security number" },
             "criteria_met": {
               "type": ["integer", "null"],
               "minimum": 0,
-              "description": "Criteria whose every mapped hidden test passed"
+              "description": "FUNCTION criteria whose every mapped hidden test passed"
             },
+            "security_total": { "type": ["integer", "null"], "minimum": 0, "description": "SECURITY and privacy criteria. Absent in records of the first hidden set, which had none" },
+            "security_met": { "type": ["integer", "null"], "minimum": 0 },
             "map_path": { "type": ["string", "null"] }
           }
         }
