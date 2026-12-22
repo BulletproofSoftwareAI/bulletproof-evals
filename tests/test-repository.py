@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks of the repository itself that need no hidden tests. Usage: python3 tests/test-repository.py
 
+  raw       no raw answer of a run is tracked, and git ignores the folders that hold them
   manifest  the committed seal manifest agrees with itself: format, order, file count, tree hash
   syntax    every Python and shell file parses, also those that no CI test imports
   quiet     a scoring attempt needs 60% idle, is void below a median of 30%, and is repeated twice at most
@@ -119,8 +120,20 @@ def packages():
           bool(installs) and all("--require-hashes" in i and "-r .github/requirements-ci.txt" in i for i in installs), str(installs))
 
 
+def raw_answers():
+    """Raw answers can hold credentials or private text: they stay on the operator's machine."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+    listed = git("ls-files")
+    tracked = [p for p in listed.stdout.splitlines() if re.search(r"(^|/)(scans|raw|transcripts|workspace)/", p)]
+    check("raw: no raw answer is tracked", listed.returncode == 0 and "README.md" in listed.stdout and not tracked, str(tracked[:5]))
+    for folder in ("scans", "raw", "transcripts", "workspace"):
+        check(f"raw: {folder}/ of a run is ignored", git("check-ignore", "-q", f"runs/prd-a/plain/run-1/{folder}/x.json").returncode == 0)
+    check("raw: the record of a run is not", git("check-ignore", "-q", "runs/prd-a/plain/run-1/record.json").returncode == 1)
+
+
 if __name__ == "__main__":
-    for run in (manifest, syntax, quiet_rule, two_scores, harness_cases, packages):
+    for run in (raw_answers, manifest, syntax, quiet_rule, two_scores, harness_cases, packages):
         run()
     print(f"{len(failures)} failure(s)")
     sys.exit(1 if failures else 0)

@@ -105,6 +105,7 @@
         "reason": { "type": "string", "minLength": 1 }
       }
     },
+    "replaces": {"type": "object", "description": "Only in a record made by rescore.py whose scores differ from the older record's, which stays as it is", "additionalProperties": false, "required": ["schema_version", "differences", "reason"], "properties": {"schema_version": {"type": "string"}, "differences": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "reason": {"type": "string", "minLength": 1}}},
     "raw_files": {"type": "object", "description": "SHA-256 of every raw answer. The files stay on the operator's machine: they can hold credentials or private text", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
     "human_interventions": {
       "type": "array",

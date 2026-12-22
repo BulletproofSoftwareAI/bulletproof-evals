@@ -7,8 +7,10 @@ sealed/*
 !sealed/README.md
 !sealed/MANIFEST.sha256
 
-# Build workspaces and running-app state from benchmark runs. Records
-# (record.json) and saved scanner output under runs/ are committed.
+# Build workspaces, running-app state and raw answers from benchmark runs. Raw answers can hold
+# credentials or private text; record.json holds the counts, the reasons and their checksums.
+runs/**/scans/
+runs/**/raw/
 runs/**/workspace/
 runs/**/tmp/
 
@@ -18,7 +20,7 @@ __pycache__/
 .DS_Store
 
 # Builder session logs stay on the operator's machine: they can hold anything the
-# agent printed. Token counts derived from them are committed in scans/tokens.json.
+# agent printed. The token counts derived from them are in record.json.
 runs/**/transcripts/
 runs/**/stream.jsonl
 runs/**/stderr.log

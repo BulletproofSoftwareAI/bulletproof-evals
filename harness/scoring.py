@@ -152,11 +152,11 @@ def nuclei_counts(raw: Path) -> dict:
 
 def _live(raw: Path, count, version, meta: dict) -> dict:
     """The entry of a scanner that needs the running app: measured, or failed with the reason."""
-    counts, state = dict.fromkeys(SEVERITIES), "failed"
-    if not raw.exists():
-        reason = "it left no report" if meta.get("app_started", True) else "the app did not start"
-    elif (meta.get(raw.stem) or {}).get("exit"):
+    counts, state, told = dict.fromkeys(SEVERITIES), "failed", meta.get(raw.stem) or {}
+    if told.get("exit") or told.get("error"):
         reason = "it ended with an error"
+    elif not raw.exists():
+        reason = "it left no report" if meta.get("app_started", True) else "the app did not start"
     else:
         try:
             counts, state, reason = count(raw), "measured", "it scanned the running app"

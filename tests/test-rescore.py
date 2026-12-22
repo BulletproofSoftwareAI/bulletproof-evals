@@ -116,6 +116,15 @@ def main():
         edit(plain / "record.json", lambda r: r["scores"]["zap"].update(high=1))
         code, said = rescore()
         check("rescore: a changed score is a difference", code == 1 and "zap.high" in said, said)
+        code, said = rescore("--out", Path(tmp) / "nowhy")
+        check("rescore: a new record that differs is not written without a reason", code == 1 and "--why" in said
+              and not (Path(tmp) / "nowhy/prd-a/plain/run-1/record.json").exists(), said)
+        code, said = rescore("--out", Path(tmp) / "why", "--why", "the count was wrong")
+        made = Path(tmp) / "why/prd-a/plain/run-1/record.json"
+        made = json.loads(made.read_text()) if made.exists() else {}
+        same = Path(tmp) / "why/prd-a/conductor/run-1/record.json"
+        check("rescore: with one it says what changed and why", SCHEMA.is_valid(made) and made["replaces"]["reason"] == "the count was wrong"
+              and any("zap.high" in d for d in made["replaces"]["differences"]) and same.exists() and "replaces" not in json.loads(same.read_text()), said)
         (plain / "record.json").write_bytes(old)
         (plain / "scans/zap.json").write_text(json.dumps({"site": [{"alerts": []}], "x": 1}))
         code, said = rescore()

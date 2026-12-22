@@ -177,6 +177,12 @@ def _scanner(name: str, row: dict | None, listed: set, findings: list) -> dict:
 
 
 # ---------------------------------------------------------------- writing
+def keep_earlier(path: Path) -> None:
+    """Set the file of an earlier try aside as <name>.try-<k>, so a repeat neither replaces nor inherits it."""
+    if path.exists():
+        path.replace(path.with_name(f"{path.stem}.try-{len(list(path.parent.glob(f'{path.stem}.try-*{path.suffix}'))) + 1}{path.suffix}"))
+
+
 def write_new(files: dict[Path, object]) -> None:
     """Write JSON files that do not exist yet: all of them, or none if one is refused."""
     texts = {}

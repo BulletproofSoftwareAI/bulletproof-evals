@@ -91,6 +91,8 @@ def live_scanners():
     got = scores({"zap.json": '{"site": ', "nuclei.jsonl": '{"info": {}}\n{"cut'}, app_started=True)
     check("live: a cut report gives no number and does not stop the others",
           [got[t]["state"] for t in ("zap", "nuclei")] == ["failed"] * 2 and got["nuclei"]["info"] is None, str(got))
+    got = scores({"zap.json": zap}, app_started=True, zap={"error": "RuntimeError"})
+    check("live: a report left by an earlier try does not count when the tool crashed", got["zap"]["state"] == "failed" and got["zap"]["low"] is None, str(got["zap"]))
     got = scores({"zap.json": "{}", "nuclei.jsonl": ""}, app_started=True, nuclei={"exit": 2})
     check("live: a report without a site, or a tool that ended with an error, is no clean zero",
           [got[t]["state"] for t in ("zap", "nuclei")] == ["failed"] * 2, str(got))

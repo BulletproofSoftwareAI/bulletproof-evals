@@ -2,7 +2,7 @@
 """Re-compute every score in every run record from the sealed tests and the saved raw
 scanner output (PLAN task 12). Called by scripts/rescore.sh.
 
-    python3 harness/rescore.py --hidden DIR [--runs DIR] [--out DIR]
+    python3 harness/rescore.py --hidden DIR [--runs DIR] [--out DIR [--why TEXT]]
 
 The seal is verified first; on any non-zero exit nothing is scored. Each record's
 `scores` block is then recomputed with harness/scoring.py, the same functions the
@@ -28,21 +28,25 @@ def diff(a, b, path="", old=False):
     return [] if a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
 
 
-def rescore(path: Path, hidden: Path, out: Path | None) -> tuple[list[str], dict]:
+def rescore(path: Path, hidden: Path, out: Path | None, why: str) -> tuple[list[str], dict]:
     """(problems, scores) of one run; with out, a new record in today's format is written there."""
     record, scans = read_json(path), path.parent / "scans"
     letter = PRD_LETTER.get(record["prd_id"])
     # The task 7 fixture PRD has no hidden tests: scanners only.
     again = scoring.all_scores(letter, scans, hidden) if letter else {**record["scores"], **scoring.scanner_scores(scans)}
-    problems = diff(record["scores"], again, old=record["schema_version"] == "1.0")
+    changed = diff(record["scores"], again, old=record["schema_version"] == "1.0")
+    problems = list(changed)
     sums = checksums(scans, path.parent)
     problems += [f"{name}: changed, added or removed since the record was written" for name, old in
                  sorted((sums | record.get("raw_files", sums)).items()) if not old == sums.get(name) == record.get("raw_files", sums).get(name)]
     # What is committed with a run must not hold a login (build.py scrubs; this re-checks).
     problems += [f"{f.name}: holds text shaped like a login" for f in (path, path.parent / "build.json") if f.exists() and LOGIN.search(read_text(f))]
-    if out:
+    if out and changed and not why:
+        problems.append("no new record written: it would differ from the old one, so --why must give the reason")
+    elif out:
         build = path.parent / "build.json"
-        write_new({out: {**record, "schema_version": "1.1", "scores": again, "raw_files": sums,
+        write_new({out: {**record, **({"replaces": {"schema_version": record["schema_version"], "differences": changed, "reason": why}} if changed else {}),
+                         "schema_version": "1.1", "scores": again, "raw_files": sums,
                          **({"tokens": scoring.token_block(read_json(build))} if build.exists() and read_json(build).get("tokens") else {})}})
     return problems, again
 
@@ -52,6 +56,7 @@ def main() -> int:
     ap.add_argument("--hidden", type=Path, required=True)
     ap.add_argument("--runs", type=Path, default=ROOT / "runs")
     ap.add_argument("--out", type=Path, help="write a new record of each run under this folder, never over an old one")
+    ap.add_argument("--why", default="", help="the reason, kept in every new record whose scores differ from the old one's")
     a = ap.parse_args()
     seal = subprocess.run([str(ROOT / "scripts/verify-seal.sh"), str(a.hidden)],
                           capture_output=True, text=True)
@@ -67,7 +72,7 @@ def main() -> int:
     for path in records:
         rel = path.relative_to(a.runs)
         try:
-            problems, again = rescore(path, a.hidden.resolve(), a.out and a.out / rel)
+            problems, again = rescore(path, a.hidden.resolve(), a.out and a.out / rel, a.why)
         except Exception as exc:  # noqa: BLE001 - one bad run never stops the others
             problems = [str(exc) if isinstance(exc, BadRun) else f"cannot be scored: {type(exc).__name__}: {exc}"]
         if problems:

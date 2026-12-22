@@ -7,6 +7,7 @@ Exit 0 only if every check passes.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -59,6 +60,26 @@ def scans():
             check(f"collect: the answer before it is kept ({part})", len(list(Path(tmp).iterdir())) == len(before) + 1, str(before))
 
 
+def live_scans():
+    """ZAP and Nuclei with a stand-in for Docker that writes the report into the mounted folder."""
+    def docker(*args, **_k):
+        for place in (a.split(":")[0] for a in args if str(a).endswith(":rw")):
+            (Path(place) / ("zap.json" if "zap" in place else "nuclei.jsonl")).write_text("{}\n")
+        return subprocess.CompletedProcess(args, 0, "said", "said")
+    kept = scanners.docker, scanners.require_w310, scanners.remove_container
+    scanners.docker, scanners.require_w310, scanners.remove_container = docker, lambda *a: None, lambda *a: None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for _ in range(2):
+                scanners.zap_scan("n", "t", Path(tmp) / "zap.json")
+                scanners.nuclei_scan("n", "t", Path(tmp), Path(tmp) / "nuclei.jsonl")
+            names = sorted(p.name for p in Path(tmp).iterdir())
+    finally:
+        scanners.docker, scanners.require_w310, scanners.remove_container = kept
+    check("collect: the report and log of a first try are kept", names == sorted(
+        f"{stem}{k}.{end}" for stem, ends in (("zap", ("json", "log")), ("nuclei", ("jsonl", "log"))) for end in ends for k in ("", ".try-1")), str(names))
+
+
 def entry(mid, output, **more):
     return json.dumps({"type": "assistant", "message": {"id": mid, "model": "m", "usage": {"input_tokens": 1, "output_tokens": output}}, **more}) + "\n"
 
@@ -87,7 +108,7 @@ def token_count():
         check("tokens: a cut transcript is refused by name and line, not counted short", "agent-1.jsonl" in said and "line 2" in said, said)
 
 
-for case in (scans, token_count):
+for case in (scans, live_scans, token_count):
     case()
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

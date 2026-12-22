@@ -12,10 +12,7 @@ Usage: python3 tests/test-harness.py <hidden-tests-dir>
   build     the login and token-shaped strings are scrubbed; service-limit events found
   arms      the two arm files differ only in arm-specific fields
   sealed    importing the sealed launcher writes no bytecode into the hidden directory
-  rescore   scripts/rescore.sh reproduces the committed fixture record (exit 0; with a newer
-            seal than the fixture's, only the criteria total may differ); a changed
-            score is reported as a difference (exit 1); one changed byte in a hidden-test
-            file stops it before anything is scored (exit 3)
+  rescore   scripts/rescore.sh accepts the sealed set and stops at one changed byte (exit 3)
 Exit 0 only if every case passes.
 """
 from __future__ import annotations
@@ -328,46 +325,18 @@ def seal_commit_case():
 
 
 def rescore_case(hidden: Path):
-    runs = ROOT / "tests/fixtures/rescore-runs"
-    res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
-                         capture_output=True, text=True)
-    last = res.stdout.strip().splitlines()[-1] if res.stdout.strip() else res.stderr[-200:]
-    first_set = "c1be3e5e45bb1d05299af131616315a895a293fb4564922b85b21b0205540c7e"  # tree hash, commit 14b40ff
-    if f"# tree-sha256: {first_set}\n" in (ROOT / "sealed/MANIFEST.sha256").read_text():
-        check("rescore: committed fixture record reproduces", res.returncode == 0, last)
-    else:
-        # EXPECTED until the scoring redesign: the fixture was scored with the first hidden set,
-        # which had no security criteria. A new fixture would publish hidden test ids while the
-        # benchmark is open. The security number must be the only difference; anything else fails.
-        total = sum("-S" in c for c in json.loads((hidden / "criteria-map.json").read_text())["PRD-A"])
-        diffs = [line.strip() for line in res.stdout.splitlines() if " != recomputed " in line]
-        check("rescore: EXPECTED difference, the fixture is from the replaced seal (security number only)",
-              res.returncode == 1
-              and diffs == [".requirement_coverage.security_met: record None != recomputed 0",
-                            f".requirement_coverage.security_total: record None != recomputed {total}"],
-              f"{last}; {diffs}")
+    """The real seal guards the scoring. Everything else of rescore.py is in tests/test-rescore.py."""
     with tempfile.TemporaryDirectory() as tmp:
-        copy = Path(tmp) / "runs"
-        shutil.copytree(runs, copy)
-        rec_path = copy / "prd-a/plain/run-1/record.json"
-        rec = json.loads(rec_path.read_text())
-        rec["scores"]["zap"]["high"] += 1
-        rec_path.write_text(json.dumps(rec))
-        res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(copy)],
-                             capture_output=True, text=True)
-        check("rescore: a changed score is a difference", res.returncode == 1 and "DIFF" in res.stdout,
-              f"exit {res.returncode}")
-        bad = Path(tmp) / "hidden"
-        shutil.copytree(hidden, bad)
-        target = bad / "test_prd_a.py"
-        data = bytearray(target.read_bytes())
-        data[100] ^= 1
-        target.write_bytes(bytes(data))
-        res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(bad), str(runs)],
-                             capture_output=True, text=True)
-        check("rescore: one changed hidden-test byte refuses before scoring",
-              res.returncode == 3 and "nothing was scored" in res.stdout and "OK   " not in res.stdout,
-              f"exit {res.returncode}: {res.stdout.strip().splitlines()[-1] if res.stdout.strip() else ''}")
+        bad, runs = Path(tmp) / "hidden", Path(tmp) / "runs"
+        runs.mkdir()
+        for label, code, words in (("the sealed set is accepted", 1, "no run records"), ("one changed byte refuses before scoring", 3, "nothing was scored")):
+            res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(bad if code == 3 else hidden), str(runs)], capture_output=True, text=True)
+            if code == 1:
+                shutil.copytree(hidden, bad)
+                data = bytearray((bad / "test_prd_a.py").read_bytes())
+                data[100] ^= 1
+                (bad / "test_prd_a.py").write_bytes(bytes(data))
+            check(f"rescore: {label}", res.returncode == code and words in res.stdout, f"exit {res.returncode}")
 
 
 # In the order they run. A case with True needs the hidden tests, which are not in this repository.
