@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""The one reader and the one writer of run files (harness/runfiles.py), on invented data.
+
+Usage: python3 tests/test-runfiles.py
+Each case is a fault that an earlier version of the harness let through. Exit 0 only if all pass.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "harness"))
+import runfiles as rf  # noqa: E402
+
+failures = []
+LOGIN = "sk-" + "ant-oat01-" + "x" * 40
+
+
+def check(label, ok, detail=""):
+    print(f"{'PASS' if ok else 'FAIL'} {label}{f': {detail}' if detail and not ok else ''}")
+    if not ok:
+        failures.append(label)
+
+
+def refused(action, *words):
+    """The message if action raises BadRun and names every word, else None."""
+    try:
+        action()
+    except rf.BadRun as exc:
+        return str(exc) if all(w in str(exc) for w in words) else None
+    return None
+
+
+def scan(**changes):
+    """An invented scan: one scanner measured with an open and a dismissed finding, one failed, one without files,
+    trivy with a Dockerfile only, and one scanner that nobody asked for."""
+    finding = lambda n, who, sev, status="open": {"id": f"f{n}", "scanId": "s1", "scanner": who, "severity": sev, "status": status}  # noqa: E731
+    row = lambda who, status, count=0, **more: {"scanner": who, "status": status, "findingsCount": count, **more}  # noqa: E731
+    raw = {"scan_id": "s1", "tool_version": "v", "requested_scanners": ["one", "crashed", "nofiles", "trivy"],
+           "skipped_scanners": [{"scanner": "nofiles", "skipReason": "no_matching_files"}],
+           "findings": [finding(1, "one", "high"), finding(2, "one", "low", "ignored"), finding(3, "extra", "medium")],
+           "scan": {"id": "s1", "status": "completed", "findingsCount": {"critical": 0, "high": 1, "medium": 1, "low": 0, "info": 0},
+                    "dispositionsSummary": {"totalDismissed": 1},
+                    "scannerResults": [
+                        row("one", "success", 1, coverageState="measured", filesScanned=3),
+                        row("crashed", "error", error="Traceback " + LOGIN),
+                        row("nofiles", "skipped", skipReason="no_matching_files", coverageState="not_measured"),
+                        row("trivy", "success", coverageState="not_measured", evidence={"targetsAnalyzed": ["Dockerfile", "Loose File License(s)"]}),
+                        row("extra", "success", 1, coverageState="measured", filesScanned=1),
+                        row("other", "skipped", skipReason="not_in_profile"), row("llm-x", "skipped", skipReason="llm_not_opted_in")]}}
+    raw.update(changes)
+    return raw
+
+
+def edited(edit):
+    raw = copy.deepcopy(scan())
+    edit(raw)
+    return rf.read_scan(raw)
+
+
+def results(raw, name):
+    return next(r for r in raw["scan"]["scannerResults"] if r["scanner"] == name)
+
+
+def scan_cases():
+    got = rf.read_scan(scan())
+    s = got["scanners"]
+    check("scan: a crashed scanner does not void the others", s["one"]["state"] == "measured" and s["one"]["high"] == 1, str(s["one"]))
+    check("scan: a dismissed finding counts and is named as dismissed", (s["one"]["low"], s["one"]["dismissed"], got["low"]) == (1, 1, 1), str(s["one"]))
+    check("scan: a crashed scanner has no numbers and a reason", s["crashed"]["state"] == "failed" and s["crashed"]["high"] is None and s["crashed"]["reason"])
+    check("scan: raw error text stays out of the record", "sk-ant" not in json.dumps(got) and "Traceback" not in json.dumps(got))
+    check("scan: no files of its kind is nothing to measure", s["nofiles"]["state"] == "nothing_to_measure" and s["nofiles"]["high"] is None and s["nofiles"]["reason"])
+    check("scan: totals hold the requested scanners only", (got["high"], got["medium"], got["complete"]) == (1, 0, False), str(got))
+    check("scan: a scanner nobody asked for is shown apart", got["added"]["extra"]["medium"] == 1 and "extra" not in s and set(got["added"]) == {"extra"}, str(got["added"]))
+    check("scan: trivy is judged by what it read", s["trivy"]["state"] == "measured" and "Dockerfile" in s["trivy"]["reason"] and "no dependency list" in s["trivy"]["reason"], str(s["trivy"]))
+    bare = edited(lambda r: results(r, "trivy")["evidence"].update(targetsAnalyzed=["Loose File License(s)"]))["scanners"]["trivy"]
+    check("scan: trivy without a list or Dockerfile had nothing to measure", bare["state"] == "nothing_to_measure" and bare["critical"] is None, str(bare))
+    blind = edited(lambda r: results(r, "one").pop("filesScanned") and results(r, "one").update(coverageState="not_measured"))["scanners"]["one"]
+    check("scan: success without a word on what was read is no clean zero", blind["state"] == "failed" and blind["high"] is None, str(blind))
+    everything = {  # faults of the whole answer: no scanner keeps a number
+        "another scan's status": lambda r: r["scan"].update(id="s2"),
+        "another scan's finding": lambda r: r["findings"][0].update(scanId="s2"),
+        "findings missing from the list": lambda r: r["findings"].pop(0),
+        "a finding twice": lambda r: r["findings"].append(r["findings"][0]),
+        "an unknown severity": lambda r: r["findings"][0].update(severity="bad"),
+        "a finding that is no object": lambda r: r["findings"].append(None),
+        "a dismissed finding missing": lambda r: r["findings"].pop(1),
+        "a scan that did not complete": lambda r: r["scan"].update(status="failed"),
+        "a skip list that is text": lambda r: r.update(skipped_scanners="corrupt"),
+        "an empty skip entry": lambda r: r["skipped_scanners"].append({}),
+        "a null skip entry": lambda r: r["skipped_scanners"].append(None),
+        "a skip entry without a reason": lambda r: r["skipped_scanners"].append({"scanner": "one"}),
+        "a scanner with two results": lambda r: r["scan"]["scannerResults"].append(results(r, "one")),
+        "results that are no list": lambda r: r["scan"].update(scannerResults={}),
+    }
+    for name, edit in everything.items():
+        got = edited(edit)
+        check(f"scan: {name} leaves no number", got["complete"] is False and got["ran"] is False and got["high"] is None
+              and all(x["state"] == "failed" and x["reason"] for x in got["scanners"].values()), str(got)[:300])
+        if name == "an empty skip entry":
+            check("scan: a broken answer still names the added scanner", "extra" in got["added"], str(got["added"]))
+    one = {  # faults of one scanner
+        "two different skip reasons": ("nofiles", lambda r: r["skipped_scanners"].append({"scanner": "nofiles", "skipReason": "timeout"})),
+        "a skip for another reason": ("nofiles", lambda r: (results(r, "nofiles").update(skipReason="timeout"), r["skipped_scanners"].clear())),
+        "listed as skipped although it succeeded": ("one", lambda r: r["skipped_scanners"].append({"scanner": "one", "skipReason": "timeout"})),
+        "success with an error object": ("one", lambda r: results(r, "one").update(error={})),
+        "no result at all": ("nofiles", lambda r: r["scan"]["scannerResults"].remove(results(r, "nofiles"))),
+    }
+    for name, (who, edit) in one.items():
+        got = edited(edit)
+        others = [x for n, x in got["scanners"].items() if n not in (who, "crashed")]
+        check(f"scan: {name} fails that scanner only", got["scanners"][who]["state"] == "failed" and all(x["state"] != "failed" for x in others), str(got["scanners"])[:300])
+    added = edited(lambda r: results(r, "other").update(skipReason="timeout"))
+    check("scan: an added scanner that timed out is named", added["added"]["other"]["state"] == "failed", str(added["added"]))
+    check("scan: requested scanners must be named", refused(lambda: rf.read_scan(scan(requested_scanners=[])), "requested"))
+
+
+def file_cases():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bad = root / "a.jsonl"
+        bad.write_text('{"a": 1}\n\n{"a": \n')
+        check("files: a bad line is refused with file and line", refused(lambda: list(rf.json_lines(bad)), "a.jsonl", "line 3"))
+        bad.write_text('{"a": 1}\n[2]\n')
+        check("files: a line that is no object is refused", refused(lambda: list(rf.json_lines(bad)), "line 2"))
+        (root / "b.json").write_text('{"cut": ')
+        check("files: a cut JSON file is refused by name", refused(lambda: rf.read_json(root / "b.json"), "b.json"))
+        check("files: a missing file is refused by name", refused(lambda: rf.read_json(root / "none.json"), "none.json"))
+        tree = root / "t"
+        (tree / "sub").mkdir(parents=True)
+        (tree / "main.jsonl").write_text("{}\n")
+        (tree / "sub/x.jsonl").write_text("{}\n")
+        check("files: every file of the tree is listed", [p.name for p in rf.tree_files(tree, ".jsonl")] == ["main.jsonl", "x.jsonl"])
+        os.chmod(tree / "sub", 0)
+        try:
+            check("files: a folder that cannot be read is refused", os.geteuid() == 0 or refused(lambda: rf.tree_files(tree, ".jsonl"), "sub"))
+        finally:
+            os.chmod(tree / "sub", 0o700)
+        os.symlink(tree / "main.jsonl", tree / "link.jsonl")
+        check("files: a link is refused, not skipped", refused(lambda: rf.tree_files(tree, ".jsonl"), "link.jsonl"))
+        check("files: a missing tree is refused", refused(lambda: rf.tree_files(root / "gone", ".jsonl"), "gone"))
+
+
+def writer_cases():
+    with tempfile.TemporaryDirectory() as tmp:
+        one, two = Path(tmp) / "new/record.json", Path(tmp) / "new/tokens.json"
+        said = refused(lambda: rf.write_new({one: {"ok": 1}, two: {"x": LOGIN}}), "tokens.json")
+        check("writer: a login stops both files", said and not one.exists() and not two.exists())
+        check("writer: the message does not repeat the login", said and LOGIN not in said)
+        rf.write_new({one: {"b": 1, "a": "é"}})
+        check("writer: writes what it was given", json.loads(one.read_text(encoding="utf-8")) == {"b": 1, "a": "é"})
+        check("writer: never overwrites, and writes nothing else either",
+              refused(lambda: rf.write_new({two: {}, one: {}}), "record.json") and not two.exists() and json.loads(one.read_text(encoding="utf-8"))["b"] == 1)
+
+
+for cases in (scan_cases, file_cases, writer_cases):
+    cases()
+print(f"{len(failures)} failure(s)")
+sys.exit(1 if failures else 0)
