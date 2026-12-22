@@ -338,9 +338,10 @@ started and before any of them was scored; the same for both arms).
   This is decided without looking at the counts, and the files of the first try are kept.
   (Added later on 2026-12-22, for both arms: the app is also asked every 5 seconds during ZAP and Nuclei, and once
   more after each. No 200 within 10 seconds of a question counts as an error of that scan, and
-  so does an app that could not be asked: what a scanner asked in that time can be lost without a word. In two trials
-  with a hang of 45 seconds Nuclei once lost nothing and once gave up with an empty report; it named no error either
-  time. Not noticed: one hang of up to about 15 seconds, short hangs that repeat, and pages other than `/healthz`.)
+  so does an app that could not be asked: what a scanner asked in that time can be lost without a word. In three trials
+  with a hang of 45 seconds Nuclei lost nothing twice and gave up with an empty report once; it never named an error.
+  Not noticed: one hang of up to about 15 seconds, or longer if Docker is slow, short hangs that repeat, and pages
+  other than `/healthz`. A fault of Docker can be taken for silence of the app.)
 - All builds of one block are scored in the order of the table. The first valid official run
   of a build is its score, whatever a later run shows.
 

@@ -285,6 +285,17 @@ def app_during_a_scan():
             time.sleep(0.05)
         check(f"app: an error in {broken} ends the scan with an error, and the questions", len(asked) == ended and said == (
             "scan broke" if broken == "the scan" else "the app could not be asked during the scan"), f"{said} {ended} {len(asked)}")
+    asked = []
+
+    def slow(_name, seconds=30):
+        asked.append(seconds)
+        time.sleep(0.2)
+        return False
+    with replaced((score, "answers", slow), (score, "ASK_EVERY", 0.01)):
+        with score.watched("name") as gaps:
+            while not asked:
+                time.sleep(0.01)
+        check("app: the last question is waited for", len(gaps) == 1, str(gaps))
     given = {}
     with replaced((score, "docker", lambda *a, **k: given.update(k) or subprocess.CompletedProcess(a, 0, "200", ""))):
         score.answers("name")
@@ -300,6 +311,7 @@ def app_during_a_scan():
             check(f"app: {seconds} seconds are {seconds} seconds", clock[0] - begin[-1] == seconds, str(clock))
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "build").mkdir()
+        (Path(tmp) / "build/app.py").write_text("1")
         done, states, waits = [], [], []
 
         def silent_during(_n, seconds=30):
