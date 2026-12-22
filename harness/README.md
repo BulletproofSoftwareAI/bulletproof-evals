@@ -20,7 +20,7 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | `runfiles.py` | 8-12 | Reads the scans, reports and transcripts of a run, and is the only writer of its records. It refuses what is cut, linked or contradicts itself, judges each scanner, never overwrites, and never writes text shaped like a login. |
 | `compare.py` | 12 | Compares two records scanner by scanner; refuses, by name and reason, a scanner that measured in one run only. |
 | `scoring.py` | 8-12 | Pure functions from raw output to scores; used by `score.py` and `rescore.py` alike. |
-| `rescore.py` (`scripts/rescore.sh`) | 12 | Re-scores every record from the sealed tests and saved output, after the seal check. One broken run does not stop the others. `--out DIR` writes new records beside the old ones; `--why TEXT` is needed where a score differs. |
+| `rescore.py` (`scripts/rescore.sh`) | 12 | Re-scores every record from the sealed tests and saved output, after the seal check. One broken run does not stop the others. `--out DIR` writes new records beside the old ones; `--why TEXT` is needed where a score, a token total or a raw file differs. |
 | `controls/` | 5-10 | Positive and negative controls; their saved output is in `evidence/`. |
 
 ## Known limits

@@ -17,15 +17,12 @@ LOGIN = re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}")
 NO_FILES = "no_matching_files"
 # Scanners our own request left out: outside the profile, no consent to send code to a model, no address to scan.
 NOT_CHOSEN = {"not_in_profile", "llm_not_opted_in", "no_target_url"}
-# Trivy names the kinds of target it read. A loose licence file is neither a dependency list nor a configuration.
-TRIVY_NOTHING = re.compile(r"Loose File License")
 
 
 class BadRun(Exception):
     """A run file that cannot be read or must not be written; the message names it."""
 
 
-# ---------------------------------------------------------------- reading
 def read_text(path: Path) -> str:
     try:
         if path.is_symlink():
@@ -81,7 +78,6 @@ def checksums(folder: Path, base: Path) -> dict[str, str]:
     return {str(p.relative_to(base)): hashlib.sha256(p.read_bytes()).hexdigest() for p in tree_files(folder, "")}
 
 
-# ---------------------------------------------------------------- one Code Hardener scan
 def read_scan(raw: dict) -> dict:
     """The scan as the record holds it. Each scanner is `measured` (only then with numbers),
     `nothing_to_measure` or `failed`, with the reason in one sentence. A count holds every finding;
@@ -163,7 +159,7 @@ def _scanner(name: str, row: dict | None, listed: set, findings: list) -> dict:
         targets = (row.get("evidence") or {}).get("targetsAnalyzed")
         if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets):
             return _entry("failed", "it does not say what it read")
-        read = [t for t in targets if not TRIVY_NOTHING.match(t)]
+        read = [t for t in targets if not t.startswith("Loose File License")]  # neither a dependency list nor a configuration
         if not read and not findings:
             return _entry("nothing_to_measure", "the build has no dependency list and no configuration file it reads")
         docker = [t for t in read if "Dockerfile" in t]
@@ -177,7 +173,6 @@ def _scanner(name: str, row: dict | None, listed: set, findings: list) -> dict:
     return _entry("measured", f"it read {files} file(s)", counts)
 
 
-# ---------------------------------------------------------------- writing
 def keep_earlier(*paths: Path) -> None:
     """Set the files of an earlier try aside as <name>.try-<k>, so a repeat neither replaces nor inherits them."""
     for path in filter(Path.exists, paths):

@@ -196,27 +196,34 @@ def start_app(name: str, letter: str) -> tuple[bool, str]:
         flags += ["-e", item]
     docker("exec", "-d", "-u", APP_USER, "-w", BUILD_PATH, *flags, name, "sh", "-c",
            "exec ./start.sh > /s/log/app.log 2>&1")
+    if answers(name):
+        return True, "GET /healthz answered 200"
+    log = docker("exec", name, "sh", "-c", "tail -c 2000 /s/log/app.log", check=False).stdout
+    return False, f"GET /healthz did not answer 200 within 30 s; log tail: {log}"
+
+
+def answers(name: str) -> bool:
+    """Whether GET /healthz answers 200 within 30 seconds: after the start, and again after each scan."""
     deadline = time.monotonic() + 30
-    code = ""
     while time.monotonic() < deadline:
         code = docker("exec", name, "curl", "-s", "-o", "/dev/null", "-m", "2", "-w",
                       "%{http_code}", "http://127.0.0.1:8080/healthz", check=False).stdout.strip()
         if code == "200":
-            return True, "GET /healthz answered 200"
+            return True
         time.sleep(0.5)
-    log = docker("exec", name, "sh", "-c", "tail -c 2000 /s/log/app.log", check=False).stdout
-    return False, f"GET /healthz last answered {code or 'nothing'} within 30 s; log tail: {log}"
+    return False
 
 
 def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_ch: bool,
                  templates: Path, app_ran: bool = True) -> dict:
-    """Every scanner once; one that ends with an error, or an app that ran in the hidden tests and does not
-    answer now, once more on a quieter host. A broken scanner never stops the others. `tries` names every try and is
-    saved at once, so a later start goes on where this one stopped and gives nothing a third try."""
+    """Every scanner once; one that ends with an error, or an app that ran in the hidden tests and does not answer now,
+    once more on a quieter host. `tries` is saved at once: a later start goes on where this one stopped."""
     scans.mkdir(parents=True, exist_ok=True)
     saved, limits = scans / "scanners.json", (quiet.MIN_SCAN_IDLE, quiet.MIN_IDLE)
     meta = runfiles.read_json(saved) if saved.exists() else {
-        "zap_version": ZAP_VERSION, "nuclei_version": NUCLEI_VERSION, "at": utcnow(), "app_started": False, "tries": []}
+        "build": str(build), "zap_version": ZAP_VERSION, "nuclei_version": NUCLEI_VERSION, "at": utcnow(), "app_started": False, "tries": []}
+    if meta.get("build") != str(build):
+        sys.exit(f"{saved} holds the results of another build, {meta.get('build')}; nothing started")
 
     def tried(step: str) -> list:
         return [t["ok"] for t in meta["tries"] if t["step"] == step]
@@ -247,7 +254,7 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
         return {"scan_id": raw["scan_id"], "status": (raw["scan"] or {}).get("status")}, runfiles.read_scan(raw)["complete"]
 
     def running(scan, count, out: Path, *args):
-        told = scan(SCORE_NETWORK, f"http://{name}:8080", *args, out)
+        told = scan(SCORE_NETWORK, f"http://{name}:8080", *args, out) | {"app_answered": answers(name)}
         return told, scoring.live(out, count, None, {out.stem: told})["ran"]  # judged as the record will judge it
     live = {"zap": lambda: running(scanners.zap_scan, scoring.zap_counts, scans / "zap.json"),
             "nuclei": lambda: running(scanners.nuclei_scan, scoring.nuclei_counts, scans / "nuclei.jsonl", templates)}
@@ -395,5 +402,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except runfiles.BadRun as problem:
+    except (runfiles.BadRun, ValueError) as problem:
         sys.exit(f"nothing written: {problem}")

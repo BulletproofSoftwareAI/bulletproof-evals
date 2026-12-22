@@ -41,10 +41,7 @@ def rows(stdout: str) -> list[dict]:
     out = []
     for line in stdout.splitlines():
         if line.startswith("{"):
-            try:
-                row = json.loads(line)
-            except ValueError as exc:
-                raise BadRun("a result line of the hidden tests is cut off") from exc
+            row = json.loads(line)
             if not row.get("summary"):
                 out.append(row)
     return out
@@ -113,11 +110,8 @@ def coverage(prd_letter: str, scans: Path, hidden: Path, scored_attempt: int | N
     met = {"function": criteria_met(function, rows(stdout)), "security": criteria_met(security, rows(stdout))}
     for name, count in met.items():
         sealed = (result.get(name) or {}).get("passed")
-        if sealed is None:
-            raise BadRun(f"attempt-{scored_attempt}: the sealed summary has no {name} part")
         if sealed != count:
-            raise BadRun(f"attempt-{scored_attempt}: the saved outcomes give {count} {name} criteria, "
-                         f"which disagrees with the {sealed} of the sealed summary; a file was changed")
+            raise BadRun(f"attempt-{scored_attempt}: {count} {name} criteria by the saved outcomes disagrees with {sealed} in the sealed summary")
     return {**base, "criteria_met": met["function"], "security_met": met["security"]}
 
 
@@ -157,6 +151,8 @@ def live(raw: Path, count, version, meta: dict) -> dict:
     made = "tries" not in meta or any(t["ok"] for t in meta["tries"] if t["step"] == raw.stem)
     if told.get("exit") or told.get("error"):
         reason = "it ended with an error"
+    elif not told.get("app_answered", True):  # Nuclei says nothing and exits 0 when the app is gone
+        reason = "the app stopped answering during the scan"
     elif not raw.exists() or not made:
         reason = "it left no report that counts" if meta.get("app_started", True) else "the app did not start"
     else:
@@ -176,12 +172,11 @@ def scanner_scores(scans: Path) -> dict:
         meta = {"tries": []}  # without the list of tries no report of the running app counts
     ch = scans / "code-hardener.json"
     try:
-        hardener = {**read_scan(read_json(ch)), "reason": None, "raw_output_path": f"scans/{ch.name}"}
+        hardener = {**read_scan(read_json(ch)), "reason": None}
     except Exception:  # noqa: BLE001 - an answer of any wrong shape costs this scanner only
         hardener = {"ran": False, "complete": False, "tool_version": None, **dict.fromkeys(SEVERITIES), "scanners": {}, "added": {},
-                    "reason": "its answer cannot be read" if ch.exists() else "no scan was saved",
-                    "raw_output_path": f"scans/{ch.name}" if ch.exists() else None}
-    return {"code_hardener": hardener,
+                    "reason": "its answer cannot be read" if ch.exists() else "no scan was saved"}
+    return {"code_hardener": {**hardener, "raw_output_path": f"scans/{ch.name}" if ch.exists() else None},
             "zap": live(scans / "zap.json", zap_counts, meta.get("zap_version"), meta),
             "nuclei": live(scans / "nuclei.jsonl", nuclei_counts, meta.get("nuclei_version"), meta)}
 
