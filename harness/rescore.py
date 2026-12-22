@@ -55,36 +55,41 @@ def format_problems(record: dict) -> list[str]:
     if not problems:
         ch = record["scores"]["code_hardener"]
         errored = sorted(n for n, s in ch["scanners"].items() if s["status"] == "errored")
+        asked = [s["status"] for s in ch["scanners"].values() if s["requested"]]
+        if ch["ran"] and errored and "success" not in asked:
+            problems.append("ran is true, but no requested scanner succeeded")
         if ch["errored_scanners"] != errored:
             problems.append(f"errored_scanners is {ch['errored_scanners']}, but the entries say {errored}")
     return problems
 
 
+def _json(path: Path) -> dict:
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def token_evidence(run_dir: Path) -> list[tuple[str, dict]]:
+    """Every count saved with a run, the strongest first: the transcripts counted again,
+    then what was counted from them when the run was built and scored."""
+    logs = run_dir / "transcripts"
+    found = [("the transcripts", token_counter.count(logs) if logs.is_dir() else {}),
+             ("build.json", _json(run_dir / "build.json").get("tokens") or {}),
+             ("scans/tokens.json", _json(run_dir / "scans/tokens.json"))]
+    return [(name, count) for name, count in found if count.get("replies") or count.get("total") is not None]
+
+
 def token_problems(record: dict, run_dir: Path) -> tuple[list[str], str]:
     """What is wrong with a record's token block, and what it was checked against."""
-    toks = record["tokens"]
-    saved = run_dir / "build.json"
-    known = (json.loads(saved.read_text()).get("tokens") if saved.exists() else None) or {}
-    logs = run_dir / "transcripts"
-    counted = token_counter.count(logs) if logs.is_dir() else {}
-    want = {*token_counter.FIELDS, "total", "by_agent", "by_phase", "source"}
-    problems = [f"tokens.{k} is missing or not part of the format" for k in sorted(want ^ set(toks))]
+    toks, evidence = record["tokens"], token_evidence(run_dir)
     if toks.get("total") is None:
-        problems += [f"tokens.{k} is set but the total is null" for k, v in toks.items()
-                    if k != "source" and v is not None]
-        if known.get("total") is not None or counted.get("replies"):
-            problems.append("the record has no token total but the run was measured")
-    else:
-        problems += token_counter.breakdown_problems(toks)
-        totals, split = (*token_counter.FIELDS, "total"), ("by_agent", "by_phase")
-        # The transcripts settle the breakdown when they are there; build.json's was counted
-        # from them, perhaps by an earlier version of the counter.
-        for name, source, parts in (("build.json", known, totals if counted else (*totals, *split)),
-                                    ("the transcripts", counted, (*totals, *split))):
-            problems += [f"tokens.{part} differs from {name}" for part in parts
-                         if part in source and diff(source[part], toks.get(part))]
-    return problems, ("recounted from the transcripts" if counted else
-                      "checked against build.json" if known else "checked only to add up")
+        return (["the record has no token total but the run was measured"] if evidence else []), "not measured"
+    problems = token_counter.breakdown_problems(toks)
+    for n, (name, count) in enumerate(evidence):
+        # The strongest evidence settles the breakdown; a weaker one was counted from the same
+        # transcripts, perhaps by an earlier version of the counter, and must agree on totals.
+        parts = (*token_counter.FIELDS, "total", *(("by_agent", "by_phase") if n == 0 else ()))
+        problems += [f"tokens.{part} differs from {name}" for part in parts
+                     if part in count and diff(count[part], toks.get(part))]
+    return problems, f"checked against {evidence[0][0]}" if evidence else "checked only to add up"
 
 
 def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
@@ -104,6 +109,9 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
         new = again[name]
         if name == "code_hardener" and record["schema_version"] == "1.0":
             if not old.get("ran"):
+                # Only the rule for errored scanners can turn an old "did not run" into a score.
+                if new["ran"] and not new["errored_scanners"]:
+                    changed.append("code_hardener: did not run by the record, and no scanner errored")
                 continue
             old, new = ({k: s.get(k) for k in scoring.SEVERITIES} for s in (old, new))
         changed += diff(old, new, name)
@@ -112,9 +120,10 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     toks = record["tokens"]
     parts = {"by_agent": None, "by_phase": None}
     if toks.get("total") is not None:
-        saved = run_dir / "build.json"
-        known = (json.loads(saved.read_text()).get("tokens") if saved.exists() else None) or toks
-        full = token_counter.with_breakdown(known, run_dir / "transcripts")
+        evidence = token_evidence(run_dir)
+        if record["schema_version"] == "1.0" and (not evidence or set(parts) & set(toks)):
+            raise RuntimeError("a 1.0 record has no breakdown of its own, and needs a saved count to get one")
+        full = token_counter.with_breakdown(evidence[0][1] if evidence else toks, run_dir / "transcripts")
         parts = {k: full[k] for k in parts}
     new = {**record, "schema_version": "1.1", "scores": again,
            "tokens": {**{k: v for k, v in toks.items() if k != "source"}, **parts,
@@ -137,6 +146,54 @@ def replace(path: Path, text: str) -> None:
     os.replace(fresh, path)
 
 
+def check(path: Path, hidden: Path, write: bool) -> tuple[list[str], str]:
+    """What is wrong with one record (after replacing it, with write), and what it scores."""
+    run_dir = path.parent
+    record = json.loads(path.read_text())
+    if record["prd_id"] not in PRD_LETTER:  # the task 7 fixture PRD: scanners only
+        again = {**record["scores"], **scoring.scanner_scores(run_dir / "scans")}
+    else:
+        again = scoring.all_scores(PRD_LETTER[record["prd_id"]], run_dir / "scans", hidden)
+
+    def wrong_with(record):
+        """Format first: a block of the wrong shape cannot be compared."""
+        shape = format_problems(record)
+        return (shape, "") if shape else token_problems(record, run_dir)
+
+    version, basis = record["schema_version"], ""
+    problems = diff(record["scores"], again)
+    if version == "1.1":
+        wrong, basis = wrong_with(record)
+        problems += wrong
+    else:
+        problems.append(f"record format {version}, not 1.1 (--write upgrades 1.0)")
+    if problems and write and version not in ("1.0", "1.1"):
+        problems.append("not rewritten: unknown record format")
+    elif problems and write:
+        try:
+            new = rewrite(record, again, run_dir)
+        except RuntimeError as exc:
+            problems.append(f"not rewritten: {exc}")
+        else:
+            replace(path, json.dumps(new, indent=2) + "\n")
+            print("\n  ".join([f"WROTE {path}", *problems]))
+            problems, basis = wrong_with(new)
+    # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
+    # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
+    # and the stream log are git-ignored and may legitimately mention the string).
+    committed = [path, run_dir / "build.json", *(run_dir / "scans").rglob("*")]
+    problems += [f"{f.relative_to(run_dir)}: holds an sk-ant- token shape"
+                 for f in committed if f.is_file() and not f.is_symlink() and b"sk-ant-" in f.read_bytes()]
+    ht, cov, ch = (again[k] for k in ("hidden_tests", "requirement_coverage", "code_hardener"))
+    partial = "" if ch["complete"] else (
+        "; Code Hardener PARTIAL" if ch["ran"] else "; Code Hardener NOT SCORED")
+    if ch["errored_scanners"]:
+        partial += f", errored and not counted: {', '.join(ch['errored_scanners'])}"
+    return problems, (f"hidden {ht['passed']}/{ht['total']}, coverage {cov['criteria_met']}/"
+                      f"{cov['criteria_total']}, scanners reproduced (completion comes from build.json "
+                      f"and is not recomputed), tokens {basis}{partial}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hidden", type=Path, required=True)
@@ -156,55 +213,18 @@ def main() -> int:
         return 1
     bad = 0
     for path in records:
-        record = json.loads(path.read_text())
-        if record["prd_id"] not in PRD_LETTER:  # the task 7 fixture PRD: scanners only
-            again = {**record["scores"], **scoring.scanner_scores(path.parent / "scans")}
-        else:
-            again = scoring.all_scores(PRD_LETTER[record["prd_id"]], path.parent / "scans",
-                                       a.hidden.resolve())
-        problems = diff(record["scores"], again)
-        if record["schema_version"] == "1.1":
-            wrong, basis = token_problems(record, path.parent)
-            problems += format_problems(record) + wrong
-        else:
-            problems.append(f"record format {record['schema_version']}, not 1.1 (--write upgrades 1.0)")
-        if problems and a.write and record["schema_version"] not in ("1.0", "1.1"):
-            problems.append("not rewritten: unknown record format")
-        elif problems and a.write:
-            try:
-                new = rewrite(record, again, path.parent)
-            except RuntimeError as exc:
-                problems.append(f"not rewritten: {exc}")
-            else:
-                replace(path, json.dumps(new, indent=2) + "\n")
-                print(f"WROTE {path.relative_to(a.runs)}")
-                for p in problems:
-                    print(f"  {p}")
-                problems, basis = token_problems(new, path.parent)
-        # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
-        # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
-        # and the stream log are git-ignored and may legitimately mention the string).
-        committed = [path.parent / "record.json", path.parent / "build.json",
-                     *(path.parent / "scans").rglob("*")]
-        problems += [f"{f.relative_to(path.parent)}: holds an sk-ant- token shape"
-                     for f in committed if f.is_file() and not f.is_symlink()
-                     and b"sk-ant-" in f.read_bytes()]
         rel = path.relative_to(a.runs)
+        try:
+            problems, result = check(path, a.hidden.resolve(), a.write)
+        except Exception as exc:  # one bad record must not stop the others from being checked
+            problems, result = [f"cannot be checked: {type(exc).__name__}: {exc}"], ""
         if problems:
             bad += 1
             print(f"DIFF {rel}")
             for p in problems:
                 print(f"  {p}")
         else:
-            ht, cov = again["hidden_tests"], again["requirement_coverage"]
-            ch = again["code_hardener"]
-            partial = "" if ch["complete"] else (
-                "; Code Hardener PARTIAL" if ch["ran"] else "; Code Hardener NOT SCORED")
-            if ch["errored_scanners"]:
-                partial += f", errored and not counted: {', '.join(ch['errored_scanners'])}"
-            print(f"OK   {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
-                  f"{cov['criteria_met']}/{cov['criteria_total']}, scanners reproduced "
-                  f"(completion comes from build.json and is not recomputed), tokens {basis}{partial}")
+            print(f"OK   {rel}: {result}")
     print(f"{len(records)} record(s), {bad} with a difference")
     return 1 if bad else 0
 

@@ -99,26 +99,30 @@ def stage_source(src: Path, name: str) -> Path:
 def ch_findings(scan_id: str) -> tuple[list, str | None]:
     """Every finding of a scan, and what went wrong if a page could not be read: scoring
     then gives no counts, since the findings kept are not all of them."""
-    findings, page = [], 1
+    findings, page, last = [], 1, None
     while True:
         try:
             res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit={CH_PAGE}&page={page}")
         except RuntimeError as exc:
             return findings, f"page {page}: {exc}"
-        batch = res.get("data")
+        res = res if isinstance(res, dict) else {}
+        batch, meta = res.get("data"), res.get("meta") or {}
         if isinstance(batch, dict):
             batch = batch.get("findings")
-        if not isinstance(batch, list):
+        if not isinstance(batch, list) or not isinstance(meta, dict):
             return findings, f"page {page}: no list of findings in the answer"
-        findings.extend(batch)
-        meta = res.get("meta") or {}
         pages = meta.get("totalPages") or meta.get("pages")
-        if not batch and page > 1 and pages:
+        if pages is not None and type(pages) is not int:
+            return findings, f"page {page}: the number of pages is {str(pages)[:40]!r}"
+        if batch and batch == last:
+            return findings, f"page {page} repeats the page before it"
+        findings.extend(batch)
+        if not batch and pages and pages > 1:
             return findings, f"page {page} of {pages} is empty"
         # With no page count, a full page may have another after it.
         if page >= (pages or 1) and (pages or len(batch) < CH_PAGE):
             return findings, None
-        page += 1
+        page, last = page + 1, batch
 
 
 def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:

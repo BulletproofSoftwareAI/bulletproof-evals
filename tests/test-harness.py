@@ -137,20 +137,22 @@ def breakdown_case():
                       "cache_creation_input_tokens": 5}}}
 
     def tool(name, **given):
-        return {"type": "tool_use", "name": name, "input": given}
+        return {"type": "tool_use", "name": name, "id": given.pop("id", ""), "input": given}
     with tempfile.TemporaryDirectory() as tmp:
         subs = Path(tmp) / "-work/s1/subagents"
         subs.mkdir(parents=True)
         (Path(tmp) / "-work/s1.jsonl").write_text("\n".join(json.dumps(e) for e in [
             reply("a", "2026-01-01T00:00:00Z", 1),
-            reply("b", "2026-01-01T00:01:00Z", 2, [tool("Bash", command="conductor-state.json s['current_phase']={\"number\":1}")]),
-            reply("c", "2026-01-01T00:02:00Z", 4, [tool("Agent", description="Phase 3 builder")]),
+            reply("b", "2026-01-01T00:01:00Z", 2, [tool("Bash", command="s['current_phase']={\"number\":1}; json.dump(s, open('conductor-state.json', 'w'))"),
+                                                   tool("Agent", id="ty", description="Critic")]),
+            reply("c", "2026-01-01T00:02:00Z", 4, [tool("Agent", id="tx", description="Phase 3 builder")]),
             reply("c", "2026-01-01T00:02:01Z", 4, [tool("Bash", command="grep current_phase x")]),
             reply("d", "2026-01-01T00:04:00Z", 8)]) + "\n")
-        for name, desc, mid, at in (("agent-x", "Phase 3 builder", "x", "2026-01-01T00:01:30Z"),
-                                    ("agent-y", "Critic", "y", "2026-01-01T00:01:31Z")):
+        for name, desc, mid, at in (("agent-x", "Phase 3 builder", "x", "2026-01-01T00:02:30Z"),
+                                    ("agent-y", "Phase 9 says itself", "y", "2026-01-01T00:02:31Z")):
             (subs / f"{name}.jsonl").write_text(json.dumps(reply(mid, at, 16)) + "\n")
-            (subs / f"{name}.meta.json").write_text(json.dumps({"agentType": "t", "description": desc}))
+            (subs / f"{name}.meta.json").write_text(json.dumps({
+                "agentType": "t", "description": desc, "toolUseId": "t" + mid}))
         got = tokens.count(Path(tmp))
         with tempfile.TemporaryDirectory() as two:  # another session starts mid-phase
             shutil.copytree(Path(tmp) / "-work", Path(two) / "-work")
@@ -171,6 +173,18 @@ def breakdown_case():
             (top / "subagents/agent-f.jsonl").write_text("\n".join(json.dumps(e) for e in [
                 first, reply("f1", "2026-01-01T00:02:00Z", 4)]) + "\n")
             mixed = tokens.count(Path(odd))
+        with tempfile.TemporaryDirectory() as odd:  # two projects, one session name; a failed write
+            for project, number, error in (("p", 5, False), ("q", 6, True)):
+                (Path(odd) / project).mkdir()
+                (Path(odd) / project / "s.jsonl").write_text("\n".join(json.dumps(e) for e in [
+                    reply(project + "1", "2026-01-01T00:00:00Z", 1, [tool("Write", id=project, file_path=state,
+                          content=json.dumps({"current_phase": {"number": number}}))]),
+                    {"type": "user", "timestamp": "2026-01-01T00:00:01Z", "message": {"content": [
+                        {"type": "tool_result", "tool_use_id": project, "is_error": error}]}}]) + "\n")
+            apart = {p["phase"]: p["output"] for p in tokens.count(Path(odd))["by_phase"]}
+        at = tokens._instant("2026-01-01T00:00:00Z")
+        moved = tokens._timeline([(at, ("state", "", None, "3")), (at, ("dispatch", "", None, "2")),
+                                  (at, ("edit", "", "3", "4"))])
         lost = {k: v for k, v in got.items() if k != "by_agent"}
         again = tokens.with_breakdown(lost, Path(tmp))
         try:
@@ -188,6 +202,9 @@ def breakdown_case():
     check("breakdown: an edit is read in time order, and a copied reply stays the main session's",
           {p["phase"]: p["output"] for p in mixed["by_phase"]} == {"2": 1, "3": 2 + 4}
           and {a["agent"]: a["replies"] for a in mixed["by_agent"]} == {"s1": 2, "agent-f": 1}, json.dumps(mixed["by_phase"]))
+    check("breakdown: projects are kept apart, and a failed write sets no phase",
+          apart == {"unmarked": 1, "5": 1}, json.dumps(apart))
+    check("breakdown: a dispatch does not hide the state file's next change", [n for _at, n in moved] == ["3", "2", "4"])
     check("breakdown: a saved breakdown with a malformed row is reported, not a crash",
           len(tokens.breakdown_problems({**got, "by_agent": [{}]})) == 1)
     for part, key, value in (("by_phase", "phase", "two"), ("by_agent", "models", 17), ("by_phase", "replies", 100)):
@@ -213,19 +230,22 @@ def marker_case():
     def phase(name, **given):
         at = tokens._instant("2026-01-01T00:00:00Z")
         events = tokens._events({"message": {"content": [{"type": "tool_use", "name": name, "input": given}]}})
-        return [n for _at, n in tokens._timeline([(at, ("state", "2")), *((at, e) for e in events)])[1:]]
+        return [n for _at, n in tokens._timeline([(at, ("state", "", None, "2")), *((at, e) for e in events)])[1:]]
     state = "/work/conductor-state.json"
-    deep = json.loads("[" * 80_000 + "]" * 80_000)
+    deep = []
+    for _ in range(80_000):
+        deep = [deep]
+    save = f"; json.dump(s, open('{state}', 'w'))"
     forms = [("Write", {"file_path": state, "content": '{"current_phase": {\n "name": "x", "number": "2.5"}}'}, ["2.5"]),
-             ("Bash", {"command": f"{state}; s['current_phase']={{\"number\":1}}; s['current_phase']['number'] = 3"}, ["3"]),
-             ("Bash", {"command": f"jq '.current_phase.number = 4' {state}"}, ["4"]),
+             ("Bash", {"command": f"s['current_phase']={{\"number\":1}}; s['current_phase']['number'] = 3{save}"}, ["3"]),
+             ("Bash", {"command": f"jq '.current_phase.number = 4' {state} > t && mv t {state}"}, ["4"]),
              ("Edit", {"file_path": state, "old_string": '"number": 2,', "new_string": '"number": 3,\n "name"'}, ["3"]),
              ("Edit", {"file_path": state, "old_string": '"number": 6,', "new_string": '"number": 7,'}, []),
              ("Edit", {"file_path": state, "old_string": '"current_step": {"number": 2',
                        "new_string": '"current_step": {"number": 7'}, []),
              ("Edit", {"file_path": "/work/app.py", "old_string": '"number": 2', "new_string": '"number": 3'}, []),
-             ("Bash", {"command": f"{state}; s['current_phase']={{'number': \u0663}}"}, []),
-             ("Bash", {"command": f"{state}; if s['current_phase']['number'] == 3: pass"}, []),
+             ("Bash", {"command": f"s['current_phase']={{'number': \u0663}}{save}"}, []),
+             ("Bash", {"command": f"if s['current_phase']['number'] == 3: pass{save}"}, []),
              ("Write", {"file_path": "/work/README.md", "content": '{"current_phase":{"number":4}}'}, []),
              ("Agent", {"description": "Phase 2.345"}, []),
              ("Agent", {"description": "Phase 03"}, ["3"]),
@@ -234,7 +254,8 @@ def marker_case():
              ("Write", {"file_path": deep, "content": deep}, []),
              ("Write", {"file_path": state + ".bak", "content": '{"current_phase":{"number":4}}'}, []),
              ("Write", {"file_path": state, "content": '{"current_phase":{"number":-1}}'}, []),
-             ("Bash", {"command": "cat x-conductor-state.json; s['current_phase']['number'] = 3"}, []),
+             ("Bash", {"command": "s['current_phase']['number'] = 3; json.dump(s, open('x-conductor-state.json', 'w'))"}, []),
+             ("Bash", {"command": f"grep current_phase {state} 2>/dev/null # current_phase.number = 7"}, []),
              ("Agent", {"description": "Phase 3.5 critic"}, ["3.5"]),
              ("Agent", {"description": "Phase " + "1" * 5000}, [])]
     wrong = [(n, g, phase(n, **g)) for n, g, want in forms if phase(n, **g) != want]
@@ -300,7 +321,8 @@ def with_totals(data: dict) -> dict:
     skipped = {r["scanner"] for r in scan["scannerResults"] if r.get("status") == "skipped"}
     if isinstance(data["skipped_scanners"], list):
         skipped |= {s["scanner"] for s in data["skipped_scanners"] if isinstance(s, dict)}
-    scan.setdefault("findingsCount", {"high": len(found), "low": 0})
+    scan.setdefault("findingsCount", {s: sum(isinstance(f, dict) and f.get("severity") == s for f in found)
+                                      for s in scoring.SEVERITIES})
     scan.setdefault("dispositionsSummary", {"skippedScannerCount": len(skipped), "totalDismissed": 0})
     return data
 
@@ -446,7 +468,24 @@ def ch_case():
     bare = raw_counts(scan={**scan(clean), "findingsCount": None, "dispositionsSummary": None})
     check("ch: output that cannot show it is whole counts, but is not called complete",
           short["ran"] and not short["complete"] and bare["ran"] and not bare["complete"])
-    fewer = [raw_counts(scan={**scan(clean), "findingsCount": {"high": 1}}),
+    none = dict.fromkeys(scoring.SEVERITIES, 0)
+    for odd_counts in ({**none, "high": "1"}, {**none, "high": None}, {"high": 0}):
+        check(f"ch: platform counts {odd_counts} do not show a scan is complete",
+              not raw_counts(scan={**scan(clean), "findingsCount": odd_counts})["complete"])
+    crashed = raw_counts(scan={**scan({"scanner": "bandit", "status": "error", "findingsCount": 2}),
+                               "findingsCount": {**none, "high": 2}})
+    check("ch: findings an errored scanner claims do not void the others",
+          crashed["ran"] and crashed["errored_scanners"] == ["bandit"])
+    half = raw_counts(skipped_scanners=[None, {"scanner": "bandit", "skipReason": "vacuous_success"}])
+    check("ch: one unreadable skip entry does not hide an error in another", not half["ran"]
+          and half["errored_scanners"] == ["bandit"] and half["scanners"]["bandit"]["high"] is None)
+    shown = raw_counts(skipped_scanners=[{"scanner": "spectral", "skipReason": "no_api_spec"}])
+    check("ch: an added scanner named only in the skip list is shown", shown["complete"]
+          and shown["scanners"]["spectral"]["status"] == "skipped")
+    fewer = [raw_counts(scan={**scan(clean), "findingsCount": {**none, "high": 1}}),
+             raw_counts(findings=[{"scanner": "bandit", "severity": "low"}],
+                        scan={**scan(clean), "findingsCount": {**none, "high": 1}}),
+             raw_counts(findings=[{}]), raw_counts(findings=[{"scanner": "bandit"}]),
              raw_counts(scan={**scan(clean), "dispositionsSummary": {"skippedScannerCount": 0, "totalDismissed": 1}}),
              raw_counts(scan=scan({**clean, "findingsCount": 1}))]
     check("ch: fewer findings than the platform counted give no counts, never zero",
@@ -475,7 +514,12 @@ def collect_case():
     check("collector: every page is read", pages({"data": [1], **two}, {"data": [2], **two}) == ([1, 2], None))
     check("collector: a page with no list, or an empty page before the last, is reported",
           pages({"data": None})[1] and pages({"data": [1], **two}, {"data": None})[1]
-          and pages({"data": [1], **two}, {"data": [], **two})[1])
+          and pages({"data": [1], **two}, {"data": [], **two})[1] and pages({"data": [], **two})[1])
+    check("collector: an answer of the wrong shape, or a page sent twice, is reported",
+          pages({"data": [], "meta": {"totalPages": "2"}})[1] and pages({"data": [], "meta": [1]})[1]
+          and pages([])[1] and pages(*[{"data": [1] * scanners.CH_PAGE}] * 2)[1])
+    check("collector: a scan with no findings is not a loss", pages({"data": [], "meta": {"totalPages": 0}})
+          == pages({"data": [], "meta": {"totalPages": 1}}) == ([], None))
     check("collector: a full page with no page count is followed by the next",
           len(pages({"data": [1] * scanners.CH_PAGE}, {"data": [2]})[0]) == scanners.CH_PAGE + 1)
     real = scanners.urllib.request.urlopen, scanners.CH_USER
@@ -551,9 +595,7 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     for r in raw["scan"]["scannerResults"]:
         if r["scanner"] == "bandit":
             r.update(status="error", error="Traceback")
-            r.pop("findingsCount", None)
     raw["findings"] = [f for f in raw["findings"] if f["scanner"] != "bandit"]
-    raw["scan"]["findingsCount"] = {"high": len(raw["findings"])}
     raw_path.write_text(json.dumps(raw))
     usage = {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3,
              "cache_creation_input_tokens": 4}
@@ -625,8 +667,21 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     check("rescore: null tokens beside a measured build are a difference", res.returncode == 1
           and "the run was measured" in res.stdout, f"exit {res.returncode}")
     del rec["tokens"]["by_agent"], rec["tokens"]["by_phase"]
-    check("rescore: null tokens without the breakdown keys are reported",
-          len(rescore.token_problems(rec, run_dir / "nowhere")[0]) == 2)
+    check("rescore: null tokens without the breakdown keys are reported", len(rescore.format_problems(rec)) >= 1)
+    broken = runs / "prd-a/plain/run-2/record.json"
+    broken.parent.mkdir()
+    broken.write_text(json.dumps({**rec, "tokens": None}))
+    res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
+                         capture_output=True, text=True)
+    check("rescore: a record that cannot be read is reported and the rest are checked",
+          res.returncode == 1 and "2 record(s), 2 with a difference" in res.stdout and not res.stderr, res.stderr[-200:])
+    shutil.rmtree(broken.parent)
+    lone = dict(swapped, scores=json.loads(json.dumps(swapped["scores"])))
+    for name, s in lone["scores"]["code_hardener"]["scanners"].items():
+        s.update(status="errored", reason="x", **dict.fromkeys(scoring.SEVERITIES))
+    lone["scores"]["code_hardener"]["errored_scanners"] = sorted(lone["scores"]["code_hardener"]["scanners"])
+    check("rescore: a score with no requested scanner that succeeded is reported",
+          "no requested scanner succeeded" in str(rescore.format_problems(lone)))
     check("rescore: a missing count is a difference from null",
           rescore.diff({"high": None}, {}) != [] and rescore.diff({"high": None}, {"high": None}) == [])
     err = run_dir / "scans/hidden-tests.attempt-1.host-check-after.txt"
@@ -653,6 +708,36 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     check("rescore --write: refused when saved output was cut short", res.returncode == 1
           and "another score" in res.stdout and rec["schema_version"] == "1.0", f"exit {res.returncode}")
     zap.write_bytes(kept)
+    healed = json.loads(json.dumps(whole))
+    for r in healed["scan"]["scannerResults"]:
+        if r["scanner"] == "bandit":
+            r.update(status="success", error=None, findingsCount=0)
+    healed["scan"]["findingsCount"] = dict.fromkeys(scoring.SEVERITIES, 0)
+    raw_path.write_text(json.dumps(healed))
+    res, rec = run(10, "--write")
+    check("rescore --write: a scan that did not run is not promoted by a clean one put in its place",
+          res.returncode == 1 and "no scanner errored" in res.stdout and rec["schema_version"] == "1.0",
+          f"exit {res.returncode}")
+    raw_path.write_text(json.dumps(whole))
+    saved = run_dir / "scans/tokens.json"
+    saved.write_text(json.dumps({**old, "total": 11}))
+    res, rec = run(10, "--write")
+    check("rescore --write: refused when the count saved at scoring disagrees", res.returncode == 1
+          and "differs from scans/tokens.json" in res.stdout and rec["schema_version"] == "1.0", f"exit {res.returncode}")
+    saved.unlink()
+    logs = run_dir / "transcripts"
+    logs.rename(run_dir / "away")
+    rec = json.loads(rec_path.read_text())
+    (run_dir / "build.json").rename(run_dir / "away.json")
+    rec["tokens"].update(by_agent=[], by_phase=[])
+    try:
+        rescore.rewrite(rec, rec["scores"] | {"code_hardener": scoring.ch_counts(raw_path)}, run_dir)
+        refused = False
+    except RuntimeError as exc:
+        refused = "needs a saved count" in str(exc)
+    check("rescore --write: a 1.0 record cannot vouch for its own breakdown", refused)
+    (run_dir / "away").rename(logs)
+    (run_dir / "away.json").rename(run_dir / "build.json")
     run(10, "--write")
     res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs)],
                          capture_output=True, text=True)

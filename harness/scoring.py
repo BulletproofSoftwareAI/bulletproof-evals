@@ -153,17 +153,17 @@ CH_VACUOUS = "vacuous_success"
 CH_NO_REASON = "no reason given"
 
 
-def ch_skips(data: dict) -> dict | None:
-    """Every skip reason given per scanner, or None if the skip list cannot be read."""
+def ch_skips(data: dict) -> tuple[dict[str, set], bool]:
+    """Every skip reason given per scanner, and whether the whole list could be read: one bad
+    entry must not hide what the others say."""
     skipped = data.get("skipped_scanners")
-    if not isinstance(skipped, list) or not all(
-            isinstance(s, dict) and isinstance(s.get("scanner"), str)
-            and isinstance(s.get("skipReason"), (str, type(None))) for s in skipped):
-        return None
+    rows = skipped if isinstance(skipped, list) else []
+    good = [s for s in rows if isinstance(s, dict) and isinstance(s.get("scanner"), str)
+            and isinstance(s.get("skipReason"), (str, type(None)))]
     out: dict[str, set] = {}
-    for s in skipped:
+    for s in good:
         out.setdefault(s["scanner"], set()).add(s.get("skipReason"))
-    return out
+    return out, isinstance(skipped, list) and len(good) == len(rows)
 
 
 def _object(value) -> dict:
@@ -180,7 +180,7 @@ def ch_results(data: dict) -> list[dict]:
 
 def ch_reasons(data: dict) -> dict[str, set]:
     """Every skip reason per scanner, from the skip list and the scanner's own result."""
-    listed = ch_skips(data) or {}
+    listed = ch_skips(data)[0]
     out = {name: {r or CH_NO_REASON for r in given} for name, given in listed.items()}
     for r in ch_results(data):
         if r.get("skipReason"):
@@ -190,35 +190,48 @@ def ch_reasons(data: dict) -> dict[str, set]:
     return out
 
 
+def _number(value) -> bool:
+    return type(value) is int and value >= 0
+
+
 def ch_findings(data: dict) -> list | None:
     """The findings, or None if they cannot be read or are not all there: the collector lost
-    some, or they are fewer than the platform's own counts (its severity counts leave out
-    dismissed findings, which `totalDismissed` gives)."""
+    some, or they are fewer than the platform's own counts. Those counts leave out dismissed
+    findings (`totalDismissed` gives them). What a scanner that errored claims to have found
+    and did not deliver is not missing here: its counts are null anyway."""
     found = data.get("findings")
     if data.get("findings_error") or not isinstance(found, list) or not all(
-            isinstance(f, dict) and isinstance(f.get("severity"), (str, type(None)))
-            and isinstance(f.get("scanner"), (str, type(None))) for f in found):
+            isinstance(f, dict) and all(isinstance(f.get(k), str) and f[k] for k in ("severity", "scanner"))
+            for f in found):
         return None
-    scan = _object(data.get("scan"))
-    counted = [n for n in _object(scan.get("findingsCount")).values() if type(n) is int]
-    dismissed = _object(scan.get("dispositionsSummary")).get("totalDismissed")
-    if len(found) < sum(counted) + (dismissed if type(dismissed) is int else 0):
-        return None
+    scan, undelivered = _object(data.get("scan")), 0
     for r in ch_results(data):
         claimed = r.get("findingsCount")
-        if type(claimed) is int and claimed > sum(f.get("scanner") == r["scanner"] for f in found):
+        short = claimed - sum(f["scanner"] == r["scanner"] for f in found) if _number(claimed) else 0
+        if short > 0 and r.get("status") == "success":
             return None
+        undelivered += max(0, short)
+    claimed = {s: n for s, n in _object(scan.get("findingsCount")).items() if _number(n)}
+    saved = {s: sum(f["severity"].lower() == s for f in found) for s in claimed}
+    dismissed = _object(scan.get("dispositionsSummary")).get("totalDismissed")
+    total = sum(claimed.values()) + (dismissed if _number(dismissed) else 0)
+    if len(found) + undelivered < total \
+            or sum(max(0, n - saved[s]) for s, n in claimed.items()) > undelivered:
+        return None
     return found
 
 
 def ch_shown_whole(data: dict) -> bool:
     """Whether the saved output can show that nothing is missing from it: the platform's
-    totals are there to check the findings against, and every scanner it counts as skipped
-    is in the results or the skip list."""
+    totals are there, as numbers, to check the findings against, and every scanner it counts
+    as skipped is in the results or the skip list."""
     scan = _object(data.get("scan"))
-    skipped = _object(scan.get("dispositionsSummary")).get("skippedScannerCount")
-    known = set(ch_skips(data) or {}) | {r["scanner"] for r in ch_results(data) if r.get("status") == "skipped"}
-    return bool(_object(scan.get("findingsCount"))) and type(skipped) is int and len(known) >= skipped
+    counts, summary = _object(scan.get("findingsCount")), _object(scan.get("dispositionsSummary"))
+    listed, readable = ch_skips(data)
+    known = set(listed) | {r["scanner"] for r in ch_results(data) if r.get("status") == "skipped"}
+    return (readable and all(_number(counts.get(s)) for s in SEVERITIES)
+            and all(_number(summary.get(k)) for k in ("totalDismissed", "skippedScannerCount"))
+            and len(known) >= summary["skippedScannerCount"])
 
 
 def ch_scanners(data: dict) -> dict:
@@ -244,7 +257,7 @@ def ch_scanners(data: dict) -> dict:
     added = {n for n, r in results.items()
              if r.get("status") != "skipped"
              or not CH_NOT_ASKED & reasons.get(n, set())}
-    added |= {n for n, given in reasons.items() if given - CH_HARMLESS_SKIPS}
+    added |= {n for n, given in reasons.items() if not given <= CH_NOT_ASKED}
     added = (added | set(counts)) - set(requested)
     out = {}
     for name in [*requested, *sorted(added)]:
@@ -282,7 +295,7 @@ def ch_ran(data: dict, scanners: dict) -> bool:
     cannot stand in for the configured set)."""
     if _object(data.get("scan")).get("status") != "completed" \
             or not data.get("requested_scanners") \
-            or ch_skips(data) is None or ch_findings(data) is None:
+            or not ch_skips(data)[1] or ch_findings(data) is None:
         return False
     reasons = ch_reasons(data)
     asked = {n: s for n, s in scanners.items() if s["requested"]}
