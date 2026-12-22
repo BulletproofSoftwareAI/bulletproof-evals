@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""What is saved of a scan and of a session, and the token count over it, on invented data.
+
+Usage: python3 tests/test-collect.py
+Exit 0 only if every check passes.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "harness"))
+import runfiles  # noqa: E402
+import scanners  # noqa: E402
+import tokens  # noqa: E402
+
+failures = []
+SKIPS = [{"scanner": "one", "skipReason": "no_matching_files"}, {"scanner": "extra", "skipReason": "timeout"}, {}, None]
+
+
+def check(label, ok, detail=""):
+    print(f"{'PASS' if ok else 'FAIL'} {label}{f': {detail}' if detail and not ok else ''}")
+    if not ok:
+        failures.append(label)
+
+
+def scans():
+    def run(out, broken=None, skips=SKIPS):
+        def api(method, path, body=None, timeout=60):
+            if broken and broken in path:
+                raise RuntimeError(f"{path} -> 500")
+            if path.endswith("/dispositions"):
+                return {"data": {"skippedScanners": skips}}
+            if "/findings" in path:
+                return {"data": [{"id": path[-1]}], "meta": {"totalPages": 2}}
+            return {"data": {"id": "s1", "status": "completed"}}
+        kept = scanners._ch, scanners.stage_source, scanners.ch_version
+        scanners._ch, scanners.stage_source, scanners.ch_version = api, lambda *a: None, lambda: "v"
+        try:
+            scanners.ch_scan(Path("src"), "n", out)
+        except Exception as exc:  # noqa: BLE001 - reported as the failure of the check
+            return {"error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            scanners._ch, scanners.stage_source, scanners.ch_version = kept
+        return json.loads(out.read_text())
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "code-hardener.json"
+        got = run(out)
+        check("collect: the skip list is saved as it came", got.get("skipped_scanners") == SKIPS, str(got)[:200])
+        check("collect: every page of findings", [f["id"] for f in got.get("findings", [])] == ["1", "2"], str(got)[:200])
+        for part in ("/dispositions", "/findings"):
+            before = sorted(p.name for p in Path(tmp).iterdir())
+            got = run(out, broken=part)
+            check(f"collect: an answer {part} refuses is saved as its error, the rest is kept",
+                  "500" in json.dumps(got) and (got.get("scan") or {}).get("status") == "completed", str(got)[:200])
+            check(f"collect: the answer before it is kept ({part})", len(list(Path(tmp).iterdir())) == len(before) + 1, str(before))
+
+
+def entry(mid, output, **more):
+    return json.dumps({"type": "assistant", "message": {"id": mid, "model": "m", "usage": {"input_tokens": 1, "output_tokens": output}}, **more}) + "\n"
+
+
+def token_count():
+    with tempfile.TemporaryDirectory() as tmp:
+        sub = Path(tmp) / "s1/subagents"
+        sub.mkdir(parents=True)
+        (Path(tmp) / "s1.jsonl").write_text(entry("a", 5) + entry("a", 7))
+        for n, meta in (("1", {"agentType": "team:critic", "description": "private words"}), ("2", {"agentType": "team:critic"}),
+                        ("3", None), ("4", {"agentType": "private words, not a name"})):
+            (sub / f"agent-{n}.jsonl").write_text(entry(f"b{n}", 2))
+            if meta:
+                (sub / f"agent-{n}.meta.json").write_text(json.dumps(meta))
+        got = tokens.count(Path(tmp))
+        agents = got.get("by_agent", {})
+        check("tokens: per kind of agent", {k: (v["sessions"], v["output"]) for k, v in agents.items()}
+              == {"main": (1, 7), "team:critic": (2, 4), "unknown": (2, 4)}, str(agents))
+        check("tokens: the agents add up to the total", sum(v["total"] for v in agents.values()) == got["total"], str(agents))
+        check("tokens: no free text of a session", "private" not in json.dumps(got))
+        (sub / "agent-1.jsonl").write_text(entry("b1", 2) + '{"cut')
+        try:
+            said = str(tokens.count(Path(tmp))["total"])
+        except runfiles.BadRun as exc:
+            said = str(exc)
+        check("tokens: a cut transcript is refused by name and line, not counted short", "agent-1.jsonl" in said and "line 2" in said, said)
+
+
+for case in (scans, token_count):
+    case()
+print(f"{len(failures)} failure(s)")
+sys.exit(1 if failures else 0)

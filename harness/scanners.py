@@ -110,28 +110,28 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
         if status.get("status") in ("completed", "failed", "cancelled"):
             break
         time.sleep(10)
-    findings, page = [], 1
-    while True:
-        res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit=500&page={page}")
-        batch = res.get("data") or []
-        if isinstance(batch, dict):
-            batch = batch.get("findings") or []
-        findings.extend(batch)
-        meta = res.get("meta") or {}
-        pages = meta.get("totalPages") or meta.get("pages") or 1
-        if page >= pages or not batch:
-            break
-        page += 1
+    # Saved as it came, whole: runfiles.py judges it. An answer that fails is saved as its error text.
+    findings, page, pages = [], 1, 1
     try:
-        skipped = [s for s in (_ch("GET", f"/scans/{scan_id}/dispositions").get("data") or {})
-                   .get("skippedScanners") or [] if s.get("scanner") in CH_SCANNERS]
-    except RuntimeError as exc:
+        while page <= pages:
+            res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit=500&page={page}")
+            batch = res.get("data") or []
+            findings.extend(batch.get("findings") or [] if isinstance(batch, dict) else batch)
+            meta = res.get("meta") or {}
+            pages, page = meta.get("totalPages") or meta.get("pages") or 1, page + 1
+    except (OSError, RuntimeError, ValueError) as exc:
+        findings = f"findings unavailable: {exc}"
+    try:
+        skipped = (_ch("GET", f"/scans/{scan_id}/dispositions").get("data") or {}).get("skippedScanners")
+    except (OSError, RuntimeError, ValueError) as exc:
         skipped = f"dispositions unavailable: {exc}"
     raw = {"tool_version": ch_version(), "project_id": project["id"], "scan_id": scan_id,
            "repository_url": url, "requested_scanners": CH_SCANNERS, "profile": CH_PROFILE,
            "scan": status, "skipped_scanners": skipped,
            "findings": findings}
     out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists():  # the answer before a repeat is kept
+        out.replace(out.with_name(f"{out.stem}.{len(list(out.parent.glob(out.stem + '*.json')))}.json"))
     out.write_text(json.dumps(raw, indent=1, sort_keys=True) + "\n")
     return raw
 

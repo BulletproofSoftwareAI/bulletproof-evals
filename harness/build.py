@@ -39,6 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tokens as token_counter  # noqa: E402
+from runfiles import BadRun  # noqa: E402
 from w310 import (BUILDER_ENV, BUILDER_LIMITS, DISALLOWED_TOOLS, EGRESS_NETWORK,  # noqa: E402
                   PRD_FILES, PROXY_CONF, PROXY_IMAGE, ROOT, docker, image_id, load_arm, remove_container, start_proxy, stop_proxy,
                   utcnow)
@@ -228,8 +229,13 @@ def main() -> int:
         seconds = int((parse(finished) - parse(started)).total_seconds())
         exit_code = int(docker("inspect", "--format", "{{.State.ExitCode}}", name).stdout.strip())
         docker("cp", f"{name}:/work", out / "workspace")
-        docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts")
-        keep = False
+        try:
+            docker("cp", f"{name}:/home/builder/.claude/projects", out / "transcripts")
+            copied = True
+        except Exception as exc:  # noqa: BLE001 - the build itself is safe; only its token count is not
+            print(f"copying the transcripts failed: {exc}", file=sys.stderr)
+            copied = False
+        keep = not copied
     finally:
         awake.terminate()
         if proxy:
@@ -248,14 +254,20 @@ def main() -> int:
 
     too_big = []
     scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"], too_big)
-    counted = token_counter.count(out / "transcripts")
     result = token_counter.stream_result(stream)
-    cross = model_usage_check(counted, result)
-    problems = []
-    if counted["replies"] == 0:
-        problems.append("no assistant replies in the transcripts: token count impossible")
-    ratio = cross["total_ratio"]
-    if ratio is None or not 0.9 <= ratio <= 1.1:
+    problems, counted, cross = [], None, None
+    try:  # a transcript that is missing or cut gives no count, never a smaller one
+        if not copied:
+            raise BadRun("the transcripts were not copied whole")
+        counted = token_counter.count(out / "transcripts")
+        if counted["replies"] == 0:
+            raise BadRun("no assistant replies in the transcripts")
+        cross = model_usage_check(counted, result)
+    except BadRun as exc:
+        counted = None
+        problems.append(f"no token count: {exc}")
+    ratio = cross and cross["total_ratio"]
+    if cross and (ratio is None or not 0.9 <= ratio <= 1.1):
         problems.append(f"transcript token total is {ratio} x the stream's modelUsage total "
                         "(outside 0.9-1.1): check before using the count")
     record = {
@@ -265,7 +277,7 @@ def main() -> int:
         "started_at": started, "finished_at": finished, "wall_clock_seconds": seconds,
         "claude_exit_code": exit_code, "stopped_by_harness": stopped_by_harness,
         "stream_result": result, "final_message": final_message(stream),
-        "tokens": counted, "token_cross_check": cross, "problems": problems,
+        "transcripts_copied": copied, "tokens": counted, "token_cross_check": cross, "problems": problems,
         "service_limit_events": limit_events(stream),
         "egress": egress,
         "login_occurrences_scrubbed": scrubbed, "scrub_skipped_large_files": too_big,
@@ -279,11 +291,11 @@ def main() -> int:
     (out / "build.json").write_text(text)
     print(json.dumps({k: record[k] for k in ("started_at", "finished_at", "wall_clock_seconds",
                                              "claude_exit_code", "stopped_by_harness")}))
-    print(json.dumps({k: counted[k] for k in ("input", "output", "cache_read", "cache_creation",
-                                              "total", "replies", "files")}))
+    print(json.dumps(counted and {k: counted[k] for k in ("input", "output", "cache_read", "cache_creation",
+                                                          "total", "replies", "files")}))
     for problem in problems:
         print(f"PROBLEM: {problem}", file=sys.stderr)
-    return 1 if counted["replies"] == 0 else 0
+    return 0 if counted else 1
 
 
 if __name__ == "__main__":
