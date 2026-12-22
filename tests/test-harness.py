@@ -113,12 +113,14 @@ def scanners_case():
 
 
 def unscored_case(hidden: Path):
+    cmap = json.loads((hidden / "criteria-map.json").read_text())["PRD-A"]
+    tests = sum(map(len, cmap.values()))
     with tempfile.TemporaryDirectory() as tmp:
         h = scoring.hidden_tests("A", Path(tmp), hidden)
         cov = scoring.coverage("A", Path(tmp), hidden, h["_attempt"], h["_result"])
     check("unscored: every test failed, 0 criteria met",
           (h["ran"], h["passed"], h["failed"], h["total"], cov["criteria_met"], cov["criteria_total"])
-          == (False, 0, 22, 22, 0, 19), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
+          == (False, 0, tests, tests, 0, len(cmap)), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
 
 
 def ch_case():

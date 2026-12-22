@@ -1,0 +1,5 @@
+# bulletproof-evals sealed hidden-test manifest
+# STATUS: UNSEALED
+# This slot is empty. No hidden acceptance tests have been sealed yet.
+# The sceptic seals them with: scripts/seal.sh <hidden-tests-dir>
+# and commits this file before any benchmark run. See sealed/README.md.
