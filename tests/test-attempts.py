@@ -253,8 +253,8 @@ def app_during_a_scan():
             with score.watched("name") as gaps:
                 while len(asked) < 4:
                     time.sleep(0.01)
-        ended = len(asked)
-        time.sleep(0.05)
+            ended = len(asked)
+            time.sleep(0.05)
         check(f"app: {'a silence' if silent else 'no silence'} during a scan is seen", bool(gaps) is silent and set(asked) == {10}, f"{gaps} {asked[:5]}")
         check(f"app: the questions end with the scan ({silent})", len(asked) == ended, f"{ended} {len(asked)}")
     with tempfile.TemporaryDirectory() as tmp:
