@@ -56,11 +56,12 @@ _N = r"([0-9]{1,3}(?:\.[0-9]{1,2})?)(?!\.?[0-9])"
 MAX_COUNT = 10**12  # no reply has this many tokens: a larger number is not a count
 # {"current_phase": {..."number": N, or current_phase.number = N, ['current_phase']['number'] = N
 STATE_PHASE = re.compile(
-    r"""current_phase\W{0,8}[:=]\s*\{[^{}]{0,300}?\bnumber\W{1,6}""" + _N
-    + r"""|current_phase\W{1,8}number\W{0,4}(?<![=!<>])=(?!=)\s*\W?""" + _N)
+    r"""current_phase\W{0,8}[:=]\s*\{[^{}]{0,300}?\bnumber\W{1,6}(?<!-)""" + _N
+    + r"""|current_phase\W{1,8}number\W{0,4}(?<![=!<>])=(?!=)\s*\W?(?<!-)""" + _N)
 # An Edit of the state file that starts at the number itself, naming no key it belongs to.
 STATE_EDIT = re.compile(r"""\s*["']number["']\s*:\s*["']?""" + _N)
 STATE_FILE = "conductor-state.json"
+STATE_IN_COMMAND = re.compile(r"(?<![\w.-])conductor-state\.json(?![\w.-])")
 NAMED_PHASE = re.compile(r"\bphase\s*" + _N, re.I)
 
 
@@ -85,31 +86,51 @@ def _amount(value) -> int:
     return value if type(value) is int and 0 <= value <= MAX_COUNT else 0
 
 
-def _markers(entry: dict, phase: str = UNMARKED) -> list[str]:
-    """Phase numbers a main-session reply sets: state writes and subagent dispatches. An
-    Edit of a bare `"number": N` could belong to another key (current_step), so it counts
-    only if it replaces the phase now in force."""
+def _text(value) -> str:
+    """Text from a transcript; anything else is no text (str() of a deep list can crash)."""
+    return value if isinstance(value, str) else ""
+
+
+def _phase(number: str) -> str:
+    """One name per phase: 3, 03 and 3.0 are the same."""
+    return f"{float(number):g}"
+
+
+def _events(entry: dict) -> list[tuple]:
+    """What a main-session reply says about phases: ("dispatch", N) for a subagent dispatch
+    that names its phase, ("state", N) for a write to the state file, ("edit", old, new) for
+    an Edit of a bare `"number": N`, which could belong to another key (current_step)."""
     found = []
     content = (entry.get("message") or {}).get("content")
     for block in content if isinstance(content, list) else []:
         if not isinstance(block, dict) or block.get("type") != "tool_use":
             continue
-        given = block.get("input")
+        name, given = block.get("name"), block.get("input")
         if not isinstance(given, dict):
             continue
-        if block.get("name") in ("Agent", "Task"):
-            found += NAMED_PHASE.findall(str(given.get("description") or ""))[:1]
-        elif block.get("name") in ("Bash", "Write", "Edit"):
-            text = "\n".join(str(given.get(k) or "") for k in ("command", "content", "new_string"))
-            where = given.get("command") if block["name"] == "Bash" else given.get("file_path")
-            if STATE_FILE not in str(where or ""):  # an example in a README is not a phase change
-                continue
+        if name in ("Agent", "Task"):
+            found += [("dispatch", _phase(n)) for n in NAMED_PHASE.findall(_text(given.get("description")))[:1]]
+        elif name == "Bash" and STATE_IN_COMMAND.search(_text(given.get("command"))) \
+                or name in ("Write", "Edit") and Path(_text(given.get("file_path"))).name == STATE_FILE:
+            text = "\n".join(_text(given.get(k)) for k in ("command", "content", "new_string"))
             hits = [a or b for a, b in STATE_PHASE.findall(text)]
-            if not hits and block["name"] == "Edit":
-                old, new = (STATE_EDIT.match(str(given.get(k) or "")) for k in ("old_string", "new_string"))
-                hits = [new[1]] if old and new and old[1] == phase else []
-            found += hits[-1:]
+            if hits:
+                found.append(("state", _phase(hits[-1])))
+            elif name == "Edit":
+                old, new = (STATE_EDIT.match(_text(given.get(k))) for k in ("old_string", "new_string"))
+                if old and new:
+                    found.append(("edit", _phase(old[1]), _phase(new[1])))
     return found
+
+
+def _timeline(events: list[tuple]) -> list[tuple[datetime, str]]:
+    """When each phase came into force, from (time, event) pairs in any order. An edit counts
+    only if it replaces the phase in force at its time."""
+    out: list[tuple[datetime, str]] = []
+    for when, event in sorted(events, key=lambda e: e[0]):  # stable: one reply keeps its order
+        if event[0] != "edit" or (out and out[-1][1] == event[1]):
+            out.append((when, event[-1]))
+    return out
 
 
 def _label(value, default):
@@ -136,7 +157,7 @@ def _agent(path: Path, is_main: bool) -> dict:
     desc = desc if isinstance(desc, str) else None
     return {"agent": _label(path.stem, "unnamed"), "type": "subagent named main" if kind == "main" else kind,
             "description": _label(desc, None),
-            "named": NAMED_PHASE.findall(desc or "")[:1]}
+            "named": [_phase(n) for n in NAMED_PHASE.findall(desc or "")[:1]]}
 
 
 def _session(path: Path, root: Path) -> str:
@@ -152,6 +173,13 @@ def _phase_at(timeline: list[tuple[datetime, str]], when: datetime | None) -> st
     return timeline[at - 1][1] if at else UNMARKED
 
 
+def _lines(path: Path):
+    """A file's lines as bytes, one at a time, split at newlines only: a JSON string may hold
+    U+2028 and its like as they are."""
+    with open(path, "rb") as handle:
+        yield from handle
+
+
 def _stop(error: OSError):
     raise error
 
@@ -164,15 +192,15 @@ def count(transcripts: Path) -> dict:
                    for f in names if f.endswith(".jsonl")
                    and not os.path.islink(os.path.join(d, f)) and os.path.isfile(os.path.join(d, f)))
     subagents = {path for path in files if "subagents" in path.relative_to(transcripts).parts}
+    files.sort(key=lambda p: p in subagents)  # a reply copied into a subagent's file stays main's
     bad = 0
-    timelines: dict[str, list[tuple[datetime, str]]] = {}  # per main session
+    events: dict[str, list[tuple]] = {}  # per main session
     started: dict[Path, datetime] = {}
     for path in files:
-        timeline = timelines.setdefault(_session(path, transcripts), [])
-        # Split at newlines only: a JSON string may hold U+2028 and its like as they are.
+        said = events.setdefault(_session(path, transcripts), [])
         # A file that cannot be read stops the count: a total without it would look exact.
-        text = path.read_bytes().decode(errors="replace")
-        for line in text.split("\n"):
+        for raw in _lines(path):
+            line = raw.decode(errors="replace")
             if not line.strip():
                 continue
             entry = _load(line)
@@ -180,16 +208,13 @@ def count(transcripts: Path) -> dict:
                 bad += 1
                 continue
             when = _instant(entry.get("timestamp"))
-            if when:
-                started[path] = min(when, started.get(path, when))
             if entry.get("type") != "assistant":
                 continue
             message = entry.get("message")
             if not isinstance(message, dict):
                 continue
             if when and path not in subagents:
-                timeline += [(when, number) for number in
-                             _markers(entry, timeline[-1][1] if timeline else UNMARKED)]
+                said += [(when, event) for event in _events(entry)]
             usage = message.get("usage")
             if not isinstance(usage, dict):
                 continue
@@ -201,8 +226,12 @@ def count(transcripts: Path) -> dict:
             held = replies.get(key)
             if held is None or _amount(usage.get("output_tokens")) > _amount(held[0].get("output_tokens")):
                 replies[key] = (usage, model, path, when)
-    for timeline in timelines.values():
-        timeline.sort(key=lambda m: m[0])  # stable: markers of one reply keep their order
+    timelines = {session: _timeline(said) for session, said in events.items()}
+    dispatched = {(session, event[1]) for session, said in events.items()
+                  for _when, event in said if event[0] == "dispatch"}
+    for _usage, _model, path, when in replies.values():
+        if when:
+            started[path] = min(when, started.get(path, when))
     totals = {name: 0 for name in FIELDS}
     by_model: dict[str, dict[str, int]] = {}
     agents: dict[Path, dict] = {}
@@ -214,7 +243,8 @@ def count(transcripts: Path) -> dict:
             if path not in subagents:
                 who.update(phase=None, phase_source="time")
             else:
-                named = who["named"]
+                # A phase its own file names counts only if the main session dispatched one.
+                named = [n for n in who["named"] if (_session(path, transcripts), n) in dispatched]
                 who.update(phase=named[0] if named else _phase_at(timeline, started.get(path)),
                            phase_source="description" if named else "time")
             del who["named"]

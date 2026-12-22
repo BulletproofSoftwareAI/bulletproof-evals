@@ -7,11 +7,13 @@ scanner output (PLAN task 12). Called by scripts/rescore.sh.
 The seal is verified first; on any non-zero exit nothing is scored. Each record's
 `scores` block is then recomputed with harness/scoring.py, the same functions the
 scorer used, and compared field by field. The token breakdown must add up to the
-record's totals. Exit 0 only if every record reproduces.
+record's totals, and the record must match the schema. Exit 0 only if every record
+reproduces.
 
---write replaces a record that differs with the recomputed scores and, if it has no token
-breakdown, adds one from the run's transcripts (which must give the totals already
-recorded). It is for a changed scoring rule or record format; each change is printed.
+--write upgrades a 1.0 record: it adds the token breakdown, counted from the run's
+transcripts (which must give the totals already recorded), and scores a Code Hardener run
+with an errored scanner by the current rule. It changes no other score; each change is
+printed. On a 1.1 record it can only correct the token breakdown.
 """
 from __future__ import annotations
 
@@ -21,6 +23,11 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+
+try:
+    import jsonschema
+except ImportError:
+    sys.exit("jsonschema is not installed: pip install jsonschema")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scoring  # noqa: E402
@@ -38,6 +45,19 @@ def diff(a, b, path=""):
                 out += diff(a[key], b[key], f"{path}.{key}")
         return out
     return [] if type(a) is type(b) and a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
+
+
+def format_problems(record: dict) -> list[str]:
+    """Where a record does not match the schema, or its lists contradict each other."""
+    schema = json.loads((ROOT / "runs/schema/run-record.schema.json").read_text())
+    problems = [f"schema: {error.json_path}: {error.message[:200]}"
+                for error in jsonschema.Draft202012Validator(schema).iter_errors(record)]
+    if not problems:
+        ch = record["scores"]["code_hardener"]
+        errored = sorted(n for n, s in ch["scanners"].items() if s["status"] == "errored")
+        if ch["errored_scanners"] != errored:
+            problems.append(f"errored_scanners is {ch['errored_scanners']}, but the entries say {errored}")
+    return problems
 
 
 def token_problems(record: dict, run_dir: Path) -> tuple[list[str], str]:
@@ -78,12 +98,15 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     if lost:
         raise RuntimeError(f"a score the record has could not be recomputed: {', '.join(lost)}")
     # An upgrade adds fields and applies the Code Hardener rule for errored scanners. It never
-    # changes a count the record has: saved output that was cut short would do exactly that.
-    changed = [line for name, old in record["scores"].items()
-               if name != "code_hardener" or old.get("ran")
-               for line in diff(old, {k: again[name].get(k) for k in old
-                                      if k in again[name]}, f"{name}")
-               if not line.startswith("code_hardener.") or line.split(".")[1].split(":")[0] in scoring.SEVERITIES]
+    # changes a score the record has: saved output that was cut short would do exactly that.
+    changed = []
+    for name, old in record["scores"].items():
+        new = again[name]
+        if name == "code_hardener" and record["schema_version"] == "1.0":
+            if not old.get("ran"):
+                continue
+            old, new = ({k: s.get(k) for k in scoring.SEVERITIES} for s in (old, new))
+        changed += diff(old, new, name)
     if changed:
         raise RuntimeError("the saved output gives another score than the record's: " + "; ".join(changed))
     toks = record["tokens"]
@@ -96,7 +119,7 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     new = {**record, "schema_version": "1.1", "scores": again,
            "tokens": {**{k: v for k, v in toks.items() if k != "source"}, **parts,
                       "source": toks["source"]}}
-    problems = token_problems(new, run_dir)[0]
+    problems = format_problems(new) or token_problems(new, run_dir)[0]
     if problems:
         raise RuntimeError("; ".join(problems))
     if "sk-ant-" in json.dumps(new):
@@ -142,7 +165,7 @@ def main() -> int:
         problems = diff(record["scores"], again)
         if record["schema_version"] == "1.1":
             wrong, basis = token_problems(record, path.parent)
-            problems += wrong
+            problems += format_problems(record) + wrong
         else:
             problems.append(f"record format {record['schema_version']}, not 1.1 (--write upgrades 1.0)")
         if problems and a.write and record["schema_version"] not in ("1.0", "1.1"):

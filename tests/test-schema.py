@@ -45,6 +45,12 @@ def partial(errored_counts):
     return broken(mutate)
 
 
+def complete_into(record):
+    ch = record["scores"]["code_hardener"]
+    ch.update(complete=True, errored_scanners=[])
+    ch["scanners"]["bandit"].update(status="success", reason=None, critical=0, high=0, medium=0, low=0, info=0)
+
+
 def missing_into(record):
     ch = record["scores"]["code_hardener"]
     ch.update(complete=True, errored_scanners=[])
@@ -86,7 +92,23 @@ CASES = [
      broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(reason=None))),
      False),
     ("negative: complete with a scanner missing", broken(lambda r: (partial_into(r), missing_into(r))), False),
-    ("negative: a skipped scanner with no reason, or some counts",
+    ("negative: a skipped scanner with no reason",
+     broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(
+         status="skipped", reason=None), r["scores"]["code_hardener"].update(errored_scanners=["x"]))), False),
+    ("negative: complete with a scanner named as errored", broken(lambda r: (partial_into(r), complete_into(r),
+        r["scores"]["code_hardener"].update(errored_scanners=["x"]))), False),
+    ("negative: ran with no counts", broken(lambda r: (partial_into(r), complete_into(r),
+        r["scores"]["code_hardener"].update(high=None))), False),
+    ("negative: ran with no scanners", broken(lambda r: (partial_into(r), complete_into(r),
+        r["scores"]["code_hardener"].update(scanners={}))), False),
+    ("negative: complete but not run", broken(lambda r: (partial_into(r), complete_into(r),
+        r["scores"]["code_hardener"].update(ran=False, **NULLS))), False),
+    ("negative: a finished scanner with no counts", broken(lambda r: (partial_into(r), complete_into(r),
+        r["scores"]["code_hardener"]["scanners"]["bandit"].update(high=None))), False),
+    ("positive: the same record without the fault", broken(lambda r: (partial_into(r), complete_into(r))), True),
+    ("negative: a breakdown with no total", counted(total=None, input=None, output=None, cache_read=None,
+                                                    cache_creation=None), False),
+    ("negative: a skipped scanner with some counts",
      broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(
          status="skipped", reason="x", high=0))), False),
     ("negative: a token total with no breakdown", broken(lambda r: r["tokens"].update(total=10)), False),

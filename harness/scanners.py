@@ -43,6 +43,9 @@ CH_SKIP_ANY = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_
 CH_SKIP_TOP = {"data"}
 
 
+CH_PAGE = 500
+
+
 def _ch(method: str, path: str, body: dict | None = None, timeout: int = 60) -> dict:
     if not CH_USER:
         raise RuntimeError("set W310_CH_USER to the Code Hardener account the scans run as")
@@ -57,6 +60,8 @@ def _ch(method: str, path: str, body: dict | None = None, timeout: int = 60) -> 
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"Code Hardener {method} {path} -> {exc.code}: "
                            f"{exc.read().decode(errors='replace')[:800]}") from exc
+    except (OSError, ValueError) as exc:  # no answer in time, or one that is not JSON
+        raise RuntimeError(f"Code Hardener {method} {path} -> {type(exc).__name__}: {exc}") from exc
 
 
 def ch_version() -> str:
@@ -97,7 +102,7 @@ def ch_findings(scan_id: str) -> tuple[list, str | None]:
     findings, page = [], 1
     while True:
         try:
-            res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit=500&page={page}")
+            res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit={CH_PAGE}&page={page}")
         except RuntimeError as exc:
             return findings, f"page {page}: {exc}"
         batch = res.get("data")
@@ -107,11 +112,12 @@ def ch_findings(scan_id: str) -> tuple[list, str | None]:
             return findings, f"page {page}: no list of findings in the answer"
         findings.extend(batch)
         meta = res.get("meta") or {}
-        pages = meta.get("totalPages") or meta.get("pages") or 1
-        if page >= pages:
-            return findings, None
-        if not batch:
+        pages = meta.get("totalPages") or meta.get("pages")
+        if not batch and page > 1 and pages:
             return findings, f"page {page} of {pages} is empty"
+        # With no page count, a full page may have another after it.
+        if page >= (pages or 1) and (pages or len(batch) < CH_PAGE):
+            return findings, None
         page += 1
 
 
@@ -145,7 +151,7 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
         skipped = f"dispositions unavailable: {exc}"
     raw = {"tool_version": ch_version(), "project_id": project["id"], "scan_id": scan_id,
            "repository_url": url, "requested_scanners": CH_SCANNERS, "profile": CH_PROFILE,
-           "scan": status, "skipped_scanners": skipped, "skip_list": "all",
+           "scan": status, "skipped_scanners": skipped,
            "findings": findings, "findings_error": lost}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(raw, indent=1, sort_keys=True) + "\n")

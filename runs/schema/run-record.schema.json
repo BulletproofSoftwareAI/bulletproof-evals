@@ -231,6 +231,10 @@
           "else": { "properties": { "complete": { "const": false }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
         },
         {
+          "if": { "properties": { "ran": { "const": true } } },
+          "then": { "properties": { "scanners": { "minProperties": 1 } } }
+        },
+        {
           "if": { "properties": { "complete": { "const": true } } },
           "then": { "properties": { "errored_scanners": { "maxItems": 0 }, "scanners": { "additionalProperties": { "properties": { "status": { "not": { "const": "missing" } } } } } } }
         },

@@ -28,22 +28,31 @@ decision, 2026-12-21; the same rule for both arms). In the record,
 - `errored_scanners` names it and `complete` is `false`. The severity totals then leave
   it out, so they are a floor, not a full result: do not compare them with a complete
   scan without saying so.
-- `scanners` has one entry per scanner. An errored or missing scanner, or a skipped one
+- `scanners` has one entry per requested scanner and per scanner the platform added; the
+  many it lists only as never asked for are left out. An errored or missing scanner, or a skipped one
   that reported nothing, has `null` counts, never 0, and its reason. `coverage: "not_measured"` on a scanner that finished
   means it found nothing of its kind to check (trivy with no dependency manifest, say).
 - `requested: false` marks a scanner Code Hardener added by itself (spectral, when the
   build has an OpenAPI file). Its findings are in the totals, as they always were.
 
-`ran` stays `false`, with no totals, if the scan did not complete, a scanner errored and
-no requested one succeeded, the findings or the platform's skip list are unreadable or cut
-short, or a requested scanner
-is missing or was skipped for any reason but having no files of its kind.
+`ran` stays `false`, with no totals, if:
 
-`complete` is also `false` if a scanner the platform added was skipped for a reason that
-leaves part of the build unread (a truncated file inventory, an API spec it could not
-parse). A skip because the build has nothing of its kind, no target URL was given or the
-tool is not installed does not count against a build. A skip the platform calls
-`vacuous_success` (no evidence that the scanner ran) is an error.
+- the scan did not complete, or a scanner errored and no requested one succeeded;
+- a requested scanner is missing, or was skipped for any reason but having no files of its kind;
+- the platform's skip list cannot be read;
+- the findings cannot be read or are not all there: a page was lost, or there are fewer than
+  the platform's own counts.
+
+`complete` is also `false` if:
+
+- a scanner the platform added was skipped for a reason that leaves part of the build unread
+  (a truncated file inventory, an API spec it could not parse), for no reason, or for one
+  this harness does not know. A skip because the build has nothing of its kind, no target URL
+  was given or the tool is not installed does not count against a build;
+- the saved output cannot show that it is whole: the platform's totals are not in it, or it
+  counts more skipped scanners than are named.
+
+A skip the platform calls `vacuous_success` (no evidence that the scanner ran) is an error.
 
 Known case: bandit 1.9.4 exits with a traceback and no report when a string it quotes in
 a finding holds a lone surrogate (a `"\ud800"` escape in a test, for example), because it

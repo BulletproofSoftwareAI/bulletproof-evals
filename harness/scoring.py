@@ -166,13 +166,23 @@ def ch_skips(data: dict) -> dict | None:
     return out
 
 
+def _object(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def ch_results(data: dict) -> list[dict]:
+    """The platform's result rows. One that cannot be read is an error of an unnamed scanner."""
+    rows = _object(data.get("scan")).get("scannerResults")
+    return [r if isinstance(r, dict) and isinstance(r.get("scanner"), str) and r["scanner"] else
+            {"scanner": "unnamed scanner", "status": "error", "error": "a result row that cannot be read"}
+            for r in (rows if isinstance(rows, list) else [])]
+
+
 def ch_reasons(data: dict) -> dict[str, set]:
     """Every skip reason per scanner, from the skip list and the scanner's own result."""
     listed = ch_skips(data) or {}
     out = {name: {r or CH_NO_REASON for r in given} for name, given in listed.items()}
-    for r in (data.get("scan") or {}).get("scannerResults") or []:
-        if not isinstance(r, dict) or not isinstance(r.get("scanner"), str):
-            continue
+    for r in ch_results(data):
         if r.get("skipReason"):
             out.setdefault(r["scanner"], set()).add(str(r["skipReason"]))
         elif r.get("status") == "skipped" and r["scanner"] not in listed:
@@ -181,13 +191,34 @@ def ch_reasons(data: dict) -> dict[str, set]:
 
 
 def ch_findings(data: dict) -> list | None:
-    """The findings, or None if they are not all readable or the collector lost some."""
+    """The findings, or None if they cannot be read or are not all there: the collector lost
+    some, or they are fewer than the platform's own counts (its severity counts leave out
+    dismissed findings, which `totalDismissed` gives)."""
     found = data.get("findings")
     if data.get("findings_error") or not isinstance(found, list) or not all(
             isinstance(f, dict) and isinstance(f.get("severity"), (str, type(None)))
             and isinstance(f.get("scanner"), (str, type(None))) for f in found):
         return None
+    scan = _object(data.get("scan"))
+    counted = [n for n in _object(scan.get("findingsCount")).values() if type(n) is int]
+    dismissed = _object(scan.get("dispositionsSummary")).get("totalDismissed")
+    if len(found) < sum(counted) + (dismissed if type(dismissed) is int else 0):
+        return None
+    for r in ch_results(data):
+        claimed = r.get("findingsCount")
+        if type(claimed) is int and claimed > sum(f.get("scanner") == r["scanner"] for f in found):
+            return None
     return found
+
+
+def ch_shown_whole(data: dict) -> bool:
+    """Whether the saved output can show that nothing is missing from it: the platform's
+    totals are there to check the findings against, and every scanner it counts as skipped
+    is in the results or the skip list."""
+    scan = _object(data.get("scan"))
+    skipped = _object(scan.get("dispositionsSummary")).get("skippedScannerCount")
+    known = set(ch_skips(data) or {}) | {r["scanner"] for r in ch_results(data) if r.get("status") == "skipped"}
+    return bool(_object(scan.get("findingsCount"))) and type(skipped) is int and len(known) >= skipped
 
 
 def ch_scanners(data: dict) -> dict:
@@ -198,9 +229,7 @@ def ch_scanners(data: dict) -> dict:
     that finished measured anything ("not_measured": it found nothing of its kind to check)."""
     requested = data.get("requested_scanners") or []
     results: dict = {}
-    for r in (data.get("scan") or {}).get("scannerResults") or []:
-        if not isinstance(r, dict) or not isinstance(r.get("scanner"), str):
-            continue
+    for r in ch_results(data):
         held = results.get(r["scanner"])
         if held is None or held.get("status") in ("success", "skipped"):
             results[r["scanner"]] = r
@@ -232,13 +261,14 @@ def ch_scanners(data: dict) -> dict:
             status, reason = "skipped", ", ".join(sorted(reasons[name]))
         elif name not in requested:  # findings under a name the results list does not have
             status, reason = "success", None
-        if status in ("success", "skipped") and CH_VACUOUS in reasons.get(name, ()):
+        if status != "errored" and CH_VACUOUS in reasons.get(name, ()):
             status, reason = "errored", str((result or {}).get("error") or CH_VACUOUS)[:300]
         if found is None and status in ("success", "skipped"):
             status, reason = "missing", "the scan's findings could not be read"
         ran = (status == "success" or (status == "skipped" and name in counts))
+        coverage = (result or {}).get("coverageState")
         out[name] = {"requested": name in requested, "status": status, "reason": reason,
-                     "coverage": (result or {}).get("coverageState"),
+                     "coverage": coverage if isinstance(coverage, str) else None,
                      **{s: (counts.get(name, {}).get(s, 0) if ran else None) for s in SEVERITIES}}
     return out
 
@@ -250,7 +280,7 @@ def ch_ran(data: dict, scanners: dict) -> bool:
     any reason but having no files of its kind, if the findings or the skip list are
     unreadable, or if a scanner errored and none of the requested ones succeeded (a scanner the platform added
     cannot stand in for the configured set)."""
-    if (data.get("scan") or {}).get("status") != "completed" \
+    if _object(data.get("scan")).get("status") != "completed" \
             or not data.get("requested_scanners") \
             or ch_skips(data) is None or ch_findings(data) is None:
         return False
@@ -269,13 +299,12 @@ def ch_counts(raw: Path) -> dict:
     """Code Hardener findings by severity, every finding status included: the sum over the
     scanners that ran. `errored_scanners` names those that crashed, and `complete` is true
     only if the scan counts, none did and nothing was left unread, so a partial total never
-    looks like a full one. A scan saved without the platform's whole skip list
-    (`skip_list` is not "all") cannot show that nothing was left unread."""
+    looks like a full one."""
     data = json.loads(raw.read_text())
     scanners = ch_scanners(data)
     ran = ch_ran(data, scanners)
     errored = sorted(n for n, s in scanners.items() if s["status"] == "errored")
-    unread = data.get("skip_list") != "all" or any(
+    unread = not ch_shown_whole(data) or any(
         given - CH_HARMLESS_SKIPS for given in ch_reasons(data).values())
     out = _empty(ran, data.get("tool_version"), f"scans/{raw.name}")
     if ran:
