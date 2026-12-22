@@ -206,6 +206,8 @@ into every record.
 For each acceptance criterion, look up its tests in the sealed criteria
 map. A criterion is met only if every one of its tests passed. Coverage is
 criteria met over criteria total. No model is asked to judge anything.
+It is given twice, for the function criteria and for the security and
+privacy criteria, for both arms alike. The two are never added up.
 
 Done when: on a fixture with a known pass/fail pattern, the computed
 coverage matches the expected count exactly.

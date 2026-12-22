@@ -226,6 +226,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
                                    "total": None, "raw_output_path": None},
                   **scoring.scanner_scores(scans),
                   "requirement_coverage": {"criteria_total": None, "criteria_met": None,
+                                           "security_total": None, "security_met": None,
                                            "map_path": None}}
     toks = build["tokens"]
     result = build.get("stream_result") or {}

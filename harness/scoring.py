@@ -46,13 +46,19 @@ def rows(stdout: str) -> list[dict]:
     return out
 
 
+def two_groups(cmap: dict[str, list[str]]) -> tuple[dict, dict]:
+    """(function, security): the two scores are never added up. Security criteria hold "-S"."""
+    return ({c: t for c, t in cmap.items() if "-S" not in c}, {c: t for c, t in cmap.items() if "-S" in c})
+
+
 def hidden_tests(prd_letter: str, scans: Path, hidden: Path) -> dict:
-    """The hidden-test score from the saved official attempts, scored by the sealed
-    official_score(); the attempt that produced it is named for coverage()."""
+    """The FUNCTION test counts from the saved official attempts, scored by the sealed
+    official_score(); the attempt that produced it is named for coverage(). A security
+    criterion has one test, so coverage() already gives those counts."""
     attempts = load_attempts(scans)
     launch = _launch(hidden)
     result = launch.official_score(prd_letter, attempts) if attempts else None
-    cmap = json.loads((hidden / "criteria-map.json").read_text())[f"PRD-{prd_letter}"]
+    cmap = two_groups(json.loads((hidden / "criteria-map.json").read_text())[f"PRD-{prd_letter}"])[0]
     total = len(cmap)
     tests_total = sum(len(v) for v in cmap.values())
     if result is None:
@@ -78,30 +84,33 @@ def hidden_tests(prd_letter: str, scans: Path, hidden: Path) -> dict:
     if scored is None:
         raise RuntimeError("official_score gave a result no attempt produced")
     path = f"scans/hidden-tests.attempt-{scored}.stdout.jsonl"
-    test_rows = rows((scans / path.removeprefix("scans/")).read_text())
-    if sum(r["outcome"] == "pass" for r in test_rows) != result["passed"]:
-        raise RuntimeError(f"attempt {scored} rows disagree with the sealed summary")
-    return {"ran": True, "passed": result["passed"], "failed": result["failed"],
-            "errored": result["infrastructure"], "total": result["tests"],
+    test_rows = [r for r in rows((scans / path.removeprefix("scans/")).read_text())
+                 if any(r["test_id"] in tests for tests in cmap.values())]
+    passed = sum(r["outcome"] == "pass" for r in test_rows)
+    return {"ran": True, "passed": passed, "failed": len(test_rows) - passed,
+            "errored": result["infrastructure"], "total": len(test_rows),
             "raw_output_path": path, "_result": result, "_attempt": scored,
             "_criteria_total": total}
 
 
 def coverage(prd_letter: str, scans: Path, hidden: Path, scored_attempt: int | None,
              result: dict | None) -> dict:
-    """Criteria met over criteria total, from the sealed criteria map: a criterion is met
-    only if every one of its mapped tests passed in the scored official attempt."""
-    cmap = json.loads((hidden / "criteria-map.json").read_text())[f"PRD-{prd_letter}"]
-    base = {"criteria_total": len(cmap), "criteria_met": None,
+    """Criteria met over criteria total, once for function (criteria_*) and once for security
+    (security_*), from the sealed criteria map: a criterion is met only if every one of its
+    mapped tests passed in the scored official attempt."""
+    function, security = two_groups(json.loads((hidden / "criteria-map.json").read_text())[f"PRD-{prd_letter}"])
+    base = {"criteria_total": len(function), "criteria_met": None,
+            "security_total": len(security), "security_met": None,
             "map_path": "hidden-tests/criteria-map.json (sealed)"}
     if result is None or result.get("ended_by_application") or result.get("infrastructure_cap"):
-        return {**base, "criteria_met": 0}
+        return {**base, "criteria_met": 0, "security_met": 0}
     stdout = (scans / f"hidden-tests.attempt-{scored_attempt}.stdout.jsonl").read_text()
-    met = criteria_met(cmap, rows(stdout))
-    if result.get("criteria_passed") is not None and result["criteria_passed"] != met:
-        raise RuntimeError(f"coverage {met} disagrees with the sealed summary's "
-                           f"criteria_passed {result['criteria_passed']}")
-    return {**base, "criteria_met": met}
+    met = {"function": criteria_met(function, rows(stdout)), "security": criteria_met(security, rows(stdout))}
+    for name, count in met.items():
+        sealed = result.get(name, {"passed": count})["passed"]  # a run of the first set has no such part
+        if sealed != count:
+            raise RuntimeError(f"coverage {count} disagrees with the sealed summary's {name} {sealed}")
+    return {**base, "criteria_met": met["function"], "security_met": met["security"]}
 
 
 def criteria_met(cmap: dict[str, list[str]], test_rows: list[dict]) -> int:

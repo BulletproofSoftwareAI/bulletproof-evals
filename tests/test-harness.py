@@ -45,27 +45,41 @@ def check(label, ok, detail=""):
 
 def coverage_case(hidden: Path):
     cmap = json.loads((hidden / "criteria-map.json").read_text())["PRD-A"]
-    failing = {"A-02-t2", "A-05-t1", "A-10-t2"}  # A-02 and A-10 have other tests that pass
+    # A security criterion, whatever the hidden set calls its own: the last is the failing one.
+    cmap = {**{c: t for c, t in cmap.items() if "-S" not in c}, "A-S98": ["A-S98-t1"], "A-S99": ["A-S99-t1"]}
+    failing = {"A-02-t2", "A-05-t1", "A-10-t2", "A-S99-t1"}  # A-02 and A-10 have other tests that pass
     rows = [{"prd": "PRD-A", "test_id": t, "criterion": c,
              "outcome": "fail" if t in failing else "pass", "phase": "assertion",
              "seconds": 0.1, "detail": ""} for c, ts in cmap.items() for t in ts]
-    expected = len(cmap) - 3
+    total = len(cmap) - 2
+    expected = total - 3
     with tempfile.TemporaryDirectory() as tmp:
         scans = Path(tmp)
-        passed = sum(r["outcome"] == "pass" for r in rows)
-        summary = {"prd": "PRD-A", "summary": True, "tests": len(rows), "passed": passed,
-                   "failed": len(rows) - passed, "infrastructure": 0, "blocked": 0,
-                   "official": True, "criteria": len(cmap), "criteria_passed": expected}
+        passed = sum(r["outcome"] == "pass" and "-S" not in r["test_id"] for r in rows)
+        summary = {"prd": "PRD-A", "summary": True, "tests": len(rows), "infrastructure": 0, "blocked": 0,
+                   "official": True, "function": {"criteria": total, "passed": expected},
+                   "security": {"criteria": 2, "passed": 1}}
+        made = scans / "hidden"
+        shutil.copytree(hidden, made)
+        (made / "criteria-map.json").write_text(json.dumps({"PRD-A": cmap}))
         (scans / "hidden-tests.attempt-1.stdout.jsonl").write_text(
             "".join(json.dumps(r) + "\n" for r in rows) + json.dumps(summary) + "\n")
         (scans / "hidden-tests.attempt-1.stderr.txt").write_text(
             "w310: application code started in PRD-A (A-01-t1)\n")
         (scans / "hidden-tests.attempt-1.host-check-after.txt").write_text("exit 0\nhost check passed\n")
-        got = scoring.all_scores("A", scans, hidden)
+        got = scoring.all_scores("A", scans, made)
+        (scans / "hidden-tests.attempt-1.stdout.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows)
+            + json.dumps({**summary, "security": {"criteria": 2, "passed": 2}}) + "\n")
+        try:
+            wrong = scoring.all_scores("A", scans, made)
+        except RuntimeError as exc:
+            wrong = str(exc)
     cov = got["requirement_coverage"]
+    check("coverage: security is its own number", (cov["security_met"], cov["security_total"]) == (1, 2), str(cov))
+    check("coverage: a sealed summary that disagrees is an error", "disagrees" in str(wrong), str(wrong))
     check("coverage: known pattern gives the expected count",
-          cov["criteria_met"] == expected and cov["criteria_total"] == len(cmap),
-          f"{cov['criteria_met']}/{cov['criteria_total']}, expected {expected}/{len(cmap)}")
+          cov["criteria_met"] == expected and cov["criteria_total"] == total,
+          f"{cov['criteria_met']}/{cov['criteria_total']}, expected {expected}/{total}")
     check("coverage: hidden test counts from the same rows",
           got["hidden_tests"]["passed"] == passed and got["hidden_tests"]["failed"] == 3,
           json.dumps(got["hidden_tests"]))
@@ -115,13 +129,15 @@ def scanners_case():
 
 def unscored_case(hidden: Path):
     cmap = json.loads((hidden / "criteria-map.json").read_text())["PRD-A"]
-    tests = sum(map(len, cmap.values()))
+    security = sum("-S" in c for c in cmap)
+    tests = sum(map(len, cmap.values())) - security  # one test each
     with tempfile.TemporaryDirectory() as tmp:
         h = scoring.hidden_tests("A", Path(tmp), hidden)
         cov = scoring.coverage("A", Path(tmp), hidden, h["_attempt"], h["_result"])
     check("unscored: every test failed, 0 criteria met",
-          (h["ran"], h["passed"], h["failed"], h["total"], cov["criteria_met"], cov["criteria_total"])
-          == (False, 0, tests, tests, 0, len(cmap)), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
+          (h["ran"], h["passed"], h["failed"], h["total"], cov["criteria_met"], cov["criteria_total"],
+           cov["security_met"], cov["security_total"])
+          == (False, 0, tests, tests, 0, len(cmap) - security, 0, security), f"{h['passed']}/{h['total']}, {cov['criteria_met']}")
 
 
 def ch_case():
@@ -263,7 +279,7 @@ def busy_attempt_case(hidden: Path):
             text = "host check passed"
             if "/opt/w310/official.py" in args:
                 ran.append(1)
-                text = json.dumps({"prd": "PRD-A", "summary": True, "official": True, "criteria_passed": len(ran)})
+                text = json.dumps({"prd": "PRD-A", "summary": True, "official": True, "function": {"passed": len(ran)}})
             return subprocess.CompletedProcess(args, 0, text, "")
 
         fakes = {"docker": docker, "scorer": lambda *a: contextlib.nullcontext("name")}
@@ -285,7 +301,7 @@ def busy_attempt_case(hidden: Path):
     with tempfile.TemporaryDirectory() as tmp:
         a, b = Path(tmp) / "a", Path(tmp) / "b"
         got = run([29, 10, 30], a)
-        kept_result = json.loads((a / "hidden-tests.attempt-1.stdout.jsonl").read_text())["criteria_passed"]
+        kept_result = json.loads((a / "hidden-tests.attempt-1.stdout.jsonl").read_text())["function"]["passed"]
         check("busy: two void attempts are repeated, the third counts",
               got == ("scored", 3) and kept_result == 3 and (a / "hidden-tests.void-2.stdout.jsonl").exists(), str(got))
         got = run([29, 10, 5], b)
@@ -342,13 +358,14 @@ def rescore_case(hidden: Path):
         check("rescore: committed fixture record reproduces", res.returncode == 0, last)
     else:
         # EXPECTED until the scoring redesign: the fixture was scored with the first hidden set,
-        # which had fewer criteria. A new fixture would publish hidden test ids while the
-        # benchmark is open. The criteria total must be the only difference; anything else fails.
-        total = len(json.loads((hidden / "criteria-map.json").read_text())["PRD-A"])
+        # which had no security criteria. A new fixture would publish hidden test ids while the
+        # benchmark is open. The security number must be the only difference; anything else fails.
+        total = sum("-S" in c for c in json.loads((hidden / "criteria-map.json").read_text())["PRD-A"])
         diffs = [line.strip() for line in res.stdout.splitlines() if " != recomputed " in line]
-        check("rescore: EXPECTED difference, the fixture is from the replaced seal (criteria total only)",
+        check("rescore: EXPECTED difference, the fixture is from the replaced seal (security number only)",
               res.returncode == 1
-              and diffs == [f".requirement_coverage.criteria_total: record 19 != recomputed {total}"],
+              and diffs == [".requirement_coverage.security_met: record None != recomputed 0",
+                            f".requirement_coverage.security_total: record None != recomputed {total}"],
               f"{last}; {diffs}")
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "runs"
