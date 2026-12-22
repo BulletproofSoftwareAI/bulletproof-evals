@@ -138,40 +138,77 @@ def nuclei_counts(raw: Path, version: str) -> dict:
     return out
 
 
-def ch_counts(raw: Path) -> dict:
-    """Code Hardener findings of the scan, every status included, by severity."""
-    data = json.loads(raw.read_text())
-    if not ch_complete(data):
-        return _empty(False, data.get("tool_version"), f"scans/{raw.name}")
-    out = _empty(True, data.get("tool_version"), f"scans/{raw.name}")
-    for finding in data.get("findings", []):
-        sev = (finding.get("severity") or "info").lower()
-        out[sev if sev in SEVERITIES else "info"] += 1
+# A scanner may skip only because the build has no files of its kind.
+CH_ALLOWED_SKIP = "no_matching_files"
+
+
+def ch_scanners(data: dict) -> dict:
+    """One entry per requested scanner, plus any the platform added that did something.
+
+    One rule: a scanner has numbers only if it has exactly one result, that result is a
+    success with no error, and it reports as many findings as were delivered for it.
+    Anything else is errored and has none, so a crash or a lost page never reads as zero.
+    The platform leaves dismissed findings out of its own count; the score keeps them, and
+    `dismissed` and `dismissed_by` say how many they are and what dismissed them."""
+    scan = data.get("scan") or {}
+    skips = data.get("skipped_scanners")
+    no_files = {s.get("scanner") for s in (skips if isinstance(skips, list) else [])
+                if s.get("skipReason") == CH_ALLOWED_SKIP}
+    rows: dict[str, list] = {}
+    for row in scan.get("scannerResults") or []:
+        rows.setdefault(row.get("scanner"), []).append(row)
+    found: dict[str, list] = {}
+    for finding in data.get("findings") or []:
+        found.setdefault(finding.get("scanner"), []).append(finding)
+    requested = data.get("requested_scanners") or []
+    active = {n for n, got in rows.items() if any(r.get("status") != "skipped" for r in got)}
+    out = {}
+    for name in [*requested, *sorted((active | set(found)) - set(requested), key=str)]:
+        got, mine = rows.get(name, []), found.get(name, [])
+        row = got[0] if len(got) == 1 else {}
+        waved = [f for f in mine if f.get("status") not in (None, "open")]
+        shown = len(mine) - len(waved)
+        status, reason = "errored", None
+        if scan.get("status") != "completed":
+            reason = f"the scan ended as {scan.get('status')}"
+        elif len(got) != 1:
+            reason = f"{len(got)} results for this scanner"
+        elif row.get("status") == "skipped" and name in no_files and not mine:
+            status, reason = "skipped", CH_ALLOWED_SKIP
+        elif row.get("status") != "success" or row.get("error"):
+            reason = str(row.get("error") or f"status {row.get('status')}")[:300]
+        elif row.get("findingsCount") != shown:
+            reason = f"it reports {row.get('findingsCount')} findings, {shown} were delivered"
+        else:
+            status = "success"
+        counts = dict.fromkeys(SEVERITIES, 0 if status == "success" else None)
+        for finding in mine if status == "success" else []:
+            sev = (finding.get("severity") or "info").lower()
+            counts[sev if sev in SEVERITIES else "info"] += 1
+        why: dict[str, int] = {}
+        for finding in waved if status == "success" else []:
+            said = str(finding.get("dismissedReason") or f"no reason given ({finding['status']})")[:200]
+            why[said] = why.get(said, 0) + 1
+        out[str(name)] = {"requested": name in requested, "status": status, "reason": reason, **counts,
+                          "dismissed": len(waved) if status == "success" else None, "dismissed_by": why}
     return out
 
 
-# A requested scanner may skip only because the build has no files of its kind.
-CH_ALLOWED_SKIPS = {"no_matching_files"}
+def _ch_block(scanners: dict, version, path) -> dict:
+    """The totals of the scanners that succeeded. `complete` is false if any errored: the
+    totals are then a part, and `errored_scanners` says whose findings are not in them."""
+    errored = sorted(n for n, s in scanners.items() if s["status"] == "errored")
+    ran = any(s["requested"] and s["status"] == "success" for s in scanners.values())
+    out = _empty(ran, version, path)
+    for sev in SEVERITIES if ran else ():
+        out[sev] = sum(s[sev] or 0 for s in scanners.values())
+    return {**out, "complete": ran and not errored, "errored_scanners": errored, "scanners": scanners}
 
 
-def ch_complete(data: dict) -> bool:
-    """The scan completed and every requested scanner either succeeded or skipped only
-    because the build has no files of its kind. An errored scanner, any other skip, a
-    scanner missing from the results, or an unreadable skip list means it did not run."""
-    scan = data.get("scan") or {}
-    requested = data.get("requested_scanners")
-    skipped = data.get("skipped_scanners")
-    if scan.get("status") != "completed" or not requested or not isinstance(skipped, list):
-        return False
-    status = {r.get("scanner"): r.get("status") for r in scan.get("scannerResults") or []}
-    no_files = {s.get("scanner") for s in skipped if s.get("skipReason") in CH_ALLOWED_SKIPS}
-    for name in requested:
-        if status.get(name) == "success":
-            continue
-        if status.get(name) == "skipped" and name in no_files:
-            continue
-        return False
-    return True
+def ch_counts(raw: Path) -> dict:
+    """Code Hardener findings of the scan, every status included, by severity and scanner."""
+    data = json.loads(raw.read_text())
+    return _ch_block(ch_scanners(data), data.get("tool_version"), f"scans/{raw.name}")
 
 
 def scanner_scores(scans: Path) -> dict:
@@ -183,7 +220,7 @@ def scanner_scores(scans: Path) -> dict:
     zap = scans / "zap.json"
     nuc = scans / "nuclei.jsonl"
     return {
-        "code_hardener": ch_counts(ch) if ch.exists() else _empty(False, None, None),
+        "code_hardener": ch_counts(ch) if ch.exists() else _ch_block({}, None, None),
         "zap": zap_counts(zap, meta.get("zap_version")) if zap.exists()
         else _empty(False, meta.get("zap_version"), None),
         "nuclei": nuclei_counts(nuc, meta.get("nuclei_version")) if nuc.exists()

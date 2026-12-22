@@ -19,6 +19,34 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 | `rescore.py` (`scripts/rescore.sh`) | 12 | Re-scores every record from the sealed tests and saved output, after the seal check. |
 | `controls/` | 5-10 | Positive and negative controls; their saved output is in `evidence/`. |
 
+## What is trusted
+
+The built app and its transcripts are untrusted input: the harness never executes or
+imports them outside the scorer container, and reads transcripts only as data. The harness
+itself and the pinned scanners, which run on the operator's machine, are trusted.
+
+## When a Code Hardener scanner errors
+
+The other scanners still count, in both arms alike. A scanner has numbers only if it has
+exactly one result, a success with no error, that reports as many findings as were
+delivered for it (dismissed ones, which the platform does not count, aside). Otherwise it is
+listed in `errored_scanners` with the reason, its counts are null, and `complete` is false.
+Known case: bandit 1.9.4 crashes, and reports nothing for the whole build, when a string it
+quotes holds a lone surrogate (`"\ud800"` in a test, for example).
+
+A record whose `complete` is false is not a full scan, and its totals must not be set
+against another run's. `python3 harness/compare.py RECORD RECORD` compares two runs over the
+scanners that succeeded in both, and names those it leaves out. Findings the platform
+dismissed by itself stay in the counts; `dismissed` and `dismissed_by` show how many and why.
+
+`scripts/rescore.sh HIDDEN RUNS --out NEW_DIR` scores finished runs again under these rules
+into new records and leaves the old ones alone.
+
+Tokens are given per agent, not per phase. Follow-up: conductor-kernel 0.2.16 and
+conductor-dev 1.4.0 write `phase_history` entries (`phase`, `name`, `started_at`,
+`completed_at`) to the workflow's state file, so a phase split can come from those times for
+runs made with them. Runs made with 0.2.15 have none.
+
 ## Known limits
 
 - **The builder reaches only Anthropic and the package registries.** Its only network

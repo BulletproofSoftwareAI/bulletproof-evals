@@ -2,11 +2,15 @@
 """Re-compute every score in every run record from the sealed tests and the saved raw
 scanner output (PLAN task 12). Called by scripts/rescore.sh.
 
-    python3 harness/rescore.py --hidden DIR [--runs DIR]
+    python3 harness/rescore.py --hidden DIR [--runs DIR] [--out NEW_DIR]
 
 The seal is verified first; on any non-zero exit nothing is scored. Each record's
 `scores` block is then recomputed with harness/scoring.py, the same functions the
 scorer used, and compared field by field. Exit 0 only if every record reproduces.
+
+--out scores finished runs again under the current rules: each run gets a new record in
+NEW_DIR, from its saved raw output and transcripts, and its old record is left as it is.
+A run whose transcripts no longer give its recorded token total gets none.
 """
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scoring  # noqa: E402
+import tokens as token_counter  # noqa: E402
 from w310 import PRD_LETTER, ROOT  # noqa: E402
 
 
@@ -30,10 +35,25 @@ def diff(a, b, path=""):
     return [] if a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
 
 
+def score_again(path: Path, record: dict, scores: dict, out: Path) -> list[str]:
+    """Write the run's new record under out; return why it could not be."""
+    counted = token_counter.count(path.parent / "transcripts")
+    if counted["total"] != record["tokens"]["total"]:
+        return [f"the transcripts give {counted['total']} tokens, the record says {record['tokens']['total']}"]
+    keep = [*token_counter.FIELDS, "total", "by_agent"]
+    new = {**record, "schema_version": "1.1", "scores": scores,
+           "tokens": {**{k: counted[k] for k in keep}, "source": record["tokens"]["source"]}}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "x") as handle:  # never over a record that is there
+        handle.write(json.dumps(new, indent=2) + "\n")
+    return []
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hidden", type=Path, required=True)
     ap.add_argument("--runs", type=Path, default=ROOT / "runs")
+    ap.add_argument("--out", type=Path)
     a = ap.parse_args()
     seal = subprocess.run([str(ROOT / "scripts/verify-seal.sh"), str(a.hidden)],
                           capture_output=True, text=True)
@@ -53,7 +73,9 @@ def main() -> int:
         else:
             again = scoring.all_scores(PRD_LETTER[record["prd_id"]], path.parent / "scans",
                                        a.hidden.resolve())
-        problems = diff(record["scores"], again)
+        rel = path.relative_to(a.runs)
+        problems = (score_again(path, record, again, a.out / rel) if a.out
+                    else diff(record["scores"], again))
         # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
         # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
         # and the stream log are git-ignored and may legitimately mention the string).
@@ -62,7 +84,6 @@ def main() -> int:
         problems += [f"{f.relative_to(path.parent)}: holds an sk-ant- token shape"
                      for f in committed if f.is_file() and not f.is_symlink()
                      and b"sk-ant-" in f.read_bytes()]
-        rel = path.relative_to(a.runs)
         if problems:
             bad += 1
             print(f"DIFF {rel}")
@@ -70,9 +91,15 @@ def main() -> int:
                 print(f"  {p}")
         else:
             ht, cov = again["hidden_tests"], again["requirement_coverage"]
-            print(f"OK   {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
-                  f"{cov['criteria_met']}/{cov['criteria_total']}, scanners reproduced "
-                  "(scores only: tokens and completion come from build.json and are not recomputed)")
+            ch = again["code_hardener"]
+            partial = "" if ch["complete"] else (
+                f"; Code Hardener {'PARTIAL' if ch['ran'] else 'NOT SCORED'}, errored: "
+                f"{', '.join(ch['errored_scanners']) or 'no scan'}")
+            print(f"{'NEW ' if a.out else 'OK  '} {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
+                  f"{cov['criteria_met']}/{cov['criteria_total']}, "
+                  + ("scored again, tokens counted again (completion is the old record's)" if a.out else
+                     "scanners reproduced (scores only: tokens and completion come from build.json "
+                     "and are not recomputed)") + partial)
     print(f"{len(records)} record(s), {bad} with a difference")
     return 1 if bad else 0
 

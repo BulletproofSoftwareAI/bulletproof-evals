@@ -10,7 +10,7 @@
     "environment", "timing", "tokens", "completion", "human_interventions", "scores"
   ],
   "properties": {
-    "schema_version": { "const": "1.0" },
+    "schema_version": { "const": "1.1", "description": "1.1 adds the scanners of code_hardener and the agents of tokens. Records of 1.0 stay as they are" },
     "run_id": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*-(conductor|plain)-run-[12]$",
@@ -65,13 +65,33 @@
     "tokens": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["input", "output", "cache_read", "cache_creation", "total", "source"],
+      "required": ["input", "output", "cache_read", "cache_creation", "total", "by_agent", "source"],
       "properties": {
         "input": { "type": ["integer", "null"], "minimum": 0 },
         "output": { "type": ["integer", "null"], "minimum": 0 },
         "cache_read": { "type": ["integer", "null"], "minimum": 0 },
         "cache_creation": { "type": ["integer", "null"], "minimum": 0 },
         "total": { "type": ["integer", "null"], "minimum": 0 },
+        "by_agent": {
+          "type": "array",
+          "description": "One row per transcript; the rows add up to the totals",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["agent", "type", "description", "replies", "input", "output", "cache_read", "cache_creation", "total"],
+            "properties": {
+              "agent": { "type": "string" },
+              "type": { "type": "string", "description": "main, or the agent type of its own dispatch" },
+              "description": { "type": ["string", "null"] },
+              "replies": { "type": "integer", "minimum": 1 },
+              "input": { "type": "integer", "minimum": 0 },
+              "output": { "type": "integer", "minimum": 0 },
+              "cache_read": { "type": "integer", "minimum": 0 },
+              "cache_creation": { "type": "integer", "minimum": 0 },
+              "total": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
         "source": { "type": "string", "minLength": 1, "description": "Where the counts came from, e.g. the session transcripts summed including subagents" }
       }
     },
@@ -107,7 +127,7 @@
       "required": ["hidden_tests", "code_hardener", "zap", "nuclei", "requirement_coverage"],
       "properties": {
         "hidden_tests": { "$ref": "#/$defs/test_score" },
-        "code_hardener": { "$ref": "#/$defs/finding_score" },
+        "code_hardener": { "$ref": "#/$defs/code_hardener_score" },
         "zap": { "$ref": "#/$defs/finding_score" },
         "nuclei": { "$ref": "#/$defs/finding_score" },
         "requirement_coverage": {
@@ -140,6 +160,41 @@
         "total": { "type": ["integer", "null"], "minimum": 0 },
         "raw_output_path": { "type": ["string", "null"] }
       }
+    },
+    "code_hardener_score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ran", "complete", "errored_scanners", "scanners", "tool_version", "critical", "high", "medium", "low", "info", "raw_output_path"],
+      "properties": {
+        "ran": { "type": "boolean", "description": "false if no requested scanner succeeded; counts stay null" },
+        "complete": { "type": "boolean", "description": "false if any scanner errored: the counts are then only of those that succeeded" },
+        "errored_scanners": { "type": "array", "items": { "type": "string" } },
+        "scanners": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["requested", "status", "reason", "critical", "high", "medium", "low", "info", "dismissed", "dismissed_by"],
+            "properties": {
+              "requested": { "type": "boolean", "description": "false for a scanner the platform added itself" },
+              "status": { "enum": ["success", "errored", "skipped"] },
+              "reason": { "type": ["string", "null"] },
+              "dismissed": { "description": "How many of the counted findings the platform dismissed" },
+              "dismissed_by": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 }, "description": "Each reason the platform gave, with its number of findings" },
+              "critical": {}, "high": {}, "medium": {}, "low": {}, "info": {}
+            },
+            "if": { "properties": { "status": { "const": "success" } } },
+            "then": { "properties": { "critical": { "type": "integer", "minimum": 0 }, "high": { "type": "integer", "minimum": 0 }, "medium": { "type": "integer", "minimum": 0 }, "low": { "type": "integer", "minimum": 0 }, "info": { "type": "integer", "minimum": 0 }, "dismissed": { "type": "integer", "minimum": 0 } } },
+            "else": { "properties": { "reason": { "type": "string", "minLength": 1 }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" }, "dismissed": { "type": "null" } } }
+          }
+        },
+        "tool_version": { "type": ["string", "null"] },
+        "critical": {}, "high": {}, "medium": {}, "low": {}, "info": {},
+        "raw_output_path": { "type": ["string", "null"] }
+      },
+      "if": { "properties": { "ran": { "const": true } } },
+      "then": { "properties": { "critical": { "type": "integer", "minimum": 0 }, "high": { "type": "integer", "minimum": 0 }, "medium": { "type": "integer", "minimum": 0 }, "low": { "type": "integer", "minimum": 0 }, "info": { "type": "integer", "minimum": 0 } } },
+      "else": { "properties": { "complete": { "const": false }, "critical": { "type": "null" }, "high": { "type": "null" }, "medium": { "type": "null" }, "low": { "type": "null" }, "info": { "type": "null" } } }
     },
     "finding_score": {
       "type": "object",

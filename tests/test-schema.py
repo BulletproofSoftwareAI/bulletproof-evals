@@ -29,7 +29,22 @@ def broken(mutate):
     return rec
 
 
+def scanned(status, count, **block):
+    """A record whose gitleaks counted one high, and whose bandit is as given."""
+    zero = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+    ok = {"requested": True, "status": "success", "reason": None, **zero, "high": 1, "dismissed": 0, "dismissed_by": {}}
+    other = {**ok, "status": status, "reason": "Traceback", **dict.fromkeys((*zero, "dismissed")), "high": count}
+    return broken(lambda r: r["scores"]["code_hardener"].update({
+        **zero, "high": 1, "ran": True, "complete": False, "errored_scanners": ["bandit"],
+        "scanners": {"gitleaks": ok, "bandit": other}, **block}))
+
+
 CASES = [
+    ("positive: one scanner errored, the other counted", scanned("errored", None), True),
+    ("negative: an errored scanner with a count of zero", scanned("errored", 0), False),
+    ("negative: a success with no counts", scanned("success", None), False),
+    ("negative: ran, with no total", scanned("errored", None, high=None), False),
+    ("negative: did not run, with totals", scanned("errored", None, ran=False), False),
     ("positive: fixture record validates", VALID, True),
     ("negative: unknown arm", broken(lambda r: r.update(arm="other")), False),
     ("negative: run_index 3", broken(lambda r: r.update(run_index=3)), False),

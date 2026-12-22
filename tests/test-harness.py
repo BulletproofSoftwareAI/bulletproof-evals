@@ -30,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "harness"))
 import build  # noqa: E402
+import compare  # noqa: E402
 import scoring  # noqa: E402
 import tokens  # noqa: E402
 
@@ -122,23 +123,79 @@ def unscored_case(hidden: Path):
 
 
 def ch_case():
-    req = ["gitleaks", "checkov"]
-    def rec(statuses, skipped):
-        return {"requested_scanners": req, "skipped_scanners": skipped,
-                "scan": {"status": "completed",
-                         "scannerResults": [{"scanner": k, "status": v} for k, v in statuses.items()]}}
-    nofiles = [{"scanner": "checkov", "skipReason": "no_matching_files"}]
-    check("ch: success plus no-files skip counts", scoring.ch_complete(
-        rec({"gitleaks": "success", "checkov": "skipped"}, nofiles)))
-    check("ch: an errored scanner does not count", not scoring.ch_complete(
-        rec({"gitleaks": "error", "checkov": "skipped"}, nofiles)))
-    check("ch: a skip for another reason does not count", not scoring.ch_complete(
-        rec({"gitleaks": "success", "checkov": "skipped"},
-            [{"scanner": "checkov", "skipReason": "timeout"}])))
-    check("ch: a missing scanner or unreadable skip list does not count",
-          not scoring.ch_complete(rec({"gitleaks": "success"}, nofiles))
-          and not scoring.ch_complete(rec({"gitleaks": "success", "checkov": "success"},
-                                          "dispositions unavailable")))
+    req = ["gitleaks", "bandit", "checkov"]
+    low = {"scanner": "bandit", "severity": "low", "status": "open"}
+    waved = {"scanner": "gitleaks", "severity": "high", "status": "ignored", "dismissedReason": "[Auto] a rule"}
+
+    def score(change=None, findings=(low, waved), skipped="no_matching_files", status="completed", more=()):
+        """The score of a scan whose bandit row is changed, with more result rows added."""
+        rows = [{"scanner": "gitleaks", "status": "success", "findingsCount": 0},
+                {"scanner": "bandit", "status": "success", "findingsCount": 1, **(change or {})},
+                {"scanner": "checkov", "status": "skipped", "findingsCount": 0},
+                {"scanner": "never-asked", "status": "skipped", "findingsCount": 0}, *more]
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "code-hardener.json"
+            raw.write_text(json.dumps({
+                "tool_version": "v", "requested_scanners": req, "findings": list(findings),
+                "skipped_scanners": [{"scanner": "checkov", "skipReason": skipped}],
+                "scan": {"status": status, "scannerResults": [r for r in rows if r]}}))
+            return scoring.ch_counts(raw)
+
+    whole = score()
+    check("ch: a clean scan is complete, and names no scanner that was not asked for and did nothing",
+          whole["ran"] and whole["complete"] and (whole["high"], whole["low"]) == (1, 1)
+          and sorted(whole["scanners"]) == sorted(req))
+    check("ch: a dismissed finding counts, and what dismissed it is shown",
+          whole["scanners"]["gitleaks"]["dismissed"] == 1
+          and whole["scanners"]["gitleaks"]["dismissed_by"] == {"[Auto] a rule": 1})
+    for what, got in (
+            ("crashed", score({"status": "error", "error": "Traceback"}, findings=(waved,))),
+            ("crashed after it delivered some", score({"status": "error", "error": "Traceback"})),
+            ("succeeded with an error text", score({"error": "Traceback"})),
+            ("delivered fewer findings than it reports", score(findings=(waved,))),
+            ("delivered more findings than it reports", score({"findingsCount": 0})),
+            ("reports no number of findings", score({"findingsCount": None})),
+            ("has no result", score({"scanner": "never-asked", "status": "skipped"}, findings=(waved,))),
+            ("has two results", score(more=[{"scanner": "bandit", "status": "success", "findingsCount": 1}]))):
+        entry = got["scanners"]["bandit"]
+        check(f"ch: a scanner that {what} is errored without numbers, and the others count",
+              got["errored_scanners"] == ["bandit"] and got["ran"] and not got["complete"] and got["high"] == 1
+              and got["low"] == 0 and entry["reason"] and all(entry[s] is None for s in scoring.SEVERITIES),
+              json.dumps(got)[:300])
+    check("ch: a skip for another reason is an error", score(skipped="timeout")["errored_scanners"] == ["checkov"])
+    added = score(more=[{"scanner": "spectral", "status": "error", "error": "x"}])
+    check("ch: a scanner the platform added is held to the same rule",
+          added["errored_scanners"] == ["spectral"] and not added["scanners"]["spectral"]["requested"])
+    failed = score(status="failed")
+    check("ch: a scan that did not complete gives no counts",
+          not failed["ran"] and failed["high"] is None and failed["errored_scanners"] == sorted(req))
+    crashed = score({"status": "error", "error": "Traceback"})
+    records = [{"run_id": r, "scores": {"code_hardener": c}} for r, c in (("a", whole), ("b", crashed))]
+    both, left_out = compare.compare(*records)
+    check("compare: only scanners that succeeded in both runs, the rest named",
+          list(both) == ["gitleaks"] and left_out == {"bandit": ("success", "errored"), "checkov": ("skipped", "skipped")})
+
+
+def agents_case():
+    """Every reply is one agent's, and the agents add up to the total."""
+    def reply(mid, out):
+        return json.dumps({"type": "assistant", "message": {"id": mid, "model": "m", "usage": {
+            "input_tokens": 1, "output_tokens": out, "cache_read_input_tokens": 2, "cache_creation_input_tokens": 3}}}) + "\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        side = Path(tmp) / "p/s/subagents"
+        side.mkdir(parents=True)
+        (Path(tmp) / "p/s.jsonl").write_text(reply("m1", 10) + reply("m2", 20))
+        (side / "agent-a.jsonl").write_text(reply("m1", 10) + reply("m3", 40))  # starts with a copy
+        (side / "agent-a.meta.json").write_text(json.dumps({"agentType": "builder", "description": "Build it"}))
+        (side / "agent-b.jsonl").write_text(reply("m4", 80))
+        (side / "agent-b.meta.json").write_text("[" * 100_000)
+        got = tokens.count(Path(tmp))
+    seen = {a["agent"]: (a["type"], a["description"], a["replies"], a["output"]) for a in got["by_agent"]}
+    check("tokens: each agent has its own replies, type and description", seen == {
+        "s": ("main", None, 2, 30), "agent-a": ("subagent: builder", "Build it", 1, 40),
+        "agent-b": ("subagent: unknown", None, 1, 80)}, json.dumps(seen))
+    check("tokens: the agents add up to the total", all(
+        sum(a[k] for a in got["by_agent"]) == got[k] for k in (*tokens.FIELDS, "total", "replies")) and got["total"] == 174)
 
 
 def build_case():
@@ -211,6 +268,23 @@ def rescore_case(hidden: Path):
                              capture_output=True, text=True)
         check("rescore: a changed score is a difference", res.returncode == 1 and "DIFF" in res.stdout,
               f"exit {res.returncode}")
+        usage = {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 4}
+        (rec_path.parent / "transcripts").mkdir()
+        (rec_path.parent / "transcripts/s.jsonl").write_text(json.dumps(
+            {"type": "assistant", "message": {"id": "m", "usage": usage}}) + "\n")
+        for total, want in ((10, 0), (11, 1)):
+            rec["tokens"]["total"] = total
+            rec["schema_version"] = "1.0"
+            rec_path.write_text(json.dumps(rec))
+            out = Path(tmp) / f"new-{total}"
+            res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(copy), "--out", str(out)],
+                                 capture_output=True, text=True)
+            new = out / "prd-a/plain/run-1/record.json"
+            kept = json.loads(rec_path.read_text()) == rec
+            made = json.loads(new.read_text()) if new.exists() else {}
+            check(f"rescore --out: a record of {total} tokens, transcripts of 10", res.returncode == want and kept and (
+                not made if want else made["schema_version"] == "1.1" and made["tokens"]["by_agent"][0]["total"] == 10
+                and made["scores"]["code_hardener"]["scanners"]), res.stdout[-200:] + res.stderr[-200:])
         bad = Path(tmp) / "hidden"
         shutil.copytree(hidden, bad)
         target = bad / "test_prd_a.py"
@@ -234,6 +308,7 @@ def main() -> int:
     scanners_case()
     unscored_case(hidden)
     ch_case()
+    agents_case()
     build_case()
     arms_case()
     sealed_case(hidden)

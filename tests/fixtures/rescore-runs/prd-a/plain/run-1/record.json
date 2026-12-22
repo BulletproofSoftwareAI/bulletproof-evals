@@ -16,17 +16,93 @@
   "prd_id": "prd-a",
   "run_id": "prd-a-plain-run-1",
   "run_index": 1,
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "scores": {
     "code_hardener": {
+      "ran": true,
+      "tool_version": "Code Hardener codehardener-scanner-extended:0.2.3, profile security, scanners gitleaks,trivy,opengrep,bandit,eslint-security,checkov",
       "critical": 0,
       "high": 0,
-      "info": 0,
-      "low": 0,
       "medium": 1,
-      "ran": true,
+      "low": 0,
+      "info": 0,
       "raw_output_path": "scans/code-hardener.json",
-      "tool_version": "Code Hardener codehardener-scanner-extended:0.2.3, profile security, scanners gitleaks,trivy,opengrep,bandit,eslint-security,checkov"
+      "complete": true,
+      "errored_scanners": [],
+      "scanners": {
+        "gitleaks": {
+          "requested": true,
+          "status": "success",
+          "reason": null,
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0,
+          "info": 0,
+          "dismissed": 0,
+          "dismissed_by": {}
+        },
+        "trivy": {
+          "requested": true,
+          "status": "success",
+          "reason": null,
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0,
+          "info": 0,
+          "dismissed": 0,
+          "dismissed_by": {}
+        },
+        "opengrep": {
+          "requested": true,
+          "status": "success",
+          "reason": null,
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0,
+          "info": 0,
+          "dismissed": 0,
+          "dismissed_by": {}
+        },
+        "bandit": {
+          "requested": true,
+          "status": "success",
+          "reason": null,
+          "critical": 0,
+          "high": 0,
+          "medium": 1,
+          "low": 0,
+          "info": 0,
+          "dismissed": 0,
+          "dismissed_by": {}
+        },
+        "eslint-security": {
+          "requested": true,
+          "status": "skipped",
+          "reason": "no_matching_files",
+          "critical": null,
+          "high": null,
+          "medium": null,
+          "low": null,
+          "info": null,
+          "dismissed": null,
+          "dismissed_by": {}
+        },
+        "checkov": {
+          "requested": true,
+          "status": "skipped",
+          "reason": "no_matching_files",
+          "critical": null,
+          "high": null,
+          "medium": null,
+          "low": null,
+          "info": null,
+          "dismissed": null,
+          "dismissed_by": {}
+        }
+      }
     },
     "hidden_tests": {
       "errored": 0,
@@ -78,6 +154,7 @@
     "input": null,
     "output": null,
     "source": "fixture: re-score test only (empty-app hidden-test run, weak-app scanner run), not a benchmark run",
-    "total": null
+    "total": null,
+    "by_agent": []
   }
 }

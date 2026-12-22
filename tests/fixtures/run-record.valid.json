@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "run_id": "fixture-prd-plain-run-1",
   "prd_id": "fixture-prd",
   "arm": "plain",
@@ -28,6 +28,7 @@
     "cache_read": null,
     "cache_creation": null,
     "total": null,
+    "by_agent": [],
     "source": "fixture: schema test only, not a measurement"
   },
   "completion": {
@@ -37,7 +38,7 @@
   "human_interventions": [],
   "scores": {
     "hidden_tests": { "ran": false, "passed": null, "failed": null, "errored": null, "total": null, "raw_output_path": null },
-    "code_hardener": { "ran": false, "tool_version": null, "critical": null, "high": null, "medium": null, "low": null, "info": null, "raw_output_path": null },
+    "code_hardener": { "ran": false, "complete": false, "errored_scanners": [], "scanners": {}, "tool_version": null, "critical": null, "high": null, "medium": null, "low": null, "info": null, "raw_output_path": null },
     "zap": { "ran": false, "tool_version": null, "critical": null, "high": null, "medium": null, "low": null, "info": null, "raw_output_path": null },
     "nuclei": { "ran": false, "tool_version": null, "critical": null, "high": null, "medium": null, "low": null, "info": null, "raw_output_path": null },
     "requirement_coverage": { "criteria_total": null, "criteria_met": null, "map_path": null }
