@@ -232,7 +232,7 @@
         },
         {
           "if": { "properties": { "ran": { "const": true } } },
-          "then": { "properties": { "scanners": { "minProperties": 1 } } }
+          "then": { "properties": { "scanners": { "minProperties": 1, "additionalProperties": { "not": { "properties": { "requested": { "const": true }, "status": { "const": "missing" } } } } } } }
         },
         {
           "if": { "properties": { "complete": { "const": true } } },

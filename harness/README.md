@@ -40,8 +40,9 @@ decision, 2026-12-21; the same rule for both arms). In the record,
 - the scan did not complete, or a scanner errored and no requested one succeeded;
 - a requested scanner is missing, or was skipped for any reason but having no files of its kind;
 - the platform's skip list cannot be read;
-- the findings cannot be read or are not all there: a page was lost, or there are fewer than
-  the platform's own counts.
+- the findings cannot be read (one has no scanner or severity) or are not what the scan
+  found: a page was lost, a finding is there twice, or there are fewer than the platform's own
+  counts. Only a scanner that errored may have claimed more than it delivered.
 
 `complete` is also `false` if:
 

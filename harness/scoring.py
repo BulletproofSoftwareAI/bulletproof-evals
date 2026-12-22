@@ -194,29 +194,57 @@ def _number(value) -> bool:
     return type(value) is int and value >= 0
 
 
+def ch_requested(data: dict) -> list[str]:
+    """The scanners asked for; none if the list cannot be read, and then no scan counts."""
+    asked = data.get("requested_scanners")
+    good = isinstance(asked, list) and all(isinstance(n, str) and n for n in asked)
+    return list(dict.fromkeys(asked)) if good else []
+
+
+def ch_status(data: dict) -> dict[str, tuple[dict, str]]:
+    """Each scanner's result row and how it ended: success, skipped or errored (any other
+    word of the platform, or no evidence that it ran). If it has two rows, an error stands."""
+    out: dict[str, tuple[dict, str]] = {}
+    reasons = ch_reasons(data)
+    for r in ch_results(data):
+        name, status = r["scanner"], r.get("status")
+        if status not in ("success", "skipped") or CH_VACUOUS in reasons.get(name, ()):
+            status = "errored"
+        if name not in out or out[name][1] != "errored":
+            out[name] = (r, status)
+    return out
+
+
 def ch_findings(data: dict) -> list | None:
-    """The findings, or None if they cannot be read or are not all there: the collector lost
-    some, or they are fewer than the platform's own counts. Those counts leave out dismissed
-    findings (`totalDismissed` gives them). What a scanner that errored claims to have found
-    and did not deliver is not missing here: its counts are null anyway."""
+    """The findings, or None if they cannot be read or are not exactly what the scan found:
+    the collector lost some, one is there twice, or they are fewer than the platform's own
+    counts. Those counts leave out dismissed findings (`totalDismissed` gives them). Only a
+    scanner that errored may have claimed more than it delivered: its counts are null."""
     found = data.get("findings")
     if data.get("findings_error") or not isinstance(found, list) or not all(
             isinstance(f, dict) and all(isinstance(f.get(k), str) and f[k] for k in ("severity", "scanner"))
             for f in found):
         return None
-    scan, undelivered = _object(data.get("scan")), 0
-    for r in ch_results(data):
-        claimed = r.get("findingsCount")
-        short = claimed - sum(f["scanner"] == r["scanner"] for f in found) if _number(claimed) else 0
-        if short > 0 and r.get("status") == "success":
+    ids = [f["id"] for f in found if isinstance(f.get("id"), str)]
+    if len(set(ids)) != len(ids):
+        return None
+    undelivered, unsure = 0, False
+    for name, (_row, status) in ch_status(data).items():
+        claims = [r["findingsCount"] for r in ch_results(data)
+                  if r["scanner"] == name and _number(r.get("findingsCount"))]
+        short = max(claims, default=0) - sum(f["scanner"] == name for f in found)
+        if short > 0 and status != "errored":
             return None
         undelivered += max(0, short)
+        unsure = unsure or status == "success" and not claims
+    scan = _object(data.get("scan"))
     claimed = {s: n for s, n in _object(scan.get("findingsCount")).items() if _number(n)}
     saved = {s: sum(f["severity"].lower() == s for f in found) for s in claimed}
     dismissed = _object(scan.get("dispositionsSummary")).get("totalDismissed")
     total = sum(claimed.values()) + (dismissed if _number(dismissed) else 0)
-    if len(found) + undelivered < total \
-            or sum(max(0, n - saved[s]) for s, n in claimed.items()) > undelivered:
+    gap = max(total - len(found), sum(max(0, n - saved[s]) for s, n in claimed.items()))
+    # A gap must be the errored scanners', and no other scanner may be the one it belongs to.
+    if gap > undelivered or gap > 0 and unsure:
         return None
     return found
 
@@ -240,34 +268,30 @@ def ch_scanners(data: dict) -> dict:
     ever readable as zero findings. If a scanner has two results and one is an error, the
     error stands. `coverage` is the platform's own word for whether a scanner
     that finished measured anything ("not_measured": it found nothing of its kind to check)."""
-    requested = data.get("requested_scanners") or []
-    results: dict = {}
-    for r in ch_results(data):
-        held = results.get(r["scanner"])
-        if held is None or held.get("status") in ("success", "skipped"):
-            results[r["scanner"]] = r
+    requested, results = ch_requested(data), ch_status(data)
     reasons = ch_reasons(data)
     counts: dict[str, dict[str, int]] = {}
     found = ch_findings(data)
     for finding in found or []:
-        sev = (finding.get("severity") or "info").lower()
-        slot = counts.setdefault(finding.get("scanner") or "unknown", {s: 0 for s in SEVERITIES})
+        sev = finding["severity"].lower()
+        slot = counts.setdefault(finding["scanner"], {s: 0 for s in SEVERITIES})
         slot[sev if sev in SEVERITIES else "info"] += 1
     # Every other scanner of the platform is listed as skipped too: those say nothing here.
-    added = {n for n, r in results.items()
-             if r.get("status") != "skipped"
+    added = {n for n, (_row, status) in results.items()
+             if status != "skipped"
              or not CH_NOT_ASKED & reasons.get(n, set())}
     added |= {n for n, given in reasons.items() if not given <= CH_NOT_ASKED}
     added = (added | set(counts)) - set(requested)
     out = {}
     for name in [*requested, *sorted(added)]:
-        result = results.get(name)
-        status, reason = "missing", "no result for this scanner in the scan"
+        result, status = results.get(name, (None, "missing"))
+        reason = "no result for this scanner in the scan"
         if result is not None:
-            status, reason = result.get("status"), None
-            if status not in ("success", "skipped"):  # error, or another way of not finishing
-                reason = str(result.get("error") or f"{CH_NO_REASON} (status {status})")[:300]
-                status = "errored"
+            reason = None
+            if status == "errored":
+                reason = str(result.get("error") or (
+                    CH_VACUOUS if CH_VACUOUS in reasons.get(name, ())
+                    else f"{CH_NO_REASON} (status {result.get('status')})"))[:300]
             elif status == "skipped":
                 reason = ", ".join(sorted(reasons.get(name, ()))) or CH_NO_REASON
         elif name in reasons and name not in requested:  # named only in the skip list
@@ -275,7 +299,7 @@ def ch_scanners(data: dict) -> dict:
         elif name not in requested:  # findings under a name the results list does not have
             status, reason = "success", None
         if status != "errored" and CH_VACUOUS in reasons.get(name, ()):
-            status, reason = "errored", str((result or {}).get("error") or CH_VACUOUS)[:300]
+            status, reason = "errored", CH_VACUOUS  # said only in the skip list
         if found is None and status in ("success", "skipped"):
             status, reason = "missing", "the scan's findings could not be read"
         ran = (status == "success" or (status == "skipped" and name in counts))
@@ -294,7 +318,7 @@ def ch_ran(data: dict, scanners: dict) -> bool:
     unreadable, or if a scanner errored and none of the requested ones succeeded (a scanner the platform added
     cannot stand in for the configured set)."""
     if _object(data.get("scan")).get("status") != "completed" \
-            or not data.get("requested_scanners") \
+            or not ch_requested(data) \
             or not ch_skips(data)[1] or ch_findings(data) is None:
         return False
     reasons = ch_reasons(data)

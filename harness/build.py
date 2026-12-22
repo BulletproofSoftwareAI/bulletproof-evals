@@ -248,10 +248,15 @@ def main() -> int:
 
     too_big = []
     scrubbed = scrub_tree(out, os.environ["CLAUDE_CODE_OAUTH_TOKEN"], too_big)
-    counted = token_counter.count(out / "transcripts")
     result = token_counter.stream_result(stream)
-    cross = model_usage_check(counted, result)
     problems = []
+    try:
+        counted = token_counter.count(out / "transcripts")
+        cross = model_usage_check(counted, result)
+    except (OSError, RuntimeError) as exc:  # the rest of the run's record is still saved
+        problems.append(f"the transcripts could not be counted: {exc}")
+        counted = {**dict.fromkeys((*token_counter.FIELDS, "total")), "replies": 0, "files": 0}
+        cross = {"total_ratio": None}
     if counted["replies"] == 0:
         problems.append("no assistant replies in the transcripts: token count impossible")
     ratio = cross["total_ratio"]

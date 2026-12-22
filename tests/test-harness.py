@@ -174,13 +174,13 @@ def breakdown_case():
                 first, reply("f1", "2026-01-01T00:02:00Z", 4)]) + "\n")
             mixed = tokens.count(Path(odd))
         with tempfile.TemporaryDirectory() as odd:  # two projects, one session name; a failed write
-            for project, number, error in (("p", 5, False), ("q", 6, True)):
+            for project, number, error in (("p", 5, False), ("q", 6, True)):  # the same tool id in both
                 (Path(odd) / project).mkdir()
                 (Path(odd) / project / "s.jsonl").write_text("\n".join(json.dumps(e) for e in [
-                    reply(project + "1", "2026-01-01T00:00:00Z", 1, [tool("Write", id=project, file_path=state,
+                    reply(project + "1", "2026-01-01T00:00:00Z", 1, [tool("Write", id="same", file_path=state,
                           content=json.dumps({"current_phase": {"number": number}}))]),
                     {"type": "user", "timestamp": "2026-01-01T00:00:01Z", "message": {"content": [
-                        {"type": "tool_result", "tool_use_id": project, "is_error": error}]}}]) + "\n")
+                        {"type": "tool_result", "tool_use_id": "same", "is_error": error}]}}]) + "\n")
             apart = {p["phase"]: p["output"] for p in tokens.count(Path(odd))["by_phase"]}
         at = tokens._instant("2026-01-01T00:00:00Z")
         moved = tokens._timeline([(at, ("state", "", None, "3")), (at, ("dispatch", "", None, "2")),
@@ -256,6 +256,10 @@ def marker_case():
              ("Write", {"file_path": state, "content": '{"current_phase":{"number":-1}}'}, []),
              ("Bash", {"command": "s['current_phase']['number'] = 3; json.dump(s, open('x-conductor-state.json', 'w'))"}, []),
              ("Bash", {"command": f"grep current_phase {state} 2>/dev/null # current_phase.number = 7"}, []),
+             ("Bash", {"command": f"grep current_phase {state} > snapshot # current_phase.number = 7"}, []),
+             ("Bash", {"command": f"cp {state} old.json # current_phase.number = 7"}, []),
+             ("Bash", {"command": f"perl -pi -e 's/x/current_phase.number = 4/' {state}"}, ["4"]),
+             ("Bash", {"command": f"echo '{{\"current_phase\":{{\"number\":5}}}}' > {state}"}, ["5"]),
              ("Agent", {"description": "Phase 3.5 critic"}, ["3.5"]),
              ("Agent", {"description": "Phase " + "1" * 5000}, [])]
     wrong = [(n, g, phase(n, **g)) for n, g, want in forms if phase(n, **g) != want]
@@ -303,7 +307,16 @@ def hostile_case():
             stopped = True
         finally:
             tokens._lines = real
+        tokens.MAX_LINE, limit = 1000, tokens.MAX_LINE
+        try:
+            tokens.count(root)
+            bounded = False
+        except RuntimeError as exc:
+            bounded = "over 1000 bytes" in str(exc)
+        finally:
+            tokens.MAX_LINE = limit
     check("tokens: a transcript that cannot be read stops the count", stopped)
+    check("tokens: a line too long to read stops the count", bounded)
     rows = {a["agent"]: a for a in got["by_agent"]}
     check("hostile transcripts: counted without a crash, bad values as 0",
           got["total"] == 3 * 7 and got["unparsed_lines"] == 2 and not tokens.breakdown_problems(got),
@@ -472,10 +485,29 @@ def ch_case():
     for odd_counts in ({**none, "high": "1"}, {**none, "high": None}, {"high": 0}):
         check(f"ch: platform counts {odd_counts} do not show a scan is complete",
               not raw_counts(scan={**scan(clean), "findingsCount": odd_counts})["complete"])
-    crashed = raw_counts(scan={**scan({"scanner": "bandit", "status": "error", "findingsCount": 2}),
-                               "findingsCount": {**none, "high": 2}})
+    crashed = raw_counts(scan={"status": "completed", "findingsCount": {**none, "high": 2}, "scannerResults": [
+        {**good, "findingsCount": 0}, {"scanner": "bandit", "status": "error", "findingsCount": 2}]})
     check("ch: findings an errored scanner claims do not void the others",
           crashed["ran"] and crashed["errored_scanners"] == ["bandit"])
+    lost = {"findingsCount": {**none, "high": 1}}
+    quiet_skip = raw_counts(skipped_scanners=[], scan={**scan(
+        {"scanner": "bandit", "status": "skipped", "skipReason": "no_matching_files", "findingsCount": 1}), **lost})
+    check("ch: findings a skipped scanner claims and did not deliver give no counts", not quiet_skip["ran"])
+    unclaimed = raw_counts(scan={**scan({"scanner": "bandit", "status": "error", "findingsCount": 5}), **lost})
+    counted = raw_counts(scan={**scan({"scanner": "bandit", "status": "error", "findingsCount": 5}), **lost,
+                               "scannerResults": [{**good, "findingsCount": 0},
+                                                  {"scanner": "bandit", "status": "error", "findingsCount": 5}]})
+    check("ch: a gap is an errored scanner's only if every other one says it found less",
+          not unclaimed["ran"] and counted["ran"])
+    stale = [raw_counts(findings=[{"scanner": "gitleaks", "severity": "high"}], scan=scan(*rows))
+             for one, two in [({**clean, "findingsCount": 1}, {"scanner": "bandit", "status": "error"})]
+             for rows in ((one, two), (two, one))]
+    check("ch: a stale success beside an error does not void the others",
+          all(s["ran"] and s["high"] == 1 and s["errored_scanners"] == ["bandit"] for s in stale))
+    twice = raw_counts(findings=[{"id": "a", "scanner": "bandit", "severity": "low"}] * 2)
+    check("ch: a finding that is there twice gives no counts", not twice["ran"])
+    check("ch: a list of requested scanners that cannot be read does not count", not any(
+        raw_counts(requested_scanners=r)["ran"] for r in ([{}], "bandit", [""], None)))
     half = raw_counts(skipped_scanners=[None, {"scanner": "bandit", "skipReason": "vacuous_success"}])
     check("ch: one unreadable skip entry does not hide an error in another", not half["ran"]
           and half["errored_scanners"] == ["bandit"] and half["scanners"]["bandit"]["high"] is None)
@@ -511,7 +543,10 @@ def collect_case():
         finally:
             scanners._ch = real
     two = {"meta": {"totalPages": 2}}
-    check("collector: every page is read", pages({"data": [1], **two}, {"data": [2], **two}) == ([1, 2], None))
+    a, b, c = ({"id": n} for n in "abc")
+    check("collector: every page is read", pages({"data": [a], **two}, {"data": [b], **two}) == ([a, b], None))
+    check("collector: pages that overlap are reported",
+          pages({"data": [a, b], **two}, {"data": [b, c], **two})[1])
     check("collector: a page with no list, or an empty page before the last, is reported",
           pages({"data": None})[1] and pages({"data": [1], **two}, {"data": None})[1]
           and pages({"data": [1], **two}, {"data": [], **two})[1] and pages({"data": [], **two})[1])
@@ -521,7 +556,7 @@ def collect_case():
     check("collector: a scan with no findings is not a loss", pages({"data": [], "meta": {"totalPages": 0}})
           == pages({"data": [], "meta": {"totalPages": 1}}) == ([], None))
     check("collector: a full page with no page count is followed by the next",
-          len(pages({"data": [1] * scanners.CH_PAGE}, {"data": [2]})[0]) == scanners.CH_PAGE + 1)
+          len(pages({"data": [{"id": str(n)} for n in range(scanners.CH_PAGE)]}, {"data": [a]})[0]) == scanners.CH_PAGE + 1)
     real = scanners.urllib.request.urlopen, scanners.CH_USER
     def silent(*_a, **_k):
         raise TimeoutError("timed out")
@@ -718,6 +753,10 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     check("rescore --write: a scan that did not run is not promoted by a clean one put in its place",
           res.returncode == 1 and "no scanner errored" in res.stdout and rec["schema_version"] == "1.0",
           f"exit {res.returncode}")
+    raw_path.write_text(json.dumps({**whole, "tool_version": "another"}))
+    res, rec = run(10, "--write")
+    check("rescore --write: refused when another scanner version made the output", res.returncode == 1
+          and "tool_version" in res.stdout and rec["schema_version"] == "1.0", f"exit {res.returncode}")
     raw_path.write_text(json.dumps(whole))
     saved = run_dir / "scans/tokens.json"
     saved.write_text(json.dumps({**old, "total": 11}))
@@ -736,6 +775,13 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
     except RuntimeError as exc:
         refused = "needs a saved count" in str(exc)
     check("rescore --write: a 1.0 record cannot vouch for its own breakdown", refused)
+    split = {k: {**old, "by_agent": [k], "by_phase": []} for k in ("real", "other")}
+    (run_dir / "build.json").write_text(json.dumps({"tokens": old}))
+    saved.write_text(json.dumps(split["real"]))
+    check("rescore: the breakdown is checked against the first saved count that has one",
+          "tokens.by_agent differs from scans/tokens.json" in rescore.token_problems(
+              {"tokens": {**split["other"], "source": "s"}}, run_dir)[0])
+    saved.unlink()
     (run_dir / "away").rename(logs)
     (run_dir / "away.json").rename(run_dir / "build.json")
     run(10, "--write")

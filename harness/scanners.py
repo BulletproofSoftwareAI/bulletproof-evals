@@ -44,6 +44,7 @@ CH_SKIP_TOP = {"data"}
 
 
 CH_PAGE = 500
+CH_MAX_PAGES = 1000
 
 
 def _ch(method: str, path: str, body: dict | None = None, timeout: int = 60) -> dict:
@@ -99,7 +100,7 @@ def stage_source(src: Path, name: str) -> Path:
 def ch_findings(scan_id: str) -> tuple[list, str | None]:
     """Every finding of a scan, and what went wrong if a page could not be read: scoring
     then gives no counts, since the findings kept are not all of them."""
-    findings, page, last = [], 1, None
+    findings, page, seen = [], 1, set()
     while True:
         try:
             res = _ch("GET", f"/scans/{scan_id}/findings?status=all&limit={CH_PAGE}&page={page}")
@@ -114,15 +115,17 @@ def ch_findings(scan_id: str) -> tuple[list, str | None]:
         pages = meta.get("totalPages") or meta.get("pages")
         if pages is not None and type(pages) is not int:
             return findings, f"page {page}: the number of pages is {str(pages)[:40]!r}"
-        if batch and batch == last:
-            return findings, f"page {page} repeats the page before it"
+        ids = {f["id"] for f in batch if isinstance(f, dict) and isinstance(f.get("id"), str)}
+        if ids & seen or page > CH_MAX_PAGES or (batch and not ids and page > 1):
+            return findings, f"page {page} repeats findings, or cannot be told from the ones before it"
+        seen |= ids
         findings.extend(batch)
         if not batch and pages and pages > 1:
             return findings, f"page {page} of {pages} is empty"
         # With no page count, a full page may have another after it.
         if page >= (pages or 1) and (pages or len(batch) < CH_PAGE):
             return findings, None
-        page, last = page + 1, batch
+        page += 1
 
 
 def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
@@ -146,7 +149,9 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
         time.sleep(10)
     findings, lost = ch_findings(scan_id)
     try:
-        listed = (_ch("GET", f"/scans/{scan_id}/dispositions").get("data") or {}).get("skippedScanners")
+        listed = _ch("GET", f"/scans/{scan_id}/dispositions")
+        for key in ("data", "skippedScanners"):
+            listed = listed.get(key) if isinstance(listed, dict) else None
         # Kept whole: scoring reads the reasons of scanners the platform added too. Not a list
         # means the platform did not say, never "none skipped".
         skipped = (listed if isinstance(listed, list)

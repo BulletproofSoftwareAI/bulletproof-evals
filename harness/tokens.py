@@ -18,7 +18,7 @@ Method (fixed in PLAN task 7 and used unchanged for both arms):
     dispatch description (N may be decimal, 2.5 say). A main-session reply takes the
     phase in force at its time; a subagent keeps one phase for its whole life, the one the
     main session's dispatch of it names, or else the one in force when it was dispatched (or
-    started, if no dispatch of it is found). A call that failed sets no phase. Work before any
+    started, if no dispatch of it is found). A Write or Edit that failed sets no phase. Work before any
     marker, and every reply of a build with no markers, is "unmarked". The markers are
     read from text, so a phase change written some other way is noticed only at the next
     marker: the total is exact, the split by phase is as good as the markers.
@@ -62,8 +62,14 @@ STATE_PHASE = re.compile(
 # An Edit of the state file that starts at the number itself, naming no key it belongs to.
 STATE_EDIT = re.compile(r"""\s*["']number["']\s*:\s*["']?""" + _N)
 STATE_FILE = "conductor-state.json"
-# A command that could change a file. One that only reads the state file sets no phase.
-WRITES = re.compile(r"(?<![0-9&=-])>(?![&=])|\bwrite|\bdump\(|\b(?:mv|cp|tee|sponge)\b|\s-i|--in-place|\bsave")
+# A command that writes the state file: it is where output goes, or a script saves to a file.
+_STATE_ARG = r"[^\n;&|]*?(?<![\w.-])conductor-state\.json(?![\w.-])"
+WRITES = re.compile(
+    r"(?<![0-9&=-])>>?\s*[\"']?[^\s\"';&|]*(?<![\w.-])conductor-state\.json(?![\w.-])"
+    r"|\b(?:mv|cp)\b" + _STATE_ARG + r"[\"']?\s*(?:$|[\n;&|)])|\b(?:tee|sponge)\b" + _STATE_ARG
+    + r"|\b(?:sed|perl|yq)\b[^\n;&|]*?\s(?:-\w*i|--in-place)" + _STATE_ARG
+    + r"|\bdump\(|\.write(?:_text|FileSync|File)?\(")
+MAX_LINE = 64 * 2**20  # bytes; a longer line or sidecar is not read
 STATE_IN_COMMAND = re.compile(r"(?<![\w.-])conductor-state\.json(?![\w.-])")
 NAMED_PHASE = re.compile(r"\bphase\s*" + _N, re.I)
 
@@ -125,7 +131,8 @@ def _events(entry: dict) -> list[tuple]:
             text = "\n".join((command, _text(given.get("content")), _text(given.get("new_string"))))
             hits = [a or b for a, b in STATE_PHASE.findall(text)]
             if hits:
-                found.append(("state", tool, None, _phase(hits[-1])))
+                # A shell command that failed may have written the file first: its id is not kept.
+                found.append(("state", "" if name == "Bash" else tool, None, _phase(hits[-1])))
             elif name == "Edit":
                 old, new = (STATE_EDIT.match(_text(given.get(k))) for k in ("old_string", "new_string"))
                 if old and new:
@@ -163,7 +170,8 @@ def _agent(path: Path, is_main: bool) -> dict:
     side = path.with_name(path.stem + ".meta.json")
     if side.is_file() and not side.is_symlink():
         try:
-            meta = _load(side.read_text(errors="replace"))
+            with open(side, "rb") as handle:
+                meta = _load(handle.read(MAX_LINE).decode(errors="replace"))
         except OSError:  # unreadable: the agent keeps its file name
             pass
     meta = meta if isinstance(meta, dict) else {}
@@ -191,7 +199,10 @@ def _lines(path: Path):
     """A file's lines as bytes, one at a time, split at newlines only: a JSON string may hold
     U+2028 and its like as they are."""
     with open(path, "rb") as handle:
-        yield from handle
+        while line := handle.readline(MAX_LINE + 1):
+            if len(line) > MAX_LINE:
+                raise RuntimeError(f"{path.name} has a line over {MAX_LINE} bytes: not counted")
+            yield line
 
 
 def _stop(error: OSError):
@@ -209,7 +220,7 @@ def count(transcripts: Path) -> dict:
     files.sort(key=lambda p: p in subagents)  # a reply copied into a subagent's file stays main's
     bad = 0
     events: dict[Path, list[tuple]] = {}  # per main session
-    failed: set[str] = set()  # tool calls that came back as an error changed nothing
+    failed: set[tuple] = set()  # (session, tool id) of calls that came back as an error
     known: set[str] = set()  # ids of main-session entries: a subagent's file may start with copies
     started: dict[Path, datetime] = {}
     for path in files:
@@ -228,7 +239,7 @@ def count(transcripts: Path) -> dict:
             ids = {_text(entry.get("uuid")), _text(message.get("id"))} - {""}
             if path not in subagents:
                 known |= ids
-                failed |= {_text(b.get("tool_use_id")) for b in _blocks(entry, "tool_result")
+                failed |= {(_session(path, transcripts), _text(b.get("tool_use_id"))) for b in _blocks(entry, "tool_result")
                            if b.get("is_error") is True}
             elif when and not ids & known:
                 started[path] = min(when, started.get(path, when))
@@ -249,7 +260,8 @@ def count(transcripts: Path) -> dict:
             held = replies.get(key)
             if held is None or _amount(usage.get("output_tokens")) > _amount(held[0].get("output_tokens")):
                 replies[key] = (usage, model, path, when)
-    events = {session: [e for e in said if not e[1][1] or e[1][1] not in failed]
+    # A Write or Edit that failed changed nothing. A subagent may do its work and then fail.
+    events = {session: [e for e in said if e[1][0] == "dispatch" or (session, e[1][1]) not in failed]
               for session, said in events.items()}
     timelines = {session: _timeline(said) for session, said in events.items()}
     dispatches = {(session, event[1]): (when, event[3]) for session, said in events.items()

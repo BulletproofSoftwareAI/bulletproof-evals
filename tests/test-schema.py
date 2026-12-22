@@ -111,7 +111,7 @@ CASES = [
     ("negative: a skipped scanner with some counts",
      broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(
          status="skipped", reason="x", high=0))), False),
-    ("negative: a token total with no breakdown", broken(lambda r: r["tokens"].update(total=10)), False),
+    ("negative: a token total with no breakdown", counted(by_agent=None, by_phase=None), False),
     ("negative: per-phase tokens missing",
      broken(lambda r: r["tokens"].pop("by_phase")), False),
     ("negative: unknown arm", broken(lambda r: r.update(arm="other")), False),
@@ -124,7 +124,9 @@ CASES = [
     ("negative: unknown top-level field (e.g. llm_judge_score)",
      broken(lambda r: r.update(llm_judge_score=9)), False),
     ("negative: negative token count",
-     broken(lambda r: r["tokens"].update(total=-1)), False),
+     counted(input=-1), False),
+    ("negative: ran with a requested scanner missing", broken(lambda r: (partial_into(r), missing_into(r),
+        r["scores"]["code_hardener"].update(complete=False))), False),
     ("negative: intervention without kind",
      broken(lambda r: r["human_interventions"].append(
          {"at": "2000-01-01T00:00:00Z", "description": "x"})), False),

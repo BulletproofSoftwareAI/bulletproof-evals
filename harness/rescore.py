@@ -77,16 +77,21 @@ def token_evidence(run_dir: Path) -> list[tuple[str, dict]]:
     return [(name, count) for name, count in found if count.get("replies") or count.get("total") is not None]
 
 
+def split_evidence(evidence: list[tuple[str, dict]]) -> dict | None:
+    return next((count for _name, count in evidence if "by_agent" in count and "by_phase" in count), None)
+
+
 def token_problems(record: dict, run_dir: Path) -> tuple[list[str], str]:
     """What is wrong with a record's token block, and what it was checked against."""
     toks, evidence = record["tokens"], token_evidence(run_dir)
     if toks.get("total") is None:
         return (["the record has no token total but the run was measured"] if evidence else []), "not measured"
     problems = token_counter.breakdown_problems(toks)
-    for n, (name, count) in enumerate(evidence):
-        # The strongest evidence settles the breakdown; a weaker one was counted from the same
-        # transcripts, perhaps by an earlier version of the counter, and must agree on totals.
-        parts = (*token_counter.FIELDS, "total", *(("by_agent", "by_phase") if n == 0 else ()))
+    settles = split_evidence(evidence)
+    for name, count in evidence:
+        # The strongest evidence that has a breakdown settles it; a weaker one was counted from
+        # the same transcripts, perhaps by an earlier version of the counter. All give the totals.
+        parts = (*token_counter.FIELDS, "total", *(("by_agent", "by_phase") if count is settles else ()))
         problems += [f"tokens.{part} differs from {name}" for part in parts
                      if part in count and diff(count[part], toks.get(part))]
     return problems, f"checked against {evidence[0][0]}" if evidence else "checked only to add up"
@@ -108,6 +113,7 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     for name, old in record["scores"].items():
         new = again[name]
         if name == "code_hardener" and record["schema_version"] == "1.0":
+            changed += diff(*({k: s.get(k) for k in ("tool_version", "raw_output_path")} for s in (old, new)), name)
             if not old.get("ran"):
                 # Only the rule for errored scanners can turn an old "did not run" into a score.
                 if new["ran"] and not new["errored_scanners"]:
@@ -123,7 +129,7 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
         evidence = token_evidence(run_dir)
         if record["schema_version"] == "1.0" and (not evidence or set(parts) & set(toks)):
             raise RuntimeError("a 1.0 record has no breakdown of its own, and needs a saved count to get one")
-        full = token_counter.with_breakdown(evidence[0][1] if evidence else toks, run_dir / "transcripts")
+        full = token_counter.with_breakdown(split_evidence(evidence) or toks, run_dir / "transcripts")
         parts = {k: full[k] for k in parts}
     new = {**record, "schema_version": "1.1", "scores": again,
            "tokens": {**{k: v for k, v in toks.items() if k != "source"}, **parts,
