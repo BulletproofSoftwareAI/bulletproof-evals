@@ -31,7 +31,10 @@ def diff(a, b, path=""):
     if isinstance(a, dict) and isinstance(b, dict):
         out = []
         for key in sorted(set(a) | set(b)):
-            out += diff(a.get(key), b.get(key), f"{path}.{key}")
+            if key not in a or key not in b:
+                out.append(f"{path}.{key}: only in the {'record' if key in a else 'recomputed scores'}")
+            else:
+                out += diff(a[key], b[key], f"{path}.{key}")
         return out
     return [] if a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
 
@@ -46,11 +49,13 @@ def rewrite(record: dict, again: dict, run_dir: Path) -> dict:
     if lost:
         raise RuntimeError(f"a score the record has could not be recomputed: {', '.join(lost)}")
     toks = record["tokens"]
+    saved = run_dir / "build.json"
+    known = (json.loads(saved.read_text()).get("tokens") if saved.exists() else None) or toks
     if toks.get("total") is None:
+        if known.get("total") is not None or (run_dir / "transcripts").is_dir():
+            raise RuntimeError("the record has no token total but the run was measured")
         parts = {"by_agent": None, "by_phase": None}
     else:
-        saved = run_dir / "build.json"
-        known = json.loads(saved.read_text())["tokens"] if saved.exists() else toks
         full = token_counter.with_breakdown(known, run_dir / "transcripts")
         if any(full[k] != toks[k] for k in (*token_counter.FIELDS, "total")):
             raise RuntimeError("the saved token count differs from the record's")
@@ -89,11 +94,15 @@ def main() -> int:
         problems, notes = diff(record["scores"], again), []
         if record["schema_version"] != "1.1":
             problems.append(f"record format {record['schema_version']}, not 1.1 (--write upgrades it)")
-        elif record["tokens"].get("total") is not None:
+        elif record["tokens"].get("total") is None:
+            problems += [f"tokens.{k} is set but the total is null" for k, v in record["tokens"].items()
+                         if k != "source" and v is not None]
+        else:
             problems += token_counter.breakdown_problems(record["tokens"])
             saved = path.parent / "build.json"
-            counted = json.loads(saved.read_text())["tokens"] if saved.exists() else {}
-            problems += [f"tokens.{part} differs from build.json" for part in ("by_agent", "by_phase")
+            counted = (json.loads(saved.read_text()).get("tokens") if saved.exists() else None) or {}
+            problems += [f"tokens.{part} differs from build.json"
+                         for part in (*token_counter.FIELDS, "total", "by_agent", "by_phase")
                          if part in counted and counted[part] != record["tokens"].get(part)]
             logs = path.parent / "transcripts"
             if logs.is_dir():
@@ -102,17 +111,23 @@ def main() -> int:
                              ("by_agent", "by_phase", "total") if counted[part] != record["tokens"].get(part)]
             else:
                 notes.append("token breakdown not recounted: no transcripts here")
-        if problems and a.write:
+        if problems and a.write and record["schema_version"] not in ("1.0", "1.1"):
+            problems.append("not rewritten: unknown record format")
+        elif problems and a.write:
             try:
                 new = rewrite(record, again, path.parent)
             except RuntimeError as exc:
                 problems.append(f"not rewritten: {exc}")
             else:
-                path.write_text(json.dumps(new, indent=2) + "\n")
-                print(f"WROTE {path.relative_to(a.runs)}")
-                for p in problems:
-                    print(f"  {p}")
-                problems = []
+                text = json.dumps(new, indent=2) + "\n"
+                if "sk-ant-" in text:
+                    problems.append("not rewritten: the new record would hold an sk-ant- token shape")
+                else:
+                    path.write_text(text)
+                    print(f"WROTE {path.relative_to(a.runs)}")
+                    for p in problems:
+                        print(f"  {p}")
+                    problems = []
         # Nothing committed with a run may hold a login (build.py scrubs; this re-checks).
         # Only what is committed: record.json, build.json and scans/ (workspace/, transcripts/
         # and the stream log are git-ignored and may legitimately mention the string).
@@ -130,8 +145,10 @@ def main() -> int:
         else:
             ht, cov = again["hidden_tests"], again["requirement_coverage"]
             ch = again["code_hardener"]
-            partial = (f"; Code Hardener PARTIAL, errored and not counted: "
-                       f"{', '.join(ch['errored_scanners'])}" if ch["errored_scanners"] else "")
+            partial = "" if ch["complete"] else (
+                "; Code Hardener PARTIAL" if ch["ran"] else "; Code Hardener NOT SCORED")
+            if ch["errored_scanners"]:
+                partial += f", errored and not counted: {', '.join(ch['errored_scanners'])}"
             print(f"OK   {rel}: hidden {ht['passed']}/{ht['total']}, coverage "
                   f"{cov['criteria_met']}/{cov['criteria_total']}, scanners reproduced "
                   "(scores only: tokens and completion come from build.json and are not recomputed)"

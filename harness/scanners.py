@@ -123,8 +123,10 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
             break
         page += 1
     try:
-        skipped = [s for s in (_ch("GET", f"/scans/{scan_id}/dispositions").get("data") or {})
-                   .get("skippedScanners") or [] if s.get("scanner") in CH_SCANNERS]
+        listed = (_ch("GET", f"/scans/{scan_id}/dispositions").get("data") or {}).get("skippedScanners")
+        # Not a list means the platform did not say: kept as such, never read as "none skipped".
+        skipped = ([s for s in listed if s.get("scanner") in CH_SCANNERS] if isinstance(listed, list)
+                   else "dispositions unavailable: no skippedScanners list in the answer")
     except RuntimeError as exc:
         skipped = f"dispositions unavailable: {exc}"
     raw = {"tool_version": ch_version(), "project_id": project["id"], "scan_id": scan_id,

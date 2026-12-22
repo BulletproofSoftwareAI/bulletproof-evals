@@ -34,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "harness"))
 import build  # noqa: E402
+import rescore  # noqa: E402
 import scoring  # noqa: E402
 import tokens  # noqa: E402
 
@@ -141,7 +142,7 @@ def breakdown_case():
         subs.mkdir(parents=True)
         (Path(tmp) / "-work/s1.jsonl").write_text("\n".join(json.dumps(e) for e in [
             reply("a", "2026-01-01T00:00:00Z", 1),
-            reply("b", "2026-01-01T00:01:00Z", 2, [tool("Bash", command="s['current_phase']={\"number\":1}")]),
+            reply("b", "2026-01-01T00:01:00Z", 2, [tool("Bash", command="conductor-state.json s['current_phase']={\"number\":1}")]),
             reply("c", "2026-01-01T00:02:00Z", 4, [tool("Agent", description="Phase 3 builder")]),
             reply("c", "2026-01-01T00:02:01Z", 4, [tool("Bash", command="grep current_phase x")]),
             reply("d", "2026-01-01T00:04:00Z", 8)]) + "\n")
@@ -150,6 +151,12 @@ def breakdown_case():
             (subs / f"{name}.jsonl").write_text(json.dumps(reply(mid, at, 16)) + "\n")
             (subs / f"{name}.meta.json").write_text(json.dumps({"agentType": "t", "description": desc}))
         got = tokens.count(Path(tmp))
+        with tempfile.TemporaryDirectory() as two:  # another session starts mid-phase
+            shutil.copytree(Path(tmp) / "-work", Path(two) / "-work")
+            (Path(two) / "-work/s2.jsonl").write_text(
+                json.dumps(reply("z", "2026-01-01T00:03:00.5+00:00", 32, [{"type": "text", "text": "a\u2028b"}]),
+                           ensure_ascii=False) + "\n")
+            both = {p["phase"]: p["output"] for p in tokens.count(Path(two))["by_phase"]}
         lost = {k: v for k, v in got.items() if k != "by_agent"}
         again = tokens.with_breakdown(lost, Path(tmp))
         try:
@@ -162,6 +169,10 @@ def breakdown_case():
     phases = {p["phase"]: p["output"] for p in got["by_phase"]}
     check("breakdown: replies land in the phase in force, subagents in one phase",
           phases == {"unmarked": 1, "1": 2 + 16, "3": 4 + 8 + 16}, json.dumps(phases))
+    check("breakdown: a session's phases do not reach another session, and a line separator "
+          "inside a string does not split its line", both == {**phases, "unmarked": 1 + 32}, json.dumps(both))
+    check("breakdown: a saved breakdown with a malformed row is reported, not a crash",
+          len(tokens.breakdown_problems({**got, "by_agent": [{}]})) == 1)
     agents = {a["agent"]: (a["phase"], a["phase_source"], a["total"]) for a in got["by_agent"]}
     check("breakdown: each agent named with its phase and tokens",
           agents == {"s1": (None, "time", 79), "agent-x": ("3", "description", 32),
@@ -171,7 +182,7 @@ def breakdown_case():
     bad = json.loads(json.dumps(got))
     bad["by_phase"][0]["output"] += 1
     check("breakdown: a part that does not add up, or is missing, is reported",
-          len(tokens.breakdown_problems(bad)) == 1 and len(tokens.breakdown_problems(lost)) == 1)
+          len(tokens.breakdown_problems(bad)) == 2 and len(tokens.breakdown_problems(lost)) == 1)
     check("breakdown: a count saved without one is recounted, and refused if totals differ",
           again == got and refused)
 
@@ -182,16 +193,18 @@ def marker_case():
         return tokens._markers({"message": {"content": [
             {"type": "tool_use", "name": name, "input": given}]}}, "2")
     state = "/work/conductor-state.json"
-    forms = [("Write", {"content": '{"current_phase": {\n "name": "x", "number": "2.5"}}'}, ["2.5"]),
-             ("Bash", {"command": "s['current_phase']={\"number\":1}; s['current_phase']['number'] = 3"}, ["3"]),
-             ("Bash", {"command": "jq '.current_phase.number = 4' f"}, ["4"]),
+    forms = [("Write", {"file_path": state, "content": '{"current_phase": {\n "name": "x", "number": "2.5"}}'}, ["2.5"]),
+             ("Bash", {"command": f"{state}; s['current_phase']={{\"number\":1}}; s['current_phase']['number'] = 3"}, ["3"]),
+             ("Bash", {"command": f"jq '.current_phase.number = 4' {state}"}, ["4"]),
              ("Edit", {"file_path": state, "old_string": '"number": 2,', "new_string": '"number": 3,\n "name"'}, ["3"]),
              ("Edit", {"file_path": state, "old_string": '"number": 6,', "new_string": '"number": 7,'}, []),
              ("Edit", {"file_path": state, "old_string": '"current_step": {"number": 2',
                        "new_string": '"current_step": {"number": 7'}, []),
              ("Edit", {"file_path": "/work/app.py", "old_string": '"number": 2', "new_string": '"number": 3'}, []),
-             ("Bash", {"command": "s['current_phase']={'number': \u0663}"}, []),
-             ("Bash", {"command": "if s['current_phase']['number'] == 3: pass"}, []),
+             ("Bash", {"command": f"{state}; s['current_phase']={{'number': \u0663}}"}, []),
+             ("Bash", {"command": f"{state}; if s['current_phase']['number'] == 3: pass"}, []),
+             ("Write", {"file_path": "/work/README.md", "content": '{"current_phase":{"number":4}}'}, []),
+             ("Agent", {"description": "Phase 2.345"}, []),
              ("Agent", {"description": "Phase 3.5 critic"}, ["3.5"]),
              ("Agent", {"description": "Phase " + "1" * 5000}, [])]
     wrong = [(n, g, phase(n, **g)) for n, g, want in forms if phase(n, **g) != want]
@@ -211,14 +224,15 @@ def hostile_case():
         (root / "s.jsonl").write_text("\n".join([
             line(good), line({"output_tokens": -50}, id="n"), line({"output_tokens": "abc"}, id="o"),
             line({"output_tokens": 10**400}, id="big"),
-            line(good, id=["list"]), line(good, id="p", model=["list"]),
+            line(good, id=["list"]), line(good, id="p", model="m sk-ant-api03-" + "x" * 500),
             json.dumps({"type": "assistant", "message": "text"}), "[" * 200_000, "9" * 5000,
             '{"type":"assistant","message":{"id":"q","usage":{"output_tokens":Infinity}}}']) + "\n")
         for name, meta in (("agent-a", "[" * 200_000), ("agent-b", '{"description":' + "9" * 5000 + "}"),
                            ("agent-c", json.dumps({"agentType": "main", "description": "x" * 95 + " Phase 12"}))):
             (subs / f"{name}.jsonl").write_text(line(good, id=name) + "\n")
             (subs / f"{name}.meta.json").write_text(meta)
-        (subs / "agent-link.jsonl").symlink_to(subs / "agent-a.jsonl")
+        (root / "elsewhere.txt").write_text(line(good, id="linked", model="sk-ant-" + "x" * 500) + "\n")
+        (subs / "agent-link.jsonl").symlink_to(root / "elsewhere.txt")
         (root / "real.json").write_text(json.dumps({"agentType": "linked"}))
         (subs / "agent-d.jsonl").write_text(line(good, id="d") + "\n")
         (subs / "agent-d.meta.json").symlink_to(root / "real.json")
@@ -229,7 +243,9 @@ def hostile_case():
           f"{got['total']}, {got['unparsed_lines']} unparsed")
     check("hostile transcripts: a subagent cannot pose as the main session, links are not followed",
           rows["agent-c"]["type"] != "main" and rows["agent-c"]["phase"] == "12" and "agent-link" not in rows
-          and rows["agent-d"]["type"] == "unknown")
+          and rows["agent-d"]["type"] == "unknown" and got["subagent_files"] == 4)
+    check("hostile transcripts: no login or long text reaches the record",
+          "sk-ant-" not in json.dumps(got) and max(map(len, got["by_model"])) <= 100)
 
 
 def ch_case():
@@ -286,6 +302,31 @@ def ch_case():
     cut = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "file-inventory": "skipped"},
               nofiles + [{"scanner": "file-inventory", "skipReason": "file_inventory_truncated"}])
     check("ch: files left unread means not complete", cut["ran"] and not cut["complete"])
+    sly = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped"}, nofiles)
+    with tempfile.TemporaryDirectory() as tmp:
+        raw = Path(tmp) / "ch.json"
+        base = {"requested_scanners": ["bandit"], "findings": [], "scan": {"status": "completed",
+                "scannerResults": [{"scanner": "bandit", "status": "success"},
+                                   {"scanner": "x", "status": "error", "skipReason": "not_in_profile"}]}}
+        raw.write_text(json.dumps({**base, "skipped_scanners": []}))
+        hidden_error = scoring.ch_counts(raw)
+        raw.write_text(json.dumps({**base, "skipped_scanners": [None]}))
+        unreadable = scoring.ch_counts(raw)
+    check("ch: an added scanner's error is never dropped for its skip reason",
+          sly["complete"] and hidden_error["errored_scanners"] == ["x"] and not hidden_error["complete"])
+    check("ch: a skip list with an unreadable entry does not count", not unreadable["ran"])
+    mixed = [rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped"},
+                 [{"scanner": "checkov", "skipReason": r} for r in order])["ran"]
+             for order in (("no_matching_files", "timeout"), ("timeout", "no_matching_files"))]
+    check("ch: a no-files skip does not excuse another reason for the same scanner", mixed == [False, False])
+    other = rec({"gitleaks": "success", "bandit": "timeout", "checkov": "skipped"}, nofiles)
+    check("ch: any status but success or skipped is an error", other["errored_scanners"] == ["bandit"]
+          and other["scanners"]["bandit"]["high"] is None and not other["complete"])
+    alone = rec({"checkov": "skipped", "spectral": "error"}, nofiles, requested=("checkov",))
+    check("ch: an added scanner's error with nothing that succeeded does not count", not alone["ran"])
+    quiet = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "llm-x": "skipped"},
+                nofiles + [{"scanner": "llm-x", "skipReason": "llm_not_opted_in"}])
+    check("ch: a scanner never asked for is not listed", "llm-x" not in quiet["scanners"])
     broke = rec({"gitleaks": "success", "bandit": "success", "checkov": "skipped", "spectral": "error"}, nofiles)
     check("ch: an added scanner that errored is named", broke["errored_scanners"] == ["spectral"]
           and broke["ran"] and not broke["complete"])
@@ -395,6 +436,14 @@ def write_case(hidden: Path, runs: Path, rec_path: Path):
                          capture_output=True, text=True)
     check("rescore: an invented breakdown differs from the transcripts",
           res.returncode == 1 and "by_agent differs" in res.stdout, f"exit {res.returncode}")
+    rec["schema_version"] = "2.0"
+    rec_path.write_text(json.dumps(rec))
+    res = subprocess.run([str(ROOT / "scripts/rescore.sh"), str(hidden), str(runs), "--write"],
+                         capture_output=True, text=True)
+    check("rescore --write: an unknown record format is refused", res.returncode == 1
+          and "unknown record format" in res.stdout and '"2.0"' in rec_path.read_text(), f"exit {res.returncode}")
+    check("rescore: a missing count is a difference from null",
+          rescore.diff({"high": None}, {}) != [] and rescore.diff({"high": None}, {"high": None}) == [])
     err = run_dir / "scans/hidden-tests.attempt-1.host-check-after.txt"
     log = run_dir / "scans/hidden-tests.attempt-1.stderr.txt"
     held = log.read_text(), (run_dir / "scans/hidden-tests.attempt-1.stdout.jsonl").read_text()

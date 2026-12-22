@@ -45,13 +45,29 @@ def partial(errored_counts):
     return broken(mutate)
 
 
+def partial_into(record):
+    record["scores"] = partial(NULLS)["scores"]
+
+
 def broken_complete():
     record = partial(NULLS)
     record["scores"]["code_hardener"].update(complete=True, errored_scanners=[])
     return record
 
 
+def counted(phase="2.5", **change):
+    """A record with a filled token block of one agent and one phase."""
+    row = {"input": 1, "output": 2, "cache_read": 3, "cache_creation": 4, "total": 10}
+    agent = {"agent": "s", "type": "t", "description": None, "phase": phase, "phase_source": "time",
+             "models": ["m"], "replies": 1, "max_context": 8, **row}
+    return broken(lambda r: r["tokens"].update(
+        **{**row, "by_agent": [agent], "by_phase": [{"phase": phase, "replies": 1, **row}], **change}))
+
+
 CASES = [
+    ("positive: a filled token breakdown", counted(), True),
+    ("negative: a phase that is not a number", counted(phase="two"), False),
+    ("negative: a total with one breakdown missing", counted(by_agent=None), False),
     ("positive: fixture record validates", VALID, True),
     ("positive: one scanner errored, the others counted", partial(NULLS), True),
     ("negative: an errored scanner with zero counts", partial(dict.fromkeys(COUNTS, 0)), False),
@@ -60,6 +76,10 @@ CASES = [
      broken(lambda r: r["scores"]["code_hardener"].update(COUNTS)), False),
     ("negative: errored_scanners missing",
      broken(lambda r: r["scores"]["code_hardener"].pop("errored_scanners")), False),
+    ("negative: an errored scanner with no reason",
+     broken(lambda r: (partial_into(r), r["scores"]["code_hardener"]["scanners"]["bandit"].update(reason=None))),
+     False),
+    ("negative: a token total with no breakdown", broken(lambda r: r["tokens"].update(total=10)), False),
     ("negative: per-phase tokens missing",
      broken(lambda r: r["tokens"].pop("by_phase")), False),
     ("negative: unknown arm", broken(lambda r: r.update(arm="other")), False),
