@@ -71,7 +71,10 @@ jobs:
         run: python3 tests/test-docs-only-rule.py
       - name: Install jsonschema
         if: needs.changes.outputs.code != 'false'
-        run: python3 -m pip install --quiet jsonschema==4.26.0
+        run: 'python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/requirements-ci.txt'
+      - name: Seal manifest, syntax, quiet rule, the two scores, list of cases
+        if: needs.changes.outputs.code != 'false'
+        run: python3 tests/test-repository.py
       - name: Run record schema
         if: needs.changes.outputs.code != 'false'
         run: python3 tests/test-schema.py
