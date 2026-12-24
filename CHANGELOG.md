@@ -1,0 +1,32 @@
+# Changelog
+
+This repository has no releases. Changes are listed by date, newest first.
+
+## 2026-12-24
+
+- Added this changelog, with the earlier changes, and the shared `release-notes` workflow, which
+  requires a line here for every change.
+
+## 2026-12-23
+
+- README: the hidden tests are sealed; it now lists the harness, the arms and the PRDs (#14).
+
+## 2026-12-22
+
+- Continuous integration added, and its gaps closed (#10, #11).
+- Run files and fixes from the first runs (#9, #12), and handling of an app that hangs (#13).
+
+## 2026-12-20
+
+- Sealed the hidden acceptance tests (#4).
+- Added the run harness, scorers, controls and arm files (#5).
+- The builder reaches only Anthropic and the package registries, through an allow-list proxy; no
+  web search (#6).
+
+## 2026-12-17
+
+- Added the overview media and regenerated the README infographic (#2, #3).
+
+## 2026-12-14
+
+- Created the repository: the benchmark plan and the slot for the sealed tests' hash.
