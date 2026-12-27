@@ -30,16 +30,23 @@ def diff(a, b, path="", old=False):
     return [] if a == b else [f"{path}: record {a!r} != recomputed {b!r}"]
 
 
-def rescore(path: Path, hidden: Path, out: Path | None, why: str, run: Path) -> tuple[list[str], dict]:
-    """(problems, scores) of one run; with out, a new record in today's format is written there."""
+def rescore(path: Path, hidden: Path, out: Path | None, why: str, run: Path, tree: str) -> tuple[list[str], dict]:
+    """(problems, scores) of one run; with out, a new record in today's format is written there. tree: the seal in force."""
     record, scans = read_json(path), run / "scans"
     letter = PRD_LETTER.get(record["prd_id"])
+    if not letter and record["prd_id"] != "fixture-prd":
+        raise BadRun(f"{path}: names a PRD that this benchmark does not have: {record['prd_id']}")
+    sealed = (record.get("seal") or {}).get("manifest_tree_sha256")
+    if letter and sealed != tree:  # its attempts ran other tests: such a run is void (sealed/README.md)
+        raise BadRun(f"{path}: was made under another seal ({sealed}) than the one in force ({tree}); it is void and not scored again")
     # The task 7 fixture PRD has no hidden tests: scanners only.
     again = scoring.all_scores(letter, scans, hidden) if letter else {**record["scores"], **scoring.scanner_scores(scans)}
     build = read_json(run / "build.json") if (run / "build.json").exists() else {}
     tokens = scoring.token_block(build) if build.get("tokens") else record["tokens"]
     sums, old = checksums(scans, run), record["schema_version"] == "1.0"
     changed = diff(record["scores"], again, old=old) + diff({k: record["tokens"].get(k) for k in (*FIELDS, "total")}, tokens, ".tokens", old=True)
+    if not build.get("tokens") and any(record["tokens"].get(k) is not None for k in (*FIELDS, "total")):
+        changed.append("build.json: has no token count to compare the record's with")
     changed += [f"{name}: changed, added or removed since the record was written (SHA-256 {was} != {sums.get(name)})"
                 for name, was in sorted((dict.fromkeys(sums) | record.get("raw_files", sums)).items()) if was != sums.get(name)]
     # What is committed with a run must not hold a login (build.py scrubs; this re-checks).
@@ -66,6 +73,7 @@ def main() -> int:
     if seal.returncode != 0:
         print(f"REFUSED: verify-seal exited {seal.returncode}; nothing was scored")
         return 3
+    tree = seal.stdout.rpartition("(tree-sha256 ")[2].partition(")")[0]  # as verify-seal.sh prints it
     records = sorted(a.runs.glob("*/*/run-*/record.json"))
     if not records:
         print(f"no run records under {a.runs}")
@@ -74,7 +82,7 @@ def main() -> int:
     for path in records:
         rel = path.relative_to(a.runs)
         try:
-            problems, again = rescore(path, a.hidden.resolve(), a.out and a.out / rel, a.why, (a.raw or a.runs) / rel.parent)
+            problems, again = rescore(path, a.hidden.resolve(), a.out and a.out / rel, a.why, (a.raw or a.runs) / rel.parent, tree)
         except Exception as exc:  # noqa: BLE001 - one bad run never stops the others
             problems = [str(exc) if isinstance(exc, BadRun) else f"cannot be scored: {type(exc).__name__}: {exc}"]
         if problems:

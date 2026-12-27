@@ -14,6 +14,8 @@ This repository has no releases. Changes are listed by date, newest first.
   in the scans folder). Attempts of other content, or without that note, stop the scoring.
 - A failed start of the app no longer uses up the one repeat of ZAP or Nuclei: up to two failed starts
   and two good ones.
+- `rescore.py` no longer says OK for a record it cannot check: an unknown PRD and a run made under
+  another seal are refused, and token counts that `build.json` cannot confirm are named.
 
 ## 2026-12-24
 

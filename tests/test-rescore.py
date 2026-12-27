@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -40,7 +41,7 @@ def check(label, ok, detail=""):
         failures.append(label)
 
 
-def make_run(run: Path, hidden: Path, arm: str, crashed=()):
+def make_run(run: Path, hidden: Path, arm: str, seal: str, crashed=()):
     """An invented scored run; the scanners in `crashed` ended with an error."""
     scans = run / "scans"
     scans.mkdir(parents=True)
@@ -62,6 +63,7 @@ def make_run(run: Path, hidden: Path, arm: str, crashed=()):
     record = json.loads((ROOT / "tests/fixtures/run-record.valid.json").read_text())
     record.update(schema_version="1.1", run_id=f"prd-a-{arm}-run-1", prd_id="prd-a", arm=arm, run_index=1,
                   scores=scoring.all_scores("A", scans, hidden), raw_files=runfiles.checksums(scans, run))
+    record["seal"]["manifest_tree_sha256"] = seal
     (run / "record.json").write_text(json.dumps(record))
     (run / "build.json").write_text("{}")
     return record
@@ -83,14 +85,15 @@ def main():
         (hidden / "launch.py").write_text(LAUNCH)
         (hidden / "criteria-map.json").write_text(json.dumps({"PRD-A": {"A-01": ["A-01-t1"], "A-S01": ["A-S01-t1"]}}))
         subprocess.run([str(repo / "scripts/seal.sh"), str(hidden)], check=True, capture_output=True)
+        seal = re.search(r"^# tree-sha256: (\w+)$", (repo / "sealed/MANIFEST.sha256").read_text(), re.M).group(1)
 
         def rescore(*more):
             res = subprocess.run([sys.executable, "-B", str(repo / "harness/rescore.py"), "--hidden", str(hidden), "--runs", str(runs), *map(str, more)],
                                  capture_output=True, text=True)
             return res.returncode, res.stdout + res.stderr
         plain, other = runs / "prd-a/plain/run-1", runs / "prd-a/conductor/run-1"
-        record = make_run(plain, hidden, "plain")
-        crashed = make_run(other, hidden, "conductor", crashed=("two",))
+        record = make_run(plain, hidden, "plain", seal)
+        crashed = make_run(other, hidden, "conductor", seal, crashed=("two",))
         for label, r in (("clean", record), ("with a crashed scanner", crashed)):
             check(f"schema: a {label} record is valid", SCHEMA.is_valid(r), str([e.message[:120] for e in SCHEMA.iter_errors(r)]))
 
@@ -149,6 +152,21 @@ def main():
         (plain / "build.json").write_text(json.dumps({"tokens": counts}))
         code, said = rescore("--out", Path(tmp) / "tok")
         check("rescore: a token count that differs is a difference", "tokens.total" in said, said)
+        numbers = {k: counts[k] for k in ("input", "output", "cache_read", "cache_creation", "total")}
+        edit(plain / "record.json", lambda r: r["tokens"].update(numbers))
+        raw_as_it_was = (plain / "scans/zap.json").read_text()
+        (plain / "scans/zap.json").write_text(json.dumps({"site": [{"alerts": []}]}))
+        code, said = rescore()
+        check("rescore: token counts that build.json confirms reproduce", code == 0, said)
+        for label, text in (("without its token counts", "{}"), ("that is missing", None)):
+            (plain / "build.json").unlink()
+            if text:
+                (plain / "build.json").write_text(text)
+            code, said = rescore("--out", Path(tmp) / f"lost {label}")
+            check(f"rescore: a build.json {label} leaves the record's counts unconfirmed, and that is said", code == 1 and "no token count to compare" in said
+                  and "OK   prd-a/plain" not in said and not (Path(tmp) / f"lost {label}/prd-a/plain/run-1/record.json").exists(), said)
+        (plain / "scans/zap.json").write_text(raw_as_it_was)
+        (plain / "record.json").write_bytes(old)
         (plain / "build.json").write_text(json.dumps({"final_message": "sk-" + "ant-oat01-" + "x" * 30}))
         code, said = rescore()
         check("rescore: a login in build.json is found", "build.json: holds text shaped like a login" in said, said)
@@ -168,6 +186,19 @@ def main():
         (plain / "record.json").write_text(text.replace("sk-ant", "sk\\u002dant"))
         code, said = rescore()
         check("rescore: a login in a record is found and not repeated", code == 1 and "login" in said and "x" * 30 not in said, said)
+        (plain / "record.json").write_bytes(old)
+        (plain / "scans/zap.json").write_text(json.dumps({"site": [{"alerts": []}]}))
+        for label, change, words in (("of an unknown PRD", {"prd_id": "prd-x"}, "prd-x"), ("without a PRD", {"prd_id": None}, "None"),
+                                     ("made under another seal", {"seal": {**record["seal"], "manifest_tree_sha256": "b" * 64}}, "another seal"),
+                                     ("without a seal", {"seal": None}, "another seal")):
+            edit(plain / "record.json", lambda r: r.update(change))
+            code, said = rescore("--out", Path(tmp) / f"refused {label}", "--why", "x")
+            check(f"rescore: a record {label} is refused by name, and no new one is written", code == 1 and words in said and "DIFF prd-a/plain/run-1" in said
+                  and "cannot be scored" not in said and not (Path(tmp) / f"refused {label}/prd-a/plain/run-1/record.json").exists(), said)
+            (plain / "record.json").write_bytes(old)
+        edit(plain / "record.json", lambda r: r.update(prd_id="fixture-prd", seal={**r["seal"], "manifest_tree_sha256": "b" * 64}))
+        code, said = rescore()
+        check("rescore: the fixture PRD, without hidden tests, needs no seal", code == 0, said)
         (plain / "record.json").write_bytes(old)
         (hidden / "launch.py").write_text(LAUNCH + "\n")
         code, said = rescore()
