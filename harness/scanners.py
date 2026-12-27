@@ -19,9 +19,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from runfiles import keep_earlier
-from w310 import (NUCLEI_IMAGE, NUCLEI_VERSION, ZAP_IMAGE, ZAP_VERSION, docker, require_w310,
-                  remove_container, run)
+from runfiles import BadRun, digest, keep_earlier
+from w310 import (NUCLEI_IMAGE, NUCLEI_TEMPLATES_DIGEST, NUCLEI_TEMPLATES_TAG, NUCLEI_VERSION, ZAP_IMAGE,
+                  ZAP_VERSION, docker, require_w310, remove_container, run)
 
 # ---------------------------------------------------------------- Code Hardener
 CH_API = os.environ.get("W310_CH_API", "http://localhost:7002/api/v1")
@@ -145,6 +145,12 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
 
 
 # ---------------------------------------------------------------- ZAP and Nuclei
+def require_templates(folder: Path) -> None:
+    """Stop unless the folder is the pinned release of the templates, file for file: the record names that release."""
+    if digest(folder) != NUCLEI_TEMPLATES_DIGEST:
+        raise BadRun(f"{folder}: is not nuclei-templates {NUCLEI_TEMPLATES_TAG} as released; unpack its tarball into a new folder")
+
+
 def zap_scan(network: str, target: str, out: Path) -> dict:
     """ZAP baseline (passive) scan; saves zap.json and zap.log beside out."""
     require_w310(network)

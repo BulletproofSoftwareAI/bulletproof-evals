@@ -412,6 +412,8 @@ def main() -> int:
 
     if image_id(SCORER_IMAGE) != load_arm("plain")["image_id"]:
         sys.exit("the scorer image is not the plain arm's recorded image")
+    if a.cmd != "hidden":
+        scanners.require_templates(a.templates.resolve())
     if a.cmd == "hidden":
         print(verify_seal(a.hidden))
         print(json.dumps(hidden_tests(a.prd, a.build.resolve(), a.scans, a.hidden.resolve())))

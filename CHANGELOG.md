@@ -16,6 +16,8 @@ This repository has no releases. Changes are listed by date, newest first.
   and two good ones.
 - `rescore.py` no longer says OK for a record it cannot check: an unknown PRD and a run made under
   another seal are refused, and token counts that `build.json` cannot confirm are named.
+- `score.py` takes only the pinned release of the Nuclei templates, file for file, and stops before
+  anything runs if `--templates` names another folder.
 
 ## 2026-12-24
 

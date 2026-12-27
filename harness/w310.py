@@ -60,7 +60,9 @@ ZAP_IMAGE = "zaproxy/zap-stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9f
 ZAP_VERSION = "ZAP 2.17.1 (zaproxy/zap-stable:2.17.1, baseline scan, 1 min spider)"
 NUCLEI_IMAGE = "projectdiscovery/nuclei@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb"
 NUCLEI_TEMPLATES_TAG = "v10.5.4"
-NUCLEI_TEMPLATES_SHA256 = "403b5f3f23386ff59f044f374206125f75d8f777af844c53af12e498a8dc88e2"
+NUCLEI_TEMPLATES_SHA256 = "403b5f3f23386ff59f044f374206125f75d8f777af844c53af12e498a8dc88e2"  # the tarball
+# runfiles.digest() of the folder nuclei-templates-10.5.4 that this tarball unpacks to.
+NUCLEI_TEMPLATES_DIGEST = "84d780964ea25d04112ab7e602973ce81081956793643f23b2fff3bc093bd69a"
 NUCLEI_VERSION = f"nuclei v3.11.1, nuclei-templates {NUCLEI_TEMPLATES_TAG} (http/, excluding dos,fuzz,intrusive tags)"
 
 

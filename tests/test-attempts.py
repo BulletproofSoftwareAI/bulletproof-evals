@@ -272,6 +272,37 @@ def scan_name():
         check(f"scanners: --name {name} is {'refused at once' if want == 2 else 'taken'}", how == want, str(how))
 
 
+def templates():
+    """The templates must be the pinned release, file for file, before anything starts: the record names that release."""
+    def begun(*_a, **_k):
+        sys.exit("begun")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "templates"
+        (folder / "http").mkdir(parents=True)
+        (folder / "http/one.yaml").write_text("id: one\n")
+        pinned = score.runfiles.digest(folder)
+        scan = ["scanners", "--prd", "A", "--build", tmp, "--scans", tmp]
+        record = ["record", "--prd", "prd-a", "--arm", "plain", "--run", "1", "--hidden", tmp, "--claims-done", "yes", "--run-dir", tmp]
+
+        def run(args):
+            with replaced((sys, "argv", ["score.py", *args, "--templates", str(folder)]), (score, "image_id", lambda *a: "i"), (score, "load_arm", lambda *a: {"image_id": "i"}),
+                          (score, "run_scanners", begun), (score, "verify_seal", begun)):
+                if hasattr(scanners, "NUCLEI_TEMPLATES_DIGEST"):
+                    scanners.NUCLEI_TEMPLATES_DIGEST = pinned
+                try:
+                    return str(score.main())
+                except (SystemExit, score.runfiles.BadRun) as exc:
+                    return str(exc)
+        for args in (scan, record):
+            check(f"templates: the pinned ones are taken ({args[0]})", run(args) == "begun")
+        for what, change in (("a changed file", lambda: (folder / "http/one.yaml").write_text("id: two\n")), ("one file more", lambda: (folder / "http/two.yaml").write_text("id: two\n")),
+                             ("no folder", lambda: folder.rename(Path(tmp) / "away"))):
+            change()
+            for args in (scan, record):
+                said = run(args)
+                check(f"templates: {what} is refused before anything starts ({args[0]})", said != "begun" and str(folder.name) in said, said)
+
+
 def app_answers():
     """answers() asks /healthz until it says 200, for 30 seconds at most."""
     for codes, want in ((["000", "200"], True), (["000", "500"], False)):
@@ -447,7 +478,7 @@ def seal_commit():
         check("seal: a shallow clone is refused", "shallow" in said, said)
 
 
-for case in (attempts, killed_attempts, scanner_steps, scan_name, app_answers, app_during_a_scan, record, beside_timeout, seal_commit):
+for case in (attempts, killed_attempts, scanner_steps, scan_name, templates, app_answers, app_during_a_scan, record, beside_timeout, seal_commit):
     try:
         case()
     except Exception as exc:  # noqa: BLE001 - on older code a case may crash; that is a failure of the case

@@ -78,7 +78,7 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 `DIR` is the hidden-test directory, extracted with `git archive` from the sceptic's
 repository outside this one; `scripts/verify-seal.sh DIR` must exit 0. The Nuclei
 templates are the `v10.5.4` release tarball (sha256 in `w310.py`), unpacked outside
-the repo.
+the repo. `score.py` stops if the folder differs from that release in any file.
 
 ## One slot
 
