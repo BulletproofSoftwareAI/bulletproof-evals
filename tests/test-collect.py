@@ -6,6 +6,9 @@ Exit 0 only if every check passes.
 """
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -59,6 +62,38 @@ def scans():
             check(f"collect: an answer {part} refuses is saved as its error, the rest is kept",
                   "500" in json.dumps(got) and (got.get("scan") or {}).get("status") == "completed", str(got)[:200])
             check(f"collect: the answer before it is kept ({part})", len(list(Path(tmp).iterdir())) == len(before) + 1, str(before))
+
+
+def control():
+    """The control of Code Hardener with invented answers: it passes on a planted finding and none without it, and fails otherwise."""
+    spec = importlib.util.spec_from_file_location("ch_control", Path(scanners.__file__).parent / "controls/code-hardener.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def run(found, status="completed"):
+        """found: how many credential findings the planted and the clean copy have."""
+        def scan(_src, name, _out):
+            many = found["planted" in name]
+            rows = [{"id": str(n), "scanId": "s", "scanner": "gitleaks", "severity": "high", "status": "open", "title": "Secret"} for n in range(many)]
+            return {"scan_id": "s", "requested_scanners": ["gitleaks"], "skipped_scanners": [], "findings": rows, "scan": {
+                "id": "s", "status": status, "dispositionsSummary": {"totalDismissed": 0}, "findingsCount": {v: many * (v == "high") for v in runfiles.SEVERITIES},
+                "scannerResults": [{"scanner": "gitleaks", "status": "success", "coverageState": "measured", "filesScanned": 2, "findingsCount": many}]}}
+        kept = scanners.ch_scan, scanners.ch_version, sys.argv
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp) / "evidence.txt"
+            scanners.ch_scan, scanners.ch_version, sys.argv = scan, lambda: "v", ["code-hardener.py", "--out", str(out)]
+            try:
+                return module.main(), out.read_text()
+            except Exception as exc:  # noqa: BLE001 - reported as the failure of the check
+                return None, f"{type(exc).__name__}: {exc}"
+            finally:
+                scanners.ch_scan, scanners.ch_version, sys.argv = kept
+    code, said = run({True: 1, False: 0})
+    check("control: a finding where one is planted and none elsewhere passes", code == 0 and said.count("PASS") == 2 and '"high": 1' in said, said)
+    code, said = run({True: 0, False: 1})
+    check("control: the other way round fails", code == 1 and said.count("FAIL") == 2, said)
+    code, said = run({True: 1, False: 0}, status="failed")
+    check("control: scans that did not complete fail", code == 1 and said.count("FAIL") == 2, said)
 
 
 def scan_names():
@@ -162,7 +197,7 @@ def token_count():
         check("tokens: a cut transcript is refused by name and line, not counted short", "agent-1.jsonl" in said and "line 2" in said, said)
 
 
-for case in (scans, scan_names, live_scans, token_count):
+for case in (scans, control, scan_names, live_scans, token_count):
     case()
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

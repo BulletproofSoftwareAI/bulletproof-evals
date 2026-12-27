@@ -8,6 +8,8 @@ This repository has no releases. Changes are listed by date, newest first.
   read, and then exits 1.
 - A scan name for Code Hardener must be one plain name (letters, digits, `.`, `_`, `-`). Anything else
   is refused before a file is touched, and `score.py scanners --name` refuses it before it starts.
+- The control of Code Hardener (`harness/controls/code-hardener.py`) runs to its end again: it takes
+  its counts from the same reader as the record.
 
 ## 2026-12-24
 
