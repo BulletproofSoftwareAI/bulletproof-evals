@@ -18,6 +18,8 @@ This repository has no releases. Changes are listed by date, newest first.
   another seal are refused, and token counts that `build.json` cannot confirm are named.
 - `score.py` takes only the pinned release of the Nuclei templates, file for file, and stops before
   anything runs if `--templates` names another folder.
+- `harness/README.md` names a limit: the check that the app answers uses loopback, not the network
+  that the scanners use.
 
 ## 2026-12-24
 
