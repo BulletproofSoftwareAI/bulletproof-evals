@@ -12,6 +12,8 @@ This repository has no releases. Changes are listed by date, newest first.
   its counts from the same reader as the record.
 - Saved hidden-test attempts count only for a build with the same content (`hidden-tests.build.json`
   in the scans folder). Attempts of other content, or without that note, stop the scoring.
+- A failed start of the app no longer uses up the one repeat of ZAP or Nuclei: up to two failed starts
+  and two good ones.
 
 ## 2026-12-24
 

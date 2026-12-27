@@ -302,8 +302,9 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
         return told, scoring.live(out, count, None, {out.stem: told})["ran"]  # judged as the record will judge it
     live = {"zap": lambda: running(scanners.zap_scan, scoring.zap_counts, scans / "zap.json"),
             "nuclei": lambda: running(scanners.nuclei_scan, scoring.nuclei_counts, scans / "nuclei.jsonl", templates)}
-    while any(map(owed, live)) and len(tried("app")) < len(limits) and (not tried("app") or meta["app_started"] or app_ran):
-        idle = quiet.wait_until_quiet(least=limits[len(tried("app"))])
+    # A start that failed uses up a start, never the repeat of a scanner: at most two failed starts and two good ones.
+    while any(map(owed, live)) and tried("app").count(False) < len(limits) and (not tried("app") or meta["app_started"] or app_ran):
+        idle = quiet.wait_until_quiet(least=limits[bool(tried("app"))])
         with scorer(build, None, "app") as name:
             if attempt("app", idle, lambda: (lambda ok, detail: ({"detail": detail}, ok))(*start_app(name, letter))):
                 for tool in filter(owed, live):

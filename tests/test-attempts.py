@@ -202,6 +202,17 @@ def scanner_steps():
     check("scanners: an app that ran before gets a second start at 60%", limits == [30, 60, 30] and ran[:2] == ["zap", "nuclei"], f"{limits} {ran}")
     meta, limits, ran = run(starts=(False, True), app_ran=False)
     check("scanners: an app that never ran does not", limits == [30, 30] and ran == ["ch"], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(False, True), zap=(False,))
+    check("scanners: a failed start does not use up the repeat of a scanner", limits == [30, 60, 60, 30] and ran == ["zap", "nuclei", "zap", "ch"]
+          and names(meta, "nuclei", "code_hardener") == [("app", False), ("app", True), ("zap", False), ("app", True), ("zap", True)], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(True, False), zap=(False,))
+    check("scanners: nor does a failed start for that repeat", limits == [30, 60, 60, 30] and ran == ["zap", "nuclei", "zap", "ch"], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(False, False, True))
+    check("scanners: two failed starts are the end", limits == [30, 60, 30] and ran == ["ch"], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(False, True, False), zap=(False,))
+    check("scanners: also with a good one between them", limits == [30, 60, 60, 30] and ran == ["zap", "nuclei", "ch"], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(False,), zap=(False, False), nuclei=(False, False))
+    check("scanners: three starts are enough for two tries of each", limits == [30, 60, 60, 30] and ran == ["zap", "nuclei"] * 2 + ["ch"], f"{limits} {ran}")
     meta, limits, ran = run(alive=(True, False))
     check("scanners: a scan of an app that stopped answering is repeated", ran == ["zap", "nuclei", "nuclei", "ch"] and isinstance(meta, dict)
           and names(meta, "app", "zap") == [("nuclei", False), ("nuclei", True), ("code_hardener", True)], f"{ran} {meta}")
@@ -237,12 +248,13 @@ def scanner_steps():
             raise Killed
         for _ in range(3):
             (Path(tmp) / "build").mkdir(exist_ok=True)
-            with replaced((scanners, "zap_scan", kill)), contextlib.suppress(Killed), replaced(
+            with replaced((scanners, "zap_scan", kill), (scanners, "nuclei_scan", kill)), contextlib.suppress(Killed), replaced(
                     (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")),
                     (score.quiet, "wait_until_quiet", lambda **k: 70)):
                 score.run_scanners("A", Path(tmp) / "build", Path(tmp), "n", with_ch=False, templates=Path(tmp))
         saved = Path(tmp) / "scanners.json"
-        check("scanners: an interrupted try is used up and named", saved.exists() and names(json.loads(saved.read_text()), "app", "nuclei") == [("zap", False)] * 2,
+        check("scanners: an interrupted try is used up and named", saved.exists() and names(json.loads(saved.read_text()), "app", "nuclei") == [("zap", False)] * 2
+              and names(json.loads(saved.read_text()), "app", "zap") == [("nuclei", False)],
               saved.read_text() if saved.exists() else "nothing saved")
 
 
