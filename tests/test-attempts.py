@@ -7,6 +7,7 @@ Exit 0 only if every check passes.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import re
 import subprocess
@@ -233,6 +234,20 @@ def scanner_steps():
               saved.read_text() if saved.exists() else "nothing saved")
 
 
+def scan_name():
+    """A scan name that is no plain name ends the command before the app or a scanner is started."""
+    def begun(*_a):
+        sys.exit("begun")
+    for name, want in (("../x", 2), ("build-1", "begun")):
+        argv = ["score.py", "scanners", "--prd", "A", "--build", "b", "--scans", "s", "--templates", "t", "--name", name]
+        with replaced((sys, "argv", argv), (score, "image_id", begun)), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                how = score.main()
+            except SystemExit as exc:
+                how = exc.code
+        check(f"scanners: --name {name} is {'refused at once' if want == 2 else 'taken'}", how == want, str(how))
+
+
 def app_answers():
     """answers() asks /healthz until it says 200, for 30 seconds at most."""
     for codes, want in ((["000", "200"], True), (["000", "500"], False)):
@@ -408,7 +423,7 @@ def seal_commit():
         check("seal: a shallow clone is refused", "shallow" in said, said)
 
 
-for case in (attempts, killed_attempts, scanner_steps, app_answers, app_during_a_scan, record, beside_timeout, seal_commit):
+for case in (attempts, killed_attempts, scanner_steps, scan_name, app_answers, app_during_a_scan, record, beside_timeout, seal_commit):
     try:
         case()
     except Exception as exc:  # noqa: BLE001 - on older code a case may crash; that is a failure of the case

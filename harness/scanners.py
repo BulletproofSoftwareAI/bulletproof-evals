@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -68,10 +69,17 @@ def ch_version() -> str:
     return f"Code Hardener {image}, profile {CH_PROFILE}, scanners {','.join(CH_SCANNERS)}"
 
 
+def scan_name(name: str) -> str:
+    """The name if it is one plain path component; it becomes a folder that is replaced, and a part of a URL."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        raise ValueError(f"not a plain name for a scan (letters, digits, '.', '_', '-'): {name!r}")
+    return name
+
+
 def stage_source(src: Path, name: str) -> Path:
     """Copy the build's tree (without dependency/state dirs) into a fresh one-commit git
     repository under CH_SCAN_ROOT, every file force-added so .gitignore hides nothing."""
-    dest = CH_SCAN_ROOT / name
+    dest = CH_SCAN_ROOT / scan_name(name)
     if dest.exists():
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)

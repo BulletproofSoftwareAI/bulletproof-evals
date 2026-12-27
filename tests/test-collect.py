@@ -61,6 +61,33 @@ def scans():
             check(f"collect: the answer before it is kept ({part})", len(list(Path(tmp).iterdir())) == len(before) + 1, str(before))
 
 
+def scan_names():
+    """The copy for Code Hardener replaces a folder of its name: only a plain name directly under the scan folder is taken."""
+    kept = scanners.CH_SCAN_ROOT, scanners.run
+    with tempfile.TemporaryDirectory() as tmp:
+        root, beside, src = Path(tmp) / "scan", Path(tmp) / "beside", Path(tmp) / "src"
+        src.mkdir()
+        scanners.CH_SCAN_ROOT, scanners.run = root, lambda *a, **k: None
+        try:
+            for name in ("../beside", str(beside), "..", ".", "", "a/b", "a/../../beside", "a\n"):
+                for folder in (root / "a/b", beside):
+                    folder.mkdir(parents=True, exist_ok=True)
+                    (folder / "file").write_text("x")
+                try:
+                    scanners.stage_source(src, name)
+                    said = "taken"
+                except (ValueError, OSError) as exc:
+                    said = str(exc)
+                check(f"collect: the scan name {name.replace(tmp, '')!r} is refused before anything is deleted", "plain name" in said
+                      and (beside / "file").exists() and (root / "a/b/file").exists(), said)
+            (root / "prd-a-plain-run-1").mkdir()
+            (root / "prd-a-plain-run-1/old").write_text("x")
+            made = scanners.stage_source(src, "prd-a-plain-run-1")
+            check("collect: the copy of an earlier scan of the same name is replaced", made == root / "prd-a-plain-run-1" and not (made / "old").exists())
+        finally:
+            scanners.CH_SCAN_ROOT, scanners.run = kept
+
+
 def live_scans():
     """ZAP and Nuclei with a stand-in for Docker that writes the report into the mounted folder."""
     def docker(*args, **_k):
@@ -135,7 +162,7 @@ def token_count():
         check("tokens: a cut transcript is refused by name and line, not counted short", "agent-1.jsonl" in said and "line 2" in said, said)
 
 
-for case in (scans, live_scans, token_count):
+for case in (scans, scan_names, live_scans, token_count):
     case()
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

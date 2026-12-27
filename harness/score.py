@@ -393,7 +393,7 @@ def main() -> int:
     hid.add_argument("--hidden", type=Path, required=True)
     sca.add_argument("--templates", type=Path, required=True)
     sca.add_argument("--no-ch", action="store_true")
-    sca.add_argument("--name", default="fixture")
+    sca.add_argument("--name", default="fixture", type=scanners.scan_name)
     a = ap.parse_args()
 
     if image_id(SCORER_IMAGE) != load_arm("plain")["image_id"]:

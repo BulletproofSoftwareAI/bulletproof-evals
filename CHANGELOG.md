@@ -6,6 +6,8 @@ This repository has no releases. Changes are listed by date, newest first.
 
 - `compare.py` names Code Hardener, with the reason, when neither run has an answer of it that can be
   read, and then exits 1.
+- A scan name for Code Hardener must be one plain name (letters, digits, `.`, `_`, `-`). Anything else
+  is refused before a file is touched, and `score.py scanners --name` refuses it before it starts.
 
 ## 2026-12-24
 
