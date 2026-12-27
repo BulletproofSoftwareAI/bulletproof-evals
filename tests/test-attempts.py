@@ -70,12 +70,17 @@ class Watch:
 
 
 def attempts():
-    def run(saved, answers, idle=lambda *a, **k: 70):
-        """Score with attempts already saved as (stdout, has an idle reading); (outcome, runs, files)."""
+    def run(saved, answers, idle=lambda *a, **k: 70, made_of="1"):
+        """Score with attempts already saved as (stdout, has an idle reading); (outcome, runs, files).
+        made_of: the content of the build the saved attempts are of, or None if that was not noted."""
         with tempfile.TemporaryDirectory() as tmp:
-            hidden, scans, ran = Path(tmp) / "hidden", Path(tmp) / "scans", []
-            hidden.mkdir()
-            scans.mkdir()
+            hidden, scans, build, ran = Path(tmp) / "hidden", Path(tmp) / "scans", Path(tmp) / "build", []
+            for folder in (hidden, scans, build):
+                folder.mkdir()
+            if saved and made_of:
+                (build / "app.py").write_text(made_of)
+                (scans / "hidden-tests.build.json").write_text(json.dumps({"build_sha256": score.runfiles.digest(build)}))
+            (build / "app.py").write_text("1")
             (hidden / "launch.py").write_text(LAUNCH)
             for n, (stdout, read) in enumerate(saved, 1):
                 for suffix, text in (("stdout.jsonl", stdout + "\n"), ("stderr.txt", ""), ("host-check-after.txt", "exit 0\n")):
@@ -93,7 +98,7 @@ def attempts():
                           (score.quiet, "Watch", Watch), (score.quiet, "wait_until_quiet", idle),
                           (score.scoring, "hidden_tests", lambda *a: "scored")):
                 try:
-                    how = score.hidden_tests("Z", scans, scans, hidden)
+                    how = score.hidden_tests("Z", build, scans, hidden)
                 except SystemExit as exc:
                     how = str(exc)
             return how, len(ran), sorted(p.name for p in scans.glob("*.stdout.jsonl"))
@@ -107,6 +112,12 @@ def attempts():
           and len(got[2]) == 2, str(got))
     got = run([(OWED, True)] * 3, [SCORED])
     check("attempts: but never beyond the allowed number", got[1] == 0 and "no score" in str(got[0]), str(got))
+    for state, stdout, read in (("scored", SCORED, True), ("owed", OWED, True), ("interrupted", OWED, False)):
+        got = run([(stdout, read)], [SCORED], made_of="2")
+        check(f"attempts: {state} ones of a build with other content are not used, and stay as they are", got[1] == 0 and "other content" in str(got[0])
+              and got[2] == ["hidden-tests.attempt-1.stdout.jsonl"], str(got))
+    got = run([(SCORED, True)], [SCORED], made_of=None)
+    check("attempts: nor are ones that do not say which build they are of", got[1] == 0 and "older format" in str(got[0]), str(got))
 
 
 def killed_attempts():
@@ -114,8 +125,9 @@ def killed_attempts():
     class Killed(BaseException):
         pass
     with tempfile.TemporaryDirectory() as tmp:
-        hidden, scans, ran = Path(tmp) / "hidden", Path(tmp) / "scans", []
+        hidden, scans, build, ran = Path(tmp) / "hidden", Path(tmp) / "scans", Path(tmp) / "build", []
         hidden.mkdir()
+        build.mkdir()
         (hidden / "launch.py").write_text(LAUNCH)
 
         def docker(*args, **_k):
@@ -128,7 +140,7 @@ def killed_attempts():
             with replaced((score, "docker", docker), (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score.quiet, "Watch", Watch),
                           (score.quiet, "wait_until_quiet", lambda *a, **k: 70)), contextlib.suppress(Killed):
                 try:
-                    score.hidden_tests("Z", scans, scans, hidden)
+                    score.hidden_tests("Z", build, scans, hidden)
                 except SystemExit as exc:
                     said = str(exc)
         check("attempts: a killed attempt is void and uses up a repeat", len(ran) == 3 and said.startswith("not scored"), f"{len(ran)} runs, {said}")

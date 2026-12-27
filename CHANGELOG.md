@@ -10,6 +10,8 @@ This repository has no releases. Changes are listed by date, newest first.
   is refused before a file is touched, and `score.py scanners --name` refuses it before it starts.
 - The control of Code Hardener (`harness/controls/code-hardener.py`) runs to its end again: it takes
   its counts from the same reader as the record.
+- Saved hidden-test attempts count only for a build with the same content (`hidden-tests.build.json`
+  in the scans folder). Attempts of other content, or without that note, stop the scoring.
 
 ## 2026-12-24
 

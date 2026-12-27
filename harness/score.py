@@ -117,10 +117,23 @@ def saved_attempts(scans: Path) -> list:
     return scoring.load_attempts(scans)
 
 
+def require_same_build(build: Path, scans: Path) -> None:
+    """Note the content of the build before its first attempt; attempts of other content are never used for this one."""
+    noted, content = scans / "hidden-tests.build.json", runfiles.digest(build)
+    if noted.exists():
+        if runfiles.read_json(noted).get("build_sha256") != content:
+            sys.exit(f"{scans} holds hidden-test attempts of a build with other content than {build}; nothing started")
+    elif any(scans.glob("hidden-tests.*")):
+        sys.exit(f"{scans} holds hidden-test attempts of an older format, which do not name the content of their build; nothing started")
+    else:
+        noted.write_text(json.dumps({"build": str(build), "build_sha256": content}) + "\n")
+
+
 def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
     """Official attempts until the sealed official_score() gives a score."""
     launch = scoring._launch(hidden)
     scans.mkdir(parents=True, exist_ok=True)
+    require_same_build(build, scans)
     attempts = saved_attempts(scans)
     # A build is scored once: attempts that already give a sealed score are used as they are.
     if attempts and launch.official_score(letter, attempts) is not None:
