@@ -2,6 +2,11 @@
 
 This repository has no releases. Changes are listed by date, newest first.
 
+## 2026-12-26
+
+- `compare.py` names Code Hardener, with the reason, when neither run has an answer of it that can be
+  read, and then exits 1.
+
 ## 2026-12-24
 
 - Added this changelog, with the earlier changes, and the shared `release-notes` workflow, which

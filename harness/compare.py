@@ -21,6 +21,8 @@ def entries(path: Path) -> tuple[str, str, dict]:
         raise BadRun(f"{path}: an older record has no state per scanner; make a new one with rescore.py --out")
     scores = record["scores"]
     asked = {name: {**e, "tool_version": scores["code_hardener"]["tool_version"]} for name, e in scores["code_hardener"]["scanners"].items()}
+    if not asked:  # no answer that can be read names no scanner: then Code Hardener itself did not measure
+        asked = {"code_hardener": {"state": "failed", "reason": scores["code_hardener"].get("reason") or "its answer names no scanner", "tool_version": None}}
     return record["prd_id"], record["run_id"], {**asked, "zap": scores["zap"], "nuclei": scores["nuclei"]}
 
 
@@ -31,7 +33,10 @@ def main() -> int:
     if prd_a != prd_b:
         raise BadRun(f"two different PRDs, {prd_a} and {prd_b}")
     missing = {"state": "failed", "reason": "it is not in the record", "tool_version": None}
-    pairs = {n: (a.get(n, missing), b.get(n, missing)) for n in sorted(set(a) | set(b))}
+    names = set(a) | set(b)
+    if ("code_hardener" in a) != ("code_hardener" in b):  # the other run names its scanners: each is refused, with this reason
+        names.remove("code_hardener")
+    pairs = {n: tuple(e.get(n) or e.get("code_hardener", missing) for e in (a, b)) for n in sorted(names)}
     both = {n: p for n, p in pairs.items() if all(e["state"] == "measured" for e in p) and p[0]["tool_version"] == p[1]["tool_version"] is not None}
     print(f"{'/'.join(SEVERITIES)}\n{'':<22}{name_a:<26}{name_b}")
     for name, pair in [*both.items(), (f"total of {len(both)} scanners", None)]:

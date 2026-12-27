@@ -194,6 +194,17 @@ def main():
         code, said = compare(plain, other)
         check("compare: two different PRDs are refused", code != 0 and "different PRDs" in said and "total" not in said, said)
         (other / "record.json").write_text(kept)
+        unread = lambda r: r["scores"].update(code_hardener={**scoring.scanner_scores(Path(tmp) / "none")["code_hardener"]})  # noqa: E731
+        edit(plain / "record.json", unread)
+        code, said = compare(plain, other)
+        check("compare: with no answer of Code Hardener in one run its scanners are refused with that reason", code == 1 and "NOT COMPARED one: prd-a-plain-run-1 failed (no scan was saved)" in said
+              and "NOT COMPARED code_hardener" not in said, said)
+        edit(other / "record.json", unread)
+        code, said = compare(plain, other)
+        check("compare: with none in both runs Code Hardener itself is refused with its reason", code == 1 and "NOT COMPARED code_hardener" in said
+              and said.count("no scan was saved") == 2 and "total of 2 scanners" in said, said)
+        (plain / "record.json").write_bytes(old)
+        (other / "record.json").write_text(kept)
         edit(other / "record.json", lambda r: r.update(schema_version="1.0"))
         code, said = compare(plain, other)
         check("compare: an old record is refused with the way out", code != 0 and "rescore" in said and "Traceback" not in said, said)
