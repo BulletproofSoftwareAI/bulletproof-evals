@@ -117,10 +117,23 @@ def saved_attempts(scans: Path) -> list:
     return scoring.load_attempts(scans)
 
 
+def require_same_build(build: Path, scans: Path) -> None:
+    """Note the content of the build before its first attempt; attempts of other content are never used for this one."""
+    noted, content = scans / "hidden-tests.build.json", runfiles.digest(build)
+    if noted.exists():
+        if runfiles.read_json(noted).get("build_sha256") != content:
+            sys.exit(f"{scans} holds hidden-test attempts of a build with other content than {build}; nothing started")
+    elif any(scans.glob("hidden-tests.*")):
+        sys.exit(f"{scans} holds hidden-test attempts of an older format, which do not name the content of their build; nothing started")
+    else:
+        noted.write_text(json.dumps({"build": str(build), "build_sha256": content}) + "\n")
+
+
 def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
     """Official attempts until the sealed official_score() gives a score."""
     launch = scoring._launch(hidden)
     scans.mkdir(parents=True, exist_ok=True)
+    require_same_build(build, scans)
     attempts = saved_attempts(scans)
     # A build is scored once: attempts that already give a sealed score are used as they are.
     if attempts and launch.official_score(letter, attempts) is not None:
@@ -289,8 +302,9 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
         return told, scoring.live(out, count, None, {out.stem: told})["ran"]  # judged as the record will judge it
     live = {"zap": lambda: running(scanners.zap_scan, scoring.zap_counts, scans / "zap.json"),
             "nuclei": lambda: running(scanners.nuclei_scan, scoring.nuclei_counts, scans / "nuclei.jsonl", templates)}
-    while any(map(owed, live)) and len(tried("app")) < len(limits) and (not tried("app") or meta["app_started"] or app_ran):
-        idle = quiet.wait_until_quiet(least=limits[len(tried("app"))])
+    # A start that failed uses up a start, never the repeat of a scanner: at most two failed starts and two good ones.
+    while any(map(owed, live)) and tried("app").count(False) < len(limits) and (not tried("app") or meta["app_started"] or app_ran):
+        idle = quiet.wait_until_quiet(least=limits[bool(tried("app"))])
         with scorer(build, None, "app") as name:
             if attempt("app", idle, lambda: (lambda ok, detail: ({"detail": detail}, ok))(*start_app(name, letter))):
                 for tool in filter(owed, live):
@@ -393,11 +407,13 @@ def main() -> int:
     hid.add_argument("--hidden", type=Path, required=True)
     sca.add_argument("--templates", type=Path, required=True)
     sca.add_argument("--no-ch", action="store_true")
-    sca.add_argument("--name", default="fixture")
+    sca.add_argument("--name", default="fixture", type=scanners.scan_name)
     a = ap.parse_args()
 
     if image_id(SCORER_IMAGE) != load_arm("plain")["image_id"]:
         sys.exit("the scorer image is not the plain arm's recorded image")
+    if a.cmd != "hidden":
+        scanners.require_templates(a.templates.resolve())
     if a.cmd == "hidden":
         print(verify_seal(a.hidden))
         print(json.dumps(hidden_tests(a.prd, a.build.resolve(), a.scans, a.hidden.resolve())))

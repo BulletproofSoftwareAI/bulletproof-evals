@@ -20,8 +20,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import runfiles  # noqa: E402
 import scanners  # noqa: E402
-import scoring  # noqa: E402
 from w310 import ROOT, utcnow  # noqa: E402
 
 APP = '''"""Tiny settings module of an expense service."""
@@ -81,14 +81,13 @@ def main() -> int:
         for label, planted in (("planted", True), ("clean", False)):
             src, values = fixture(Path(tmp) / label, planted)
             name = f"control-{label}-{secrets.token_hex(3)}"
-            raw_path = Path(tmp) / f"{label}.json"
-            raw = scanners.ch_scan(src, name, raw_path)
-            counts = scoring.ch_counts(raw_path)
+            raw = scanners.ch_scan(src, name, Path(tmp) / f"{label}.json")
+            counts = runfiles.read_scan(raw)
             hits = credential_findings(raw)
             results[label] = (raw, counts, hits)
             lines.append(f"## {label}: scan {raw['scan_id']} status {(raw['scan'] or {}).get('status')}, "
                          f"{len(raw['findings'])} findings, counts "
-                         f"{json.dumps({k: counts[k] for k in scoring.SEVERITIES})}")
+                         f"{json.dumps({k: counts[k] for k in runfiles.SEVERITIES})}")
             lines += [f"   credential finding: {redact(json.dumps(h), values)}" for h in hits]
     planted_ok = results["planted"][1]["ran"] and bool(results["planted"][2])
     clean_ok = results["clean"][1]["ran"] and not results["clean"][2]

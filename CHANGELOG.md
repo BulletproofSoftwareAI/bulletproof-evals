@@ -2,6 +2,25 @@
 
 This repository has no releases. Changes are listed by date, newest first.
 
+## 2026-12-26
+
+- `compare.py` names Code Hardener, with the reason, when neither run has an answer of it that can be
+  read, and then exits 1.
+- A scan name for Code Hardener must be one plain name (letters, digits, `.`, `_`, `-`). Anything else
+  is refused before a file is touched, and `score.py scanners --name` refuses it before it starts.
+- The control of Code Hardener (`harness/controls/code-hardener.py`) runs to its end again: it takes
+  its counts from the same reader as the record.
+- Saved hidden-test attempts count only for a build with the same content (`hidden-tests.build.json`
+  in the scans folder). Attempts of other content, or without that note, stop the scoring.
+- A failed start of the app no longer uses up the one repeat of ZAP or Nuclei: up to two failed starts
+  and two good ones.
+- `rescore.py` no longer says OK for a record it cannot check: an unknown PRD and a run made under
+  another seal are refused, and token counts that `build.json` cannot confirm are named.
+- `score.py` takes only the pinned release of the Nuclei templates, file for file, and stops before
+  anything runs if `--templates` names another folder.
+- `harness/README.md` names a limit: the check that the app answers uses loopback, not the network
+  that the scanners use.
+
 ## 2026-12-24
 
 - Added this changelog, with the earlier changes, and the shared `release-notes` workflow, which

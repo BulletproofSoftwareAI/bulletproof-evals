@@ -221,6 +221,7 @@ def quiet_case(hidden: Path):
     quiet.wait_until_quiet = lambda: kept[2](lambda: 5, wait=0)
     try:
         with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "build").mkdir()
             score.hidden_tests("A", Path(tmp) / "build", Path(tmp) / "scans", hidden)
         how = "returned"
     except (SystemExit, RuntimeError) as exc:
@@ -265,7 +266,7 @@ def busy_attempt_case(hidden: Path):
         score.quiet.Watch, score.quiet.wait_until_quiet = Watch, lambda: 70
         scoring.hidden_tests = lambda letter, scans, hidden: "scored"
         try:
-            how = score.hidden_tests("A", scans, scans, hidden)
+            how = score.hidden_tests("A", build, scans, hidden)
         except SystemExit as exc:
             how = str(exc)
         finally:
@@ -275,7 +276,8 @@ def busy_attempt_case(hidden: Path):
         return how, len(ran)
 
     with tempfile.TemporaryDirectory() as tmp:
-        a, b = Path(tmp) / "a", Path(tmp) / "b"
+        a, b, build = Path(tmp) / "a", Path(tmp) / "b", Path(tmp) / "build"
+        build.mkdir()
         got = run([29, 10, 30], a)
         kept_result = json.loads((a / "hidden-tests.attempt-1.stdout.jsonl").read_text())["function"]["passed"]
         check("busy: two void attempts are repeated, the third counts",

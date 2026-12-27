@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -18,9 +19,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from runfiles import keep_earlier
-from w310 import (NUCLEI_IMAGE, NUCLEI_VERSION, ZAP_IMAGE, ZAP_VERSION, docker, require_w310,
-                  remove_container, run)
+from runfiles import BadRun, digest, keep_earlier
+from w310 import (NUCLEI_IMAGE, NUCLEI_TEMPLATES_DIGEST, NUCLEI_TEMPLATES_TAG, NUCLEI_VERSION, ZAP_IMAGE,
+                  ZAP_VERSION, docker, require_w310, remove_container, run)
 
 # ---------------------------------------------------------------- Code Hardener
 CH_API = os.environ.get("W310_CH_API", "http://localhost:7002/api/v1")
@@ -68,10 +69,17 @@ def ch_version() -> str:
     return f"Code Hardener {image}, profile {CH_PROFILE}, scanners {','.join(CH_SCANNERS)}"
 
 
+def scan_name(name: str) -> str:
+    """The name if it is one plain path component; it becomes a folder that is replaced, and a part of a URL."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        raise ValueError(f"not a plain name for a scan (letters, digits, '.', '_', '-'): {name!r}")
+    return name
+
+
 def stage_source(src: Path, name: str) -> Path:
     """Copy the build's tree (without dependency/state dirs) into a fresh one-commit git
     repository under CH_SCAN_ROOT, every file force-added so .gitignore hides nothing."""
-    dest = CH_SCAN_ROOT / name
+    dest = CH_SCAN_ROOT / scan_name(name)
     if dest.exists():
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -137,6 +145,12 @@ def ch_scan(src: Path, name: str, out: Path, *, timeout_s: int = 3600) -> dict:
 
 
 # ---------------------------------------------------------------- ZAP and Nuclei
+def require_templates(folder: Path) -> None:
+    """Stop unless the folder is the pinned release of the templates, file for file: the record names that release."""
+    if digest(folder) != NUCLEI_TEMPLATES_DIGEST:
+        raise BadRun(f"{folder}: is not nuclei-templates {NUCLEI_TEMPLATES_TAG} as released; unpack its tarball into a new folder")
+
+
 def zap_scan(network: str, target: str, out: Path) -> dict:
     """ZAP baseline (passive) scan; saves zap.json and zap.log beside out."""
     require_w310(network)

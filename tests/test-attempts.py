@@ -7,6 +7,7 @@ Exit 0 only if every check passes.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import re
 import subprocess
@@ -69,12 +70,17 @@ class Watch:
 
 
 def attempts():
-    def run(saved, answers, idle=lambda *a, **k: 70):
-        """Score with attempts already saved as (stdout, has an idle reading); (outcome, runs, files)."""
+    def run(saved, answers, idle=lambda *a, **k: 70, made_of="1"):
+        """Score with attempts already saved as (stdout, has an idle reading); (outcome, runs, files).
+        made_of: the content of the build the saved attempts are of, or None if that was not noted."""
         with tempfile.TemporaryDirectory() as tmp:
-            hidden, scans, ran = Path(tmp) / "hidden", Path(tmp) / "scans", []
-            hidden.mkdir()
-            scans.mkdir()
+            hidden, scans, build, ran = Path(tmp) / "hidden", Path(tmp) / "scans", Path(tmp) / "build", []
+            for folder in (hidden, scans, build):
+                folder.mkdir()
+            if saved and made_of:
+                (build / "app.py").write_text(made_of)
+                (scans / "hidden-tests.build.json").write_text(json.dumps({"build_sha256": score.runfiles.digest(build)}))
+            (build / "app.py").write_text("1")
             (hidden / "launch.py").write_text(LAUNCH)
             for n, (stdout, read) in enumerate(saved, 1):
                 for suffix, text in (("stdout.jsonl", stdout + "\n"), ("stderr.txt", ""), ("host-check-after.txt", "exit 0\n")):
@@ -92,7 +98,7 @@ def attempts():
                           (score.quiet, "Watch", Watch), (score.quiet, "wait_until_quiet", idle),
                           (score.scoring, "hidden_tests", lambda *a: "scored")):
                 try:
-                    how = score.hidden_tests("Z", scans, scans, hidden)
+                    how = score.hidden_tests("Z", build, scans, hidden)
                 except SystemExit as exc:
                     how = str(exc)
             return how, len(ran), sorted(p.name for p in scans.glob("*.stdout.jsonl"))
@@ -106,6 +112,12 @@ def attempts():
           and len(got[2]) == 2, str(got))
     got = run([(OWED, True)] * 3, [SCORED])
     check("attempts: but never beyond the allowed number", got[1] == 0 and "no score" in str(got[0]), str(got))
+    for state, stdout, read in (("scored", SCORED, True), ("owed", OWED, True), ("interrupted", OWED, False)):
+        got = run([(stdout, read)], [SCORED], made_of="2")
+        check(f"attempts: {state} ones of a build with other content are not used, and stay as they are", got[1] == 0 and "other content" in str(got[0])
+              and got[2] == ["hidden-tests.attempt-1.stdout.jsonl"], str(got))
+    got = run([(SCORED, True)], [SCORED], made_of=None)
+    check("attempts: nor are ones that do not say which build they are of", got[1] == 0 and "older format" in str(got[0]), str(got))
 
 
 def killed_attempts():
@@ -113,8 +125,9 @@ def killed_attempts():
     class Killed(BaseException):
         pass
     with tempfile.TemporaryDirectory() as tmp:
-        hidden, scans, ran = Path(tmp) / "hidden", Path(tmp) / "scans", []
+        hidden, scans, build, ran = Path(tmp) / "hidden", Path(tmp) / "scans", Path(tmp) / "build", []
         hidden.mkdir()
+        build.mkdir()
         (hidden / "launch.py").write_text(LAUNCH)
 
         def docker(*args, **_k):
@@ -127,7 +140,7 @@ def killed_attempts():
             with replaced((score, "docker", docker), (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score.quiet, "Watch", Watch),
                           (score.quiet, "wait_until_quiet", lambda *a, **k: 70)), contextlib.suppress(Killed):
                 try:
-                    score.hidden_tests("Z", scans, scans, hidden)
+                    score.hidden_tests("Z", build, scans, hidden)
                 except SystemExit as exc:
                     said = str(exc)
         check("attempts: a killed attempt is void and uses up a repeat", len(ran) == 3 and said.startswith("not scored"), f"{len(ran)} runs, {said}")
@@ -189,6 +202,17 @@ def scanner_steps():
     check("scanners: an app that ran before gets a second start at 60%", limits == [30, 60, 30] and ran[:2] == ["zap", "nuclei"], f"{limits} {ran}")
     meta, limits, ran = run(starts=(False, True), app_ran=False)
     check("scanners: an app that never ran does not", limits == [30, 30] and ran == ["ch"], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(False, True), zap=(False,))
+    check("scanners: a failed start does not use up the repeat of a scanner", limits == [30, 60, 60, 30] and ran == ["zap", "nuclei", "zap", "ch"]
+          and names(meta, "nuclei", "code_hardener") == [("app", False), ("app", True), ("zap", False), ("app", True), ("zap", True)], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(True, False), zap=(False,))
+    check("scanners: nor does a failed start for that repeat", limits == [30, 60, 60, 30] and ran == ["zap", "nuclei", "zap", "ch"], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(False, False, True))
+    check("scanners: two failed starts are the end", limits == [30, 60, 30] and ran == ["ch"], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(False, True, False), zap=(False,))
+    check("scanners: also with a good one between them", limits == [30, 60, 60, 30] and ran == ["zap", "nuclei", "ch"], f"{limits} {ran}")
+    meta, limits, ran = run(starts=(False,), zap=(False, False), nuclei=(False, False))
+    check("scanners: three starts are enough for two tries of each", limits == [30, 60, 60, 30] and ran == ["zap", "nuclei"] * 2 + ["ch"], f"{limits} {ran}")
     meta, limits, ran = run(alive=(True, False))
     check("scanners: a scan of an app that stopped answering is repeated", ran == ["zap", "nuclei", "nuclei", "ch"] and isinstance(meta, dict)
           and names(meta, "app", "zap") == [("nuclei", False), ("nuclei", True), ("code_hardener", True)], f"{ran} {meta}")
@@ -224,13 +248,59 @@ def scanner_steps():
             raise Killed
         for _ in range(3):
             (Path(tmp) / "build").mkdir(exist_ok=True)
-            with replaced((scanners, "zap_scan", kill)), contextlib.suppress(Killed), replaced(
+            with replaced((scanners, "zap_scan", kill), (scanners, "nuclei_scan", kill)), contextlib.suppress(Killed), replaced(
                     (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")),
                     (score.quiet, "wait_until_quiet", lambda **k: 70)):
                 score.run_scanners("A", Path(tmp) / "build", Path(tmp), "n", with_ch=False, templates=Path(tmp))
         saved = Path(tmp) / "scanners.json"
-        check("scanners: an interrupted try is used up and named", saved.exists() and names(json.loads(saved.read_text()), "app", "nuclei") == [("zap", False)] * 2,
+        check("scanners: an interrupted try is used up and named", saved.exists() and names(json.loads(saved.read_text()), "app", "nuclei") == [("zap", False)] * 2
+              and names(json.loads(saved.read_text()), "app", "zap") == [("nuclei", False)],
               saved.read_text() if saved.exists() else "nothing saved")
+
+
+def scan_name():
+    """A scan name that is no plain name ends the command before the app or a scanner is started."""
+    def begun(*_a):
+        sys.exit("begun")
+    for name, want in (("../x", 2), ("build-1", "begun")):
+        argv = ["score.py", "scanners", "--prd", "A", "--build", "b", "--scans", "s", "--templates", "t", "--name", name]
+        with replaced((sys, "argv", argv), (score, "image_id", begun)), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                how = score.main()
+            except SystemExit as exc:
+                how = exc.code
+        check(f"scanners: --name {name} is {'refused at once' if want == 2 else 'taken'}", how == want, str(how))
+
+
+def templates():
+    """The templates must be the pinned release, file for file, before anything starts: the record names that release."""
+    def begun(*_a, **_k):
+        sys.exit("begun")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "templates"
+        (folder / "http").mkdir(parents=True)
+        (folder / "http/one.yaml").write_text("id: one\n")
+        pinned = score.runfiles.digest(folder)
+        scan = ["scanners", "--prd", "A", "--build", tmp, "--scans", tmp]
+        record = ["record", "--prd", "prd-a", "--arm", "plain", "--run", "1", "--hidden", tmp, "--claims-done", "yes", "--run-dir", tmp]
+
+        def run(args):
+            with replaced((sys, "argv", ["score.py", *args, "--templates", str(folder)]), (score, "image_id", lambda *a: "i"), (score, "load_arm", lambda *a: {"image_id": "i"}),
+                          (score, "run_scanners", begun), (score, "verify_seal", begun)):
+                if hasattr(scanners, "NUCLEI_TEMPLATES_DIGEST"):
+                    scanners.NUCLEI_TEMPLATES_DIGEST = pinned
+                try:
+                    return str(score.main())
+                except (SystemExit, score.runfiles.BadRun) as exc:
+                    return str(exc)
+        for args in (scan, record):
+            check(f"templates: the pinned ones are taken ({args[0]})", run(args) == "begun")
+        for what, change in (("a changed file", lambda: (folder / "http/one.yaml").write_text("id: two\n")), ("one file more", lambda: (folder / "http/two.yaml").write_text("id: two\n")),
+                             ("no folder", lambda: folder.rename(Path(tmp) / "away"))):
+            change()
+            for args in (scan, record):
+                said = run(args)
+                check(f"templates: {what} is refused before anything starts ({args[0]})", said != "begun" and str(folder.name) in said, said)
 
 
 def app_answers():
@@ -408,7 +478,7 @@ def seal_commit():
         check("seal: a shallow clone is refused", "shallow" in said, said)
 
 
-for case in (attempts, killed_attempts, scanner_steps, app_answers, app_during_a_scan, record, beside_timeout, seal_commit):
+for case in (attempts, killed_attempts, scanner_steps, scan_name, templates, app_answers, app_during_a_scan, record, beside_timeout, seal_commit):
     try:
         case()
     except Exception as exc:  # noqa: BLE001 - on older code a case may crash; that is a failure of the case
