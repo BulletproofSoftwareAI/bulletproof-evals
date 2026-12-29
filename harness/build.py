@@ -176,7 +176,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--prd", required=True, choices=sorted(PRD_FILES))
     ap.add_argument("--arm", required=True, choices=["plain", "conductor"])
-    ap.add_argument("--run", required=True, type=int, choices=[1, 2])
+    ap.add_argument("--run", required=True, type=int, choices=[1, 2, 3, 4])
     ap.add_argument("--out", type=Path)
     ap.add_argument("--max-hours", type=float, default=16.0,
                     help="safety stop; hitting it is recorded as an intervention")
@@ -204,7 +204,7 @@ def main() -> int:
     name = f"w310-build-{a.prd}-{a.arm}-{a.run}-{os.urandom(3).hex()}"
     command = ["claude", "-p", arm["prompt"], "--model", arm["model"], "--effort", arm["effort"],
                "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
-               "--disallowedTools", *arm["disallowed_tools"]]
+               *arm.get("claude_args", []), "--disallowedTools", *arm["disallowed_tools"]]
     interventions = []
     keep = False
     proxy = None
@@ -275,6 +275,7 @@ def main() -> int:
         "prd_id": a.prd, "arm": a.arm, "run_index": a.run,
         "image": arm["image"], "image_id": arm["image_id"],
         "model": arm["model"], "effort": arm["effort"], "prompt": arm["prompt"],
+        "claude_args": arm.get("claude_args", []),
         "started_at": started, "finished_at": finished, "wall_clock_seconds": seconds,
         "claude_exit_code": exit_code, "stopped_by_harness": stopped_by_harness,
         "stream_result": result, "final_message": final_message(stream),

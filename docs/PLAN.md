@@ -437,6 +437,22 @@ run again on the same three PRDs with the same seal and the same plain-arm
 results, and the report gains a before-and-after section. That re-run is
 its own task, not part of this plan.
 
+### The second Conductor series (written 2026-12-29, before any of its runs started)
+
+- **Runs.** Six Conductor runs, two per PRD, numbered 3 and 4, in this order: A 3, B 3, C 3, A 4, B 4, C 4.
+- **Versions.** conductor-kernel 0.7.1 and conductor-dev 1.13.0, frozen by commit in `arms/conductor.json`
+  even if newer versions are released meanwhile.
+- **What is the same.** PRDs, prompt, model, effort, Claude Code version, resources, network, time limit (16 hours),
+  sealed tests and token counting are those of the runs in 13a.
+- **What differs.** The Conductor arm starts with `--autocompact 150k`, because its own documentation for
+  headless runs says so. The plain arm gets no such option. The report says this beside every token figure.
+- **What it is compared with.** The valid plain runs (A 2, B 1, B 2, C 1, C 2) and the valid run of the
+  older Conductor (B 1). The first two PRD A builds stay void by the owner's decisions of 2026-12-22 and
+  2026-12-29. So PRD A and PRD C have no before-and-after comparison of Conductor.
+- **Known limit.** The plain runs were made earlier, so a change in the model service since then would show as
+  a difference between the arms. The report gives the date of each run.
+- **No selection.** Every run that starts is reported, including one that fails, stops or scores lower.
+
 ## Open decisions
 
 | # | Question | Needed by |
