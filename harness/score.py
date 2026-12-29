@@ -419,7 +419,7 @@ def main() -> int:
     rec = sub.add_parser("record")
     rec.add_argument("--prd", required=True, choices=sorted(PRD_LETTER) + ["fixture-prd"])
     rec.add_argument("--arm", required=True, choices=["plain", "conductor"])
-    rec.add_argument("--run", required=True, type=int, choices=[1, 2])
+    rec.add_argument("--run", required=True, type=int, choices=[1, 2, 3, 4])
     rec.add_argument("--run-dir", type=Path)
     rec.add_argument("--claims-done", required=True, choices=["yes", "no"])
     rec.add_argument("--claims-quote", default="")

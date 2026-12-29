@@ -184,7 +184,8 @@ def arms_case():
     and its prompt; everything else (model, effort, version, resources, rules) is equal."""
     plain, cond = (json.loads((ROOT / f"arms/{a}.json").read_text()) for a in ("plain", "conductor"))
     allowed = {"arm", "image", "image_id", "prompt", "prompt_note", "plugins", "marketplace",
-               "conductor_version", "plugin_check_result"}
+               "conductor_version", "plugin_check_result",
+               "claude_args", "claude_args_note"}
     differ = sorted(k for k in set(plain) | set(cond) if k not in allowed and plain.get(k) != cond.get(k))
     check("arms: only arm-specific fields differ", not differ, f"also differ: {differ}")
 

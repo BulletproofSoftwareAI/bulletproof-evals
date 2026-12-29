@@ -6,7 +6,7 @@
 ARG BASE=w310-builder:1
 FROM ${BASE}
 
-ARG MARKETPLACE_SHA=a25e2222045e06a7adb43a97a2f1edc1e32992ee
+ARG MARKETPLACE_SHA=ccd383f1aececb9d6efd6b09e7439a7325a42b80
 
 USER root
 RUN git clone --quiet https://github.com/BulletproofSoftwareAI/bulletproof-marketplace /opt/w310-marketplace \
