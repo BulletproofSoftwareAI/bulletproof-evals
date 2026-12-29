@@ -159,6 +159,15 @@ def main():
         (plain / "scans/zap.json").write_text(json.dumps({"site": [{"alerts": []}]}))
         code, said = rescore()
         check("rescore: token counts that build.json confirms reproduce", code == 0, said)
+        for split in ("by_agent", "by_phase"):
+            before = (plain / "record.json").read_text()
+            (plain / "build.json").write_text(json.dumps({"tokens": {**counts, "by_agent": {}, "by_phase": {}, split: {"1": {"total": 4}}}}))
+            code, said = rescore()
+            check(f"rescore: a record without {split} is no difference", code == 0, said)
+            edit(plain / "record.json", lambda r: r["tokens"].update({split: {"2": {"total": 4}}}))
+            code, said = rescore()
+            check(f"rescore: another {split} is a difference in both places", code == 1 and f"tokens.{split}.1" in said and f"tokens.{split}.2" in said, said)
+            (plain / "record.json").write_text(before)
         for label, text in (("without its token counts", "{}"), ("that is missing", None)):
             (plain / "build.json").unlink()
             if text:

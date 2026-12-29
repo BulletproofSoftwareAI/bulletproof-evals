@@ -96,8 +96,8 @@ def count(transcripts: Path) -> dict:
     starts = sorted((began[path], phase) for path, (_kind, phase) in kinds.items() if phase and path in began)
 
     def phase_of(path: Path, when: float | None) -> str:
-        kind, named = kinds[path]
-        at = when if kind == "main" else began.get(path)
+        named = kinds[path][1]
+        at = began.get(path) if "subagents" in path.parts else when  # by the file: a subagent can be called "main"
         return named or next((phase for start, phase in reversed(starts) if at is not None and start <= at), UNMARKED)
 
     totals, by_model, by_phase = dict(zero), {}, {}

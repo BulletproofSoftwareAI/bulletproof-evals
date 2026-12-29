@@ -5,9 +5,11 @@ This repository has no releases. Changes are listed by date, newest first.
 ## 2026-12-29
 
 - Token counts are also split by phase of the workflow (`tokens.by_phase`), beside the split by kind of agent.
-  A phase is read from the "Phase N" in a subagent's description; work without one is `unmarked`.
+  A phase is read from the "Phase N" in a subagent's description. Work without a number counts for the phase that
+  began last; before the first phase, or without a time, it is `unmarked`.
 - `rescore.py --out` gives the record of an older build both splits, counted from its saved transcripts, if the
-  totals are the same as in `build.json`.
+  totals are the same as in `build.json`. A split that `build.json` has already is kept.
+- `rescore.py` reports a split by agent or phase that differs from the record's as a difference.
 
 ## 2026-12-28
 

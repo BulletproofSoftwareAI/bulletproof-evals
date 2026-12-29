@@ -45,6 +45,7 @@ def rescore(path: Path, hidden: Path, out: Path | None, why: str, run: Path, tre
     tokens = scoring.token_block(build, run / "transcripts") if build.get("tokens") else record["tokens"]
     sums, old = checksums(scans, run), record["schema_version"] == "1.0"
     changed = diff(record["scores"], again, old=old) + diff({k: record["tokens"].get(k) for k in (*FIELDS, "total")}, tokens, ".tokens", old=True)
+    changed += [d for k in ("by_agent", "by_phase") if k in record["tokens"] for d in diff(record["tokens"][k], tokens.get(k), f".tokens.{k}")]
     if not build.get("tokens") and any(record["tokens"].get(k) is not None for k in (*FIELDS, "total")):
         changed.append("build.json: has no token count to compare the record's with")
     changed += [f"{name}: changed, added or removed since the record was written (SHA-256 {was} != {sums.get(name)})"

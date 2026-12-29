@@ -258,14 +258,15 @@ def beside_score(scans: Path) -> dict | None:
 
 def token_block(build: dict, transcripts: Path | None = None) -> dict:
     """The record's token counts from build.json, or nulls with the reason. A build.json of an older version has no
-    split by agent and phase: it is then counted from the saved transcripts, and taken only if the totals are the same."""
+    split by agent or phase: it is then counted from the saved transcripts, and taken only if the totals are the same.
+    A split that build.json has is kept; if the transcripts give another one, nothing is taken from them."""
     toks, fields = build.get("tokens"), [*FIELDS, "total"]
     if toks and not {"by_agent", "by_phase"} <= set(toks) and transcripts and transcripts.is_dir():
         try:
             again = count(transcripts)
         except BadRun:
             again = {}
-        if all(again.get(k) == toks.get(k) for k in (*fields, "replies")):
+        if all(again.get(k) == toks[k] for k in (*fields, "replies", "by_agent", "by_phase") if k in toks):
             toks = {**toks, "by_agent": again["by_agent"], "by_phase": again["by_phase"]}
     if not toks:
         return {**dict.fromkeys(fields), "source": "; ".join(build.get("problems") or ["no token count was saved"])}

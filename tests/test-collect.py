@@ -224,6 +224,17 @@ def token_phases():
               (block.get("by_agent"), block.get("by_phase")) == (got["by_agent"], phases) and block["total"] == got["total"], str(block))
         block = scoring.token_block({"tokens": {**older, "total": older["total"] + 1}}, run / "transcripts")
         check("tokens: no split when the transcripts give another total", "by_phase" not in block and block["total"] == older["total"] + 1, str(block))
+        (sub / "agent-3.meta.json").write_text(json.dumps({"agentType": "main", "description": "no number"}))
+        named = tokens.count(run / "transcripts")["by_phase"]
+        check("tokens: a subagent called main counts for the phase in which it started", named == phases, str(named))
+        kept = {**older, "by_agent": got["by_agent"]}
+        (sub / "agent-3.meta.json").write_text(json.dumps({"agentType": "team:critic", "description": "no number"}))
+        block = scoring.token_block({"tokens": kept}, run / "transcripts")
+        check("tokens: a build with a split by agent gets the one by phase", block.get("by_phase") == phases and block["by_agent"] == got["by_agent"], str(block))
+        (sub / "agent-3.meta.json").unlink()
+        block = scoring.token_block({"tokens": kept}, run / "transcripts")
+        check("tokens: a lost description does not replace the recorded split by agent",
+              block["by_agent"] == got["by_agent"] and "by_phase" not in block, str(block))
         (sub / "agent-1.jsonl").write_text('{"cut')
         check("tokens: no split, and no crash, from a cut transcript", "by_phase" not in scoring.token_block({"tokens": older}, run / "transcripts"))
 
