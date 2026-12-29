@@ -90,6 +90,7 @@
         "cache_creation": { "type": ["integer", "null"], "minimum": 0 },
         "total": { "type": ["integer", "null"], "minimum": 0 },
         "by_agent": {"type": "object", "description": "The same counts per kind of agent; they add up to the total", "additionalProperties": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}},
+        "by_phase": {"type": "object", "description": "The same counts per phase of the workflow, or \"unmarked\"; they add up to the total (method in harness/tokens.py)", "additionalProperties": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}},
         "source": { "type": "string", "minLength": 1, "description": "Where the counts came from, e.g. the session transcripts summed including subagents" }
       }
     },

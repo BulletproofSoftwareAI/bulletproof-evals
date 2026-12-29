@@ -402,7 +402,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
         },
         "timing": {"started_at": build["started_at"], "finished_at": build["finished_at"],
                    "wall_clock_seconds": build["wall_clock_seconds"]},
-        "tokens": scoring.token_block(build),
+        "tokens": scoring.token_block(build, run_dir / "transcripts"),
         "completion": {"completed": completed, "reason": reason},
         "human_interventions": build["interventions"] + json.loads(a.interventions or "[]"),
         "scores": scores,
