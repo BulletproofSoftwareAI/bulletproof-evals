@@ -4,6 +4,14 @@ This repository has no releases. Changes are listed by date, newest first.
 
 ## 2026-12-29
 
+- New: `matrix/`, a conformance matrix. It runs planted-flaw scenarios against the policies of
+  [bulletproof-core](https://github.com/BulletproofSoftwareAI/bulletproof-core) on its four adapters and says for
+  each cell whether the flaw was blocked, only warned about, or not covered. `matrix/README.md` has the commands.
+- A matrix cell uses the policy's own level where that is weaker than the level of its control. What an adapter
+  declares `unavailable` is shown as not covered. Without the adapter's framework environment a cell is pending.
+- `python -m matrix.check` fails when a cell claims more than the adapter's manifest declares, names another
+  control or policy than its scenario, or passes without the proved rewrite it needs.
+- Each matrix file lists the registered policies that no scenario covers.
 - Token counts are also split by phase of the workflow (`tokens.by_phase`), beside the split by kind of agent.
   A phase is read from the "Phase N" in a subagent's description. Work without a number counts for the phase that
   began last; before the first phase, or without a time, it is `unmarked`.

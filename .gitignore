@@ -26,3 +26,6 @@ runs/**/stream.jsonl
 runs/**/stderr.log
 runs/**/proxy-access.log
 runs/**/proxy-cache.log
+
+# Generated conformance-matrix output (python -m matrix.run --out ...)
+matrix/out/
