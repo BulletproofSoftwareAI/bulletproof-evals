@@ -345,6 +345,24 @@ def templates():
                 check(f"templates: {what} is refused before anything starts ({args[0]})", said != "begun" and str(folder.name) in said, said)
 
 
+def record_exists():
+    """A second record for the same run is refused before anything in the run's folder changes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scans = Path(tmp) / "scans"
+        scans.mkdir()
+        (scans / "verify-seal.txt").write_text("the first check\n")
+        (Path(tmp) / "record.json").write_text("{}")
+        argv = ["score.py", "record", "--prd", "prd-a", "--arm", "plain", "--run", "1", "--hidden", tmp, "--claims-done", "yes", "--run-dir", tmp, "--templates", tmp]
+        with replaced((sys, "argv", argv), (score, "image_id", lambda *a: "i"), (score, "load_arm", lambda *a: {"image_id": "i"}),
+                      (scanners, "require_templates", lambda *a: None), (score, "verify_seal", lambda *a: "a later check")):
+            try:
+                said = str(score.main())
+            except (SystemExit, score.runfiles.BadRun) as exc:
+                said = str(exc)
+        check("record: a second one is refused", "never overwritten" in said, said)
+        check("record: the seal check of the first one stays", (scans / "verify-seal.txt").read_text() == "the first check\n")
+
+
 def app_answers():
     """answers() asks /healthz until it says 200, for 30 seconds at most."""
     for codes, want in ((["000", "200"], True), (["000", "500"], False)):
@@ -617,7 +635,7 @@ def seal_commit():
         check("seal: a shallow clone is refused", "shallow" in said, said)
 
 
-for case in (attempts, zero_score, killed_attempts, scanner_steps, scan_name, templates, app_answers, app_on_the_network, real_questions, moved_build, record, beside_timeout, seal_commit):
+for case in (attempts, zero_score, killed_attempts, scanner_steps, scan_name, templates, record_exists, app_answers, app_on_the_network, real_questions, moved_build, record, beside_timeout, seal_commit):
     try:
         case()
     except Exception as exc:  # noqa: BLE001 - on older code a case may crash; that is a failure of the case

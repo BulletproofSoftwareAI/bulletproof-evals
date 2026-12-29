@@ -2,6 +2,13 @@
 
 This repository has no releases. Changes are listed by date, newest first.
 
+## 2026-12-29
+
+- `score.py record` for a run that already has a `record.json` now stops before it writes to the run's folder.
+  Before, it had already replaced `scans/verify-seal.txt`, the saved output of the first seal check.
+- Token counts: an empty text, `false`, an empty list or object, or `0.0` in place of a count is refused as malformed,
+  like any other wrong value. They were counted as 0. A missing or `null` count is still 0.
+
 ## 2026-12-28
 
 - `score.py` no longer records zero passed tests when every allowed hidden-test attempt is used and none

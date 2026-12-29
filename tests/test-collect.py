@@ -170,7 +170,8 @@ def token_count():
         usage = lambda u, mid="c": json.dumps({"type": "assistant", "message": {"id": mid, "usage": u}}) + "\n"  # noqa: E731
         for name, line, fine in (("a message that is text", '{"type": "user", "message": "hi"}\n', True), ("text as a count", usage({"output_tokens": "many"}), False),
                                  ("a negative count", usage({"output_tokens": -5}), False), ("a list as message id", usage({"output_tokens": 1}, [1]), False),
-                                 ("usage without an id", usage({"output_tokens": 1}, None), False)):
+                                 ("usage without an id", usage({"output_tokens": 1}, None), False), ("null as a count", usage({"output_tokens": None}), True),
+                                 *((f"{wrong!r} as a count", usage({"output_tokens": wrong}), False) for wrong in ("", False, [], {}, 0.0))):
             (sub / "agent-1.jsonl").write_text(entry("b1", 2) + line)
             try:
                 how = "passed over" if tokens.count(Path(tmp))["output"] == got["output"] else "another total"

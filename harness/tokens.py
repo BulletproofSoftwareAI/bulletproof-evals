@@ -61,7 +61,7 @@ def count(transcripts: Path) -> dict:
             usage = message.get("usage") if isinstance(message, dict) else None
             key = isinstance(message, dict) and (message.get("id") or entry.get("requestId") or entry.get("uuid"))
             if not isinstance(usage, dict) or not key or not isinstance(key, str) or not all(
-                    type(usage.get(f) or 0) is int and (usage.get(f) or 0) >= 0 for f in FIELDS.values()):
+                    usage.get(f) is None or (type(usage[f]) is int and usage[f] >= 0) for f in FIELDS.values()):
                 raise BadRun(f"{path}: a reply has no id or a malformed token count")
             held = replies.get(key)
             if held is None or (usage.get("output_tokens") or 0) > (held[0].get("output_tokens") or 0):

@@ -459,11 +459,11 @@ def main() -> int:
     a.hidden = a.hidden.resolve()
     sealed_text = verify_seal(a.hidden)
     print(sealed_text)
+    if (run_dir / "record.json").exists():
+        sys.exit(f"{run_dir / 'record.json'} exists already; a record is never overwritten")
     (scans).mkdir(parents=True, exist_ok=True)
     (scans / "verify-seal.txt").write_text(sealed_text + "\n")
     build = (run_dir / "workspace").resolve()
-    if (run_dir / "record.json").exists():
-        sys.exit(f"{run_dir / 'record.json'} exists already; a record is never overwritten")
     ran = hidden_tests(letter, build, scans, a.hidden)["passed"] if letter else True
     meta = run_scanners(letter or "A", build, scans, f"{a.prd}-{a.arm}-run-{a.run}", with_ch=True,
                         templates=a.templates.resolve(), app_ran=bool(ran))
