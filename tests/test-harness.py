@@ -186,6 +186,9 @@ def arms_case():
     allowed = {"arm", "image", "image_id", "prompt", "prompt_note", "plugins", "marketplace",
                "conductor_version", "plugin_check_result",
                "claude_args", "claude_args_note"}
+    extra = " ".join(cond["claude_args"]) + " "
+    check("arms: the conductor invocation names its extra options once", cond["invocation"].count(extra) == 1)
+    cond["invocation"] = cond["invocation"].replace(extra, "")
     differ = sorted(k for k in set(plain) | set(cond) if k not in allowed and plain.get(k) != cond.get(k))
     check("arms: only arm-specific fields differ", not differ, f"also differ: {differ}")
 

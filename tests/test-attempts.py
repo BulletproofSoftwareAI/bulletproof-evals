@@ -363,6 +363,19 @@ def record_exists():
         check("record: the seal check of the first one stays", (scans / "verify-seal.txt").read_text() == "the first check\n")
 
 
+def other_series():
+    """A build made with another image than the arm file names is refused: its record would name wrong versions."""
+    arm = {"arm": "conductor", "image_id": "sha256:new"}
+    for build, refused in (({"image_id": "sha256:new"}, False), ({"image_id": "sha256:old"}, True), ({}, True)):
+        try:
+            score.require_arm_image(build, arm)
+            said = ""
+        except SystemExit as exc:
+            said = str(exc)
+        check(f"record: a build with image {build.get('image_id')} is {'refused' if refused else 'accepted'}",
+              ("its own series" in said) == refused, said)
+
+
 def app_answers():
     """answers() asks /healthz until it says 200, for 30 seconds at most."""
     for codes, want in ((["000", "200"], True), (["000", "500"], False)):
@@ -635,7 +648,7 @@ def seal_commit():
         check("seal: a shallow clone is refused", "shallow" in said, said)
 
 
-for case in (attempts, zero_score, killed_attempts, scanner_steps, scan_name, templates, record_exists, app_answers, app_on_the_network, real_questions, moved_build, record, beside_timeout, seal_commit):
+for case in (attempts, zero_score, killed_attempts, scanner_steps, scan_name, templates, record_exists, other_series, app_answers, app_on_the_network, real_questions, moved_build, record, beside_timeout, seal_commit):
     try:
         case()
     except Exception as exc:  # noqa: BLE001 - on older code a case may crash; that is a failure of the case

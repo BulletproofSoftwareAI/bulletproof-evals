@@ -357,6 +357,14 @@ def seal_info() -> dict:
     return {"manifest_tree_sha256": tree, "seal_commit": commit}
 
 
+def require_arm_image(build: dict, arm: dict) -> None:
+    """Stop when the build was made with another image than the arm file names: the record
+    takes its versions from the arm file, so it would name versions that did not build it."""
+    if build.get("image_id") != arm["image_id"]:
+        sys.exit(f"this build used image {build.get('image_id')}, arms/{arm['arm']}.json names {arm['image_id']}: "
+                 "score it with the arm file of its own series")
+
+
 def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) -> Path:
     build = runfiles.read_json(run_dir / "build.json")
     arm = load_arm(a.arm)
@@ -395,6 +403,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
             "model": arm["model"], "effort": arm["effort"],
             "claude_code_version": arm["claude_code_version"],
             "conductor_version": arm.get("conductor_version"),
+            "claude_args": build.get("claude_args", []),
             "prompt": arm["prompt"], "global_rules_sha256": arm["global_rules_sha256"],
             "scoring_idle_percent": [json.loads(p.read_text()) for kind in ("void", "attempt") for p in
                                      sorted(scans.glob(f"hidden-tests.{kind}-*.idle.json"))],
@@ -461,6 +470,7 @@ def main() -> int:
     print(sealed_text)
     if (run_dir / "record.json").exists():
         sys.exit(f"{run_dir / 'record.json'} exists already; a record is never overwritten")
+    require_arm_image(runfiles.read_json(run_dir / "build.json"), load_arm(a.arm))
     (scans).mkdir(parents=True, exist_ok=True)
     (scans / "verify-seal.txt").write_text(sealed_text + "\n")
     build = (run_dir / "workspace").resolve()

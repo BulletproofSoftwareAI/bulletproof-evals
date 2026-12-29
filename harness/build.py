@@ -275,6 +275,7 @@ def main() -> int:
         "prd_id": a.prd, "arm": a.arm, "run_index": a.run,
         "image": arm["image"], "image_id": arm["image_id"],
         "model": arm["model"], "effort": arm["effort"], "prompt": arm["prompt"],
+        "claude_args": arm.get("claude_args", []),
         "started_at": started, "finished_at": finished, "wall_clock_seconds": seconds,
         "claude_exit_code": exit_code, "stopped_by_harness": stopped_by_harness,
         "stream_result": result, "final_message": final_message(stream),

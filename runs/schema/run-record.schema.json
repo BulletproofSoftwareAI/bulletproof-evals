@@ -13,12 +13,12 @@
     "schema_version": { "enum": ["1.0", "1.1"] },
     "run_id": {
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9-]*-(conductor|plain)-run-[12]$",
+      "pattern": "^[a-z0-9][a-z0-9-]*-(conductor|plain)-run-[1-4]$",
       "description": "<prd-id>-<arm>-run-<n>"
     },
     "prd_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
     "arm": { "enum": ["conductor", "plain"] },
-    "run_index": { "enum": [1, 2] },
+    "run_index": { "enum": [1, 2, 3, 4] },
     "seal": {
       "type": "object",
       "additionalProperties": false,
@@ -43,6 +43,11 @@
         "conductor_version": {
           "type": ["string", "null"],
           "description": "Released Conductor plugin versions for the conductor arm; null for the plain arm"
+        },
+        "claude_args": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Start options this arm's build got beyond those of both arms; absent in records made before 2026-12-29"
         },
         "prompt": { "type": "string", "minLength": 1, "description": "The single prompt given, verbatim" },
         "global_rules_sha256": {
