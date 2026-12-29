@@ -17,6 +17,7 @@ import time
 import urllib.parse
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 from runfiles import BadRun, digest, keep_earlier
@@ -151,6 +152,12 @@ def require_templates(folder: Path) -> None:
         raise BadRun(f"{folder}: is not nuclei-templates {NUCLEI_TEMPLATES_TAG} as released; unpack its tarball into a new folder")
 
 
+def ran(name: str) -> list[float]:
+    """When the program of this ended container began and ended, by Docker's clock."""
+    times = docker("inspect", "--format", "{{.State.StartedAt}} {{.State.FinishedAt}}", require_w310(name)).stdout.split()
+    return [datetime.fromisoformat(t[:19] + "+00:00").timestamp() + float("0" + t[19:].removesuffix("Z")) for t in times]
+
+
 def zap_scan(network: str, target: str, out: Path) -> dict:
     """ZAP baseline (passive) scan; saves zap.json and zap.log beside out."""
     require_w310(network)
@@ -169,7 +176,7 @@ def zap_scan(network: str, target: str, out: Path) -> dict:
         if not report.exists():
             raise RuntimeError(f"ZAP wrote no report (exit {res.returncode})")
         shutil.copyfile(report, out)
-        return {"tool_version": ZAP_VERSION, "exit": res.returncode}
+        return {"tool_version": ZAP_VERSION, "exit": res.returncode, "ran": ran(name)}
     finally:
         remove_container(name)
         shutil.rmtree(work, ignore_errors=True)
@@ -199,7 +206,7 @@ def nuclei_scan(network: str, target: str, templates: Path, out: Path) -> dict:
             shutil.copyfile(report, out)
         else:
             out.write_text("")  # nuclei writes no file when nothing matched
-        return {"tool_version": NUCLEI_VERSION, "exit": res.returncode}
+        return {"tool_version": NUCLEI_VERSION, "exit": res.returncode, "ran": ran(name)}
     finally:
         remove_container(name)
         shutil.rmtree(work, ignore_errors=True)

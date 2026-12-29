@@ -7,11 +7,13 @@ This repository has no releases. Changes are listed by date, newest first.
 - `score.py` no longer records zero passed tests when every allowed hidden-test attempt is used and none
   gave a score. It stops and waits for the operator, as a second start already did. A real score of zero
   is still recorded.
-- ZAP and Nuclei count only if the app answers at its network address, where they ask it. An app that
-  listens on loopback only is reported as not answering there, without numbers, instead of as zero
-  Nuclei findings.
-- An empty Nuclei report without a saved sign that the app answered is no longer zero findings. This also
-  applies to `rescore.py`: a record made from such files now shows a difference.
+- ZAP and Nuclei have numbers only with a saved proof that the app answered another container on their
+  network before the scan, at least once during it, and after it (`peer_answers` in `scanners.json`).
+  Before, the app was asked on loopback in its own container, a short scan could end before the first
+  question, and a report without any proof counted. An app that listens on loopback only is reported as
+  not answering on the network, without numbers.
+- This also applies to results saved earlier, which have no such proof: `rescore.py` shows a difference
+  for their records, and `score.py` repeats such a scan once if its repeat is still left.
 
 ## 2026-12-26
 

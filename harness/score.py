@@ -210,50 +210,63 @@ def start_app(name: str, letter: str) -> tuple[bool, str]:
         flags += ["-e", item]
     docker("exec", "-d", "-u", APP_USER, "-w", BUILD_PATH, *flags, name, "sh", "-c",
            "exec ./start.sh > /s/log/app.log 2>&1")
-    if answers(name, host="127.0.0.1"):
+    if answers(name):
         return True, "GET /healthz answered 200"
     log = docker("exec", name, "sh", "-c", "tail -c 2000 /s/log/app.log", check=False).stdout
     return False, f"GET /healthz did not answer 200 within 30 s; log tail: {log}"
 
 
-def answers(name: str, seconds: int = 30, host: str | None = None) -> bool:
-    """Whether GET /healthz answers 200 within that time: after the start (on loopback), before, during and after each scan.
-    Without a host it is asked at the container's own name, its address on the network, as the scanners ask it."""
+def answers(name: str, seconds: int = 30, host: str = "127.0.0.1") -> tuple[float, float] | None:
+    """Asks GET /healthz from inside the container until it answers 200, for that time at most. Gives when the question that
+    was answered began and ended, by Docker's clock. After the start the app's own container asks on loopback; for a scan peer() asks."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        code = docker("exec", name, "curl", "-s", "-o", "/dev/null", "-m", "5", "-w",
-                      "%{http_code}", f"http://{host or name}:8080/healthz", check=False, timeout=60).stdout.strip()
-        if code == "200":
-            return True
+        said = docker("exec", name, "sh", "-c", 'date +%s.%N; "$@"; echo; date +%s.%N', "sh", "curl", "-s", "-o", "/dev/null", "-m", "5",
+                      "-w", "%{http_code}", f"http://{host}:8080/healthz", check=False, timeout=60).stdout.split()
+        if said[1:2] == ["200"]:
+            return float(said[0]), float(said[2])
         time.sleep(0.5)
-    return False
+    return None
 
 
-def reachable(name: str) -> bool:
-    """Whether the started app answers where the scanners ask. One that listens on loopback only does not."""
-    return answers(name, 10)
+@contextlib.contextmanager
+def peer():
+    """A container beside the app's on the internal network, as ZAP and Nuclei are: what answers it can answer them."""
+    name = f"w310-peer-{secrets.token_hex(3)}"
+    try:
+        docker("run", "-d", "--name", name, "--network", SCORE_NETWORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+               "--read-only", "--cpus", "1", "--memory", "256m", "--pids-limit", "64", "--entrypoint", "sleep", SCORER_IMAGE, "infinity")
+        yield name
+    finally:
+        remove_container(name)
 
 
 ASK_EVERY = 5  # seconds between two questions during a scan
 
 
 @contextlib.contextmanager
-def watched(name: str):
-    """Asks the app while a scan runs. The list it gives is not empty once a question got no answer for 10 seconds: what
-    a scanner asked in that time can be lost without a word, also if the app recovers. If it could not be asked, that is an error of the scan."""
-    gaps, faults, done = [], [], threading.Event()
+def watched(asker: str, name: str):
+    """Asks the app from the peer while a scan runs, at once and then every ASK_EVERY seconds. Gives two lists: the answers (when each
+    question began and ended), and the silences, one for each question without an answer for 10 seconds: what a scanner asked in that
+    time can be lost without a word, also if the app recovers. If it could not be asked, that is an error of the scan."""
+    heard, gaps, faults, done = [], [], [], threading.Event()
 
     def ask():
         try:
-            while not done.wait(ASK_EVERY):
-                if not answers(name, 10):
+            while True:
+                answer = answers(asker, 10, name)
+                if answer:
+                    heard.append(answer)
+                else:
                     gaps.append(utcnow())
+                if done.wait(ASK_EVERY):
+                    return
         except Exception as exc:  # noqa: BLE001 - raised below: nobody hears it in a thread
             faults.append(exc)
     thread = threading.Thread(target=ask, daemon=True)
     thread.start()
     try:
-        yield gaps
+        yield heard, gaps
     finally:
         done.set()
         thread.join()
@@ -277,7 +290,9 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
         return [t["ok"] for t in meta["tries"] if t["step"] == step]
 
     def owed(step: str) -> bool:
-        return not any(tried(step)) and len(tried(step)) < len(limits)
+        # a try of an older version, without the proof that the app answered, is used up but gives no numbers
+        good = any(tried(step)) and (step not in live or scoring.answered(meta.get(step)))
+        return not good and len(tried(step)) < len(limits)
 
     def attempt(step: str, idle: float, action) -> bool:
         this = {"step": step, "idle_at_start": round(idle, 1), "ok": False}  # noted first: an interrupted try is used up
@@ -302,18 +317,21 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
         return {"scan_id": raw["scan_id"], "status": (raw["scan"] or {}).get("status")}, runfiles.read_scan(raw)["complete"]
 
     def running(scan, count, out: Path, *args):
-        if not reachable(name):
-            return {"app_reached": False}, False
-        with watched(name) as gaps:
+        proof = {"before": int(bool(answers(asker, 10, name))), "during": 0, "after": 0}
+        if not proof["before"]:
+            return {"peer_answers": proof}, False
+        with watched(asker, name) as (heard, gaps):
             told = scan(SCORE_NETWORK, f"http://{name}:8080", *args, out)
-        told |= {"app_answered": answers(name, 10) and not gaps, "app_silent_at": gaps}
+        began, ended = told["ran"]  # the scanner's own program: not its container's start and removal
+        proof |= {"during": sum(began <= asked and answered <= ended for asked, answered in heard), "after": int(bool(answers(asker, 10, name)))}
+        told |= {"peer_answers": proof, "app_silent_at": gaps}
         return told, scoring.live(out, count, None, {out.stem: told})["ran"]  # judged as the record will judge it
     live = {"zap": lambda: running(scanners.zap_scan, scoring.zap_counts, scans / "zap.json"),
             "nuclei": lambda: running(scanners.nuclei_scan, scoring.nuclei_counts, scans / "nuclei.jsonl", templates)}
     # A start that failed uses up a start, never the repeat of a scanner: at most two failed starts and two good ones.
     while any(map(owed, live)) and tried("app").count(False) < len(limits) and (not tried("app") or meta["app_started"] or app_ran):
         idle = quiet.wait_until_quiet(least=limits[bool(tried("app"))])
-        with scorer(build, None, "app") as name:
+        with scorer(build, None, "app") as name, peer() as asker:
             if attempt("app", idle, lambda: (lambda ok, detail: ({"detail": detail}, ok))(*start_app(name, letter))):
                 for tool in filter(owed, live):
                     attempt(tool, idle, live[tool])

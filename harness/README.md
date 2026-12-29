@@ -62,10 +62,13 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
   used, and `build-images.sh` reports any drift.
 - **An app that listens on loopback only has started, but is not scanned.** The PRDs say that
   the app listens on `0.0.0.0`. `score.py` asks `/healthz` on loopback to see whether the app
-  has started, which is what `completed` needs. For ZAP and Nuclei it asks at the container's
-  network address, before, during and after each scan. Without an answer there, the scanner is
-  `failed` with that reason and has no numbers. An empty Nuclei report counts as zero findings
-  only if the saved answers show that the app answered.
+  has started, which is what `completed` needs. For ZAP and Nuclei a second container on the
+  internal network (`w310-peer-*`, the scorer image) asks, as the scanners do. The app must
+  answer it before each scan, at least once from start to end while the scanner's program
+  runs, and after it. `scanners.json` keeps the counts (`peer_answers`). Without all three,
+  or with a silence of 10 seconds, the scanner is `failed` with the reason and has no numbers,
+  whatever its report says. Results saved before 2026-12-28 lack these counts: `rescore.py`
+  gives them no numbers, and `score.py` repeats such a scan if its one repeat is still left.
 - **A build without a score waits for the operator.** When every allowed hidden-test attempt is
   used and the sealed rule gives no score, `score.py` stops, on the first start and on every
   later one, and writes no record. A score of zero is a score and is recorded.

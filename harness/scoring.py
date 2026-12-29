@@ -145,20 +145,31 @@ def nuclei_counts(raw: Path) -> dict:
     return out
 
 
+def answered(told) -> bool:
+    """Whether the saved words on a scan prove that the app answered another container on the scanners' network before, during
+    and after it, and was never silent. The older `app_answered` was asked on loopback and proves nothing about the network."""
+    proof = told.get("peer_answers") if isinstance(told, dict) else None
+    return (isinstance(proof, dict) and all(type(proof.get(when)) is int and proof[when] > 0 for when in ("before", "during", "after"))
+            and told.get("app_silent_at") == [])
+
+
 def live(raw: Path, count, version, meta: dict) -> dict:
     """The entry of a scanner that needs the running app: measured, or failed with the reason."""
     counts, state, told = dict.fromkeys(SEVERITIES), "failed", meta.get(raw.stem) or {}
     made = "tries" not in meta or any(t["ok"] for t in meta["tries"] if t["step"] == raw.stem)
-    if not told.get("app_reached", True):
+    proof = told.get("peer_answers") if isinstance(told.get("peer_answers"), dict) else {}
+    if proof.get("before") == 0:
         reason = "the app did not answer on the network that the scanners use"
     elif told.get("exit") or told.get("error"):
         reason = "it ended with an error"
-    elif not told.get("app_answered", True):  # Nuclei says nothing and exits 0 when the app is gone
+    elif told.get("app_silent_at") or proof.get("after") == 0 or not told.get("app_answered", True):  # Nuclei says nothing and exits 0 when the app is gone
         reason = "the app stopped answering during the scan"
+    elif proof.get("during") == 0:
+        reason = "the app gave no answer that began and ended during the scan"
     elif not raw.exists() or not made:
         reason = "it left no report that counts" if meta.get("app_started", True) else "the app did not start"
-    elif raw.suffix == ".jsonl" and not raw.stat().st_size and not told.get("app_answered"):
-        reason = "it found nothing, and nothing shows that the app answered"
+    elif not answered(told):
+        reason = "nothing shows that the app answered on the network that the scanners use"
     else:
         try:
             counts, state, reason = count(raw), "measured", "it scanned the running app"

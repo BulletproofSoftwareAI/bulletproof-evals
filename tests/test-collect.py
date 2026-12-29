@@ -128,17 +128,18 @@ def live_scans():
     def docker(*args, **_k):
         for place in (a.split(":")[0] for a in args if str(a).endswith(":rw")):
             (Path(place) / ("zap.json" if "zap" in place else "nuclei.jsonl")).write_text("{}\n")
-        return subprocess.CompletedProcess(args, 0, "said", "said")
+        return subprocess.CompletedProcess(args, 0, "2000-01-01T00:00:05Z 2000-01-01T00:01:05.25Z\n" if args[0] == "inspect" else "said", "said")
     kept = scanners.docker, scanners.require_w310, scanners.remove_container
     scanners.docker, scanners.require_w310, scanners.remove_container = docker, lambda *a: None, lambda *a: None
     try:
         with tempfile.TemporaryDirectory() as tmp:
             for _ in range(2):
-                scanners.zap_scan("n", "t", Path(tmp) / "zap.json")
-                scanners.nuclei_scan("n", "t", Path(tmp), Path(tmp) / "nuclei.jsonl")
+                told = [scanners.zap_scan("n", "t", Path(tmp) / "zap.json"),
+                        scanners.nuclei_scan("n", "t", Path(tmp), Path(tmp) / "nuclei.jsonl")]
             names = sorted(p.name for p in Path(tmp).iterdir())
     finally:
         scanners.docker, scanners.require_w310, scanners.remove_container = kept
+    check("collect: both say when their program began and ended", [t["ran"] for t in told] == [[946684805.0, 946684865.25]] * 2, str(told))
     check("collect: the report and log of a first try are kept", names == sorted(
         f"{stem}{k}.{end}" for stem, ends in (("zap", ("json", "log")), ("nuclei", ("jsonl", "log"))) for end in ends for k in ("", ".try-1")), str(names))
 

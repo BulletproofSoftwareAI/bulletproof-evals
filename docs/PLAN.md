@@ -342,8 +342,10 @@ started and before any of them was scored; the same for both arms).
   with a hang of 45 seconds Nuclei lost nothing twice and gave up with an empty report once; it never named an error.
   Not noticed: one hang of up to about 15 seconds, or longer if Docker is slow, short hangs that repeat, and pages
   other than `/healthz`. A fault of Docker can be taken for silence of the app.)
-  (Added on 2026-12-28, for both arms: these questions go to the app's network address, as the scanners' do, and one
-  comes before each scan. An app that listens on loopback only is not scanned and gets no numbers.)
+  (Added on 2026-12-28, for both arms: a second container on the scanners' network asks these questions, one
+  more comes before each scan, and the first one during a scan comes at once. A scan has numbers only if the app answered
+  before it, at least once from start to end while the scanner's program ran, and after it. An app that listens on loopback
+  only is not scanned. Scans saved without this proof have no numbers.)
 - All builds of one block are scored in the order of the table. The first valid official run
   of a build is its score, whatever a later run shows.
 
