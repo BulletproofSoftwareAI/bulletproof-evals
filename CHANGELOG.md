@@ -10,6 +10,10 @@ This repository has no releases. Changes are listed by date, newest first.
 - `rescore.py --out` adds the splits that the record of an older build lacks, counted from its saved transcripts, if
   the totals and any split that `build.json` has already come out the same. Otherwise the record stays without them.
 - `rescore.py` reports a split by agent or phase that differs from the record's as a difference.
+- `score.py record` for a run that already has a `record.json` now stops before it writes to the run's folder.
+  Before, it had already replaced `scans/verify-seal.txt`, the saved output of the first seal check.
+- Token counts: an empty text, `false`, an empty list or object, or `0.0` in place of a count is refused as malformed,
+  like any other wrong value. They were counted as 0. A missing or `null` count is still 0.
 
 ## 2026-12-28
 
