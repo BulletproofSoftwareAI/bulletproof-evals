@@ -8,10 +8,15 @@ This repository has no releases. Changes are listed by date, newest first.
   gave a score. It stops and waits for the operator, as a second start already did. A real score of zero
   is still recorded.
 - ZAP and Nuclei have numbers only with a saved proof that the app answered another container on their
-  network before the scan, at least once during it, and after it (`peer_answers` in `scanners.json`).
-  Before, the app was asked on loopback in its own container, a short scan could end before the first
-  question, and a report without any proof counted. An app that listens on loopback only is reported as
-  not answering on the network, without numbers.
+  network before the scan, at least once during it, and after it, and was never silent for more than 10
+  seconds while the scanner ran. That container asks about twice a second, and `scanners.json` keeps every
+  question (`asked`). Before, the app was asked on loopback in its own container every 5 seconds, a short
+  scan could end before the first question, and a report without any proof counted. An app that listens on
+  loopback only is reported as not answering on the network, without numbers.
+- An answer that was cut off after its code 200 is no answer, a late answer does not end a silence in
+  time, and a silence after the scanner's end costs nothing.
+- If the container that asks cannot start or stops asking, that try of the scanner is used up and the reason is named.
+- Malformed entries in `scanners.json` give no numbers and no longer end `rescore.py` with an error.
 - This also applies to results saved earlier, which have no such proof: `rescore.py` shows a difference
   for their records, and `score.py` repeats such a scan once if its repeat is still left.
 

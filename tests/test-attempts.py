@@ -13,8 +13,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -177,6 +175,12 @@ def killed_attempts():
         check("attempts: a killed attempt is void and uses up a repeat", len(ran) == 3 and said.startswith("not scored"), f"{len(ran)} runs, {said}")
 
 
+def clock():
+    """A stand-in for the time module: only sleep() lets time pass."""
+    now = [0.0]
+    return type("Clock", (), {"now": now, "monotonic": staticmethod(lambda: now[0]), "sleep": staticmethod(lambda s: now.__setitem__(0, now[0] + s))})
+
+
 def scanner_steps():
     good = {"zap": '{"site": [{"alerts": []}]}', "nuclei": ""}
 
@@ -195,7 +199,7 @@ def scanner_steps():
                     raise RuntimeError("tool broke, private text")
                 if name != "ch":
                     args[-1].write_text(how if isinstance(how, str) else good[name])
-                return {"exit": how if type(how) is int else 0, "ran": [0, 9], "scan_id": "s", "scan": {"status": "completed"}}
+                return {"exit": how if type(how) is int else 0, "ran": [2, 4], "scan_id": "s", "scan": {"status": "completed"}}
             return go
 
         def quiet_at(least=60, **_k):
@@ -203,19 +207,17 @@ def scanner_steps():
             if len(limits) in busy:
                 sys.exit("the host is too busy")
             return least
-        begin, asked = iter(starts), []
+        begin = iter(starts)
 
-        def answers(*_a):  # (1, 2) is within every scan of these stand-ins; the main thread asks before and after each
-            if threading.current_thread() is not threading.main_thread():
-                return 1, 2
-            asked.append(1)
-            return (1, 2) if len(asked) % 2 or next(alive, True) else None
+        def peer(_name):  # asks before, within and after every scan of these stand-ins
+            rows = ["1.0 200 0 1.1", "3.0 200 0 3.1", f"5.0 {200 if next(alive, True) else '000'} 0 5.1"]
+            return contextlib.nullcontext(lambda: rows)
         with contextlib.ExitStack() as stack:
             folder = scans or Path(stack.enter_context(tempfile.TemporaryDirectory()))
             (folder / "build").mkdir(exist_ok=True)
             stack.enter_context(replaced(
                 (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (next(begin, True), "private log")),
-                (score, "answers", answers), (score, "peer", lambda: contextlib.nullcontext("peer")),
+                (score, "peer", peer), (score, "time", clock()),
                 (score.quiet, "wait_until_quiet", quiet_at), (scanners, "zap_scan", tool("zap", zap)),
                 (scanners, "nuclei_scan", tool("nuclei", nuclei)), (scanners, "ch_scan", tool("ch", ch)), (score.runfiles, "read_scan", lambda raw: {"complete": True})))
             try:
@@ -286,7 +288,7 @@ def scanner_steps():
         for _ in range(3):
             (Path(tmp) / "build").mkdir(exist_ok=True)
             with replaced((scanners, "zap_scan", kill), (scanners, "nuclei_scan", kill)), contextlib.suppress(Killed), replaced(
-                    (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")), (score, "answers", lambda *a: (1, 2)), (score, "peer", lambda: contextlib.nullcontext("peer")),
+                    (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")), (score, "peer", lambda _name: contextlib.nullcontext(lambda: ["1.0 200 0 1.1"])),
                     (score.quiet, "wait_until_quiet", lambda **k: 70)):
                 score.run_scanners("A", Path(tmp) / "build", Path(tmp), "n", with_ch=False, templates=Path(tmp))
         saved = Path(tmp) / "scanners.json"
@@ -343,45 +345,55 @@ def templates():
 def app_answers():
     """answers() asks /healthz until it says 200, for 30 seconds at most."""
     for codes, want in ((["000", "200"], True), (["000", "500"], False)):
-        said, clock = iter(codes), iter([0, 1, 2, 31, 32])
-        with replaced((score, "docker", lambda *a, **k: subprocess.CompletedProcess(a, 0, f"1.5 {next(said)}\n2.5\n", "")),
-                      (score, "time", type("Clock", (), {"monotonic": lambda: next(clock), "sleep": lambda s: None}))):
+        said, times = iter(codes), iter([0, 1, 2, 31, 32])
+        with replaced((score, "docker", lambda *a, **k: subprocess.CompletedProcess(a, 0, next(said), "")),
+                      (score, "time", type("Clock", (), {"monotonic": lambda: next(times), "sleep": lambda s: None}))):
             got = score.answers("name")
-        check(f"app: {codes} within 30 s is {want}", got == ((1.5, 2.5) if want else None), str(got))
-    told = []
-    with replaced((score, "docker", lambda *a, **k: told.append(a) or subprocess.CompletedProcess(a, 0, "1 200 2", ""))):
+        check(f"app: {codes} within 30 s is {want}", got is want, str(got))
+    given, time = {}, clock()
+    with replaced((score, "docker", lambda *a, **k: given.update(k) or subprocess.CompletedProcess(a, 0, "000", "")), (score, "time", time)):
         score.answers("name")
-        scanners_wait = re.search(r'"-timeout", "(\d+)"', (Path(score.__file__).parent / "scanners.py").read_text()).group(1)
-    check("app: a question waits as long as a request of Nuclei", told[0][told[0].index("-m") + 1] == scanners_wait, str(told))
+    check("app: 30 seconds are 30 seconds", time.now == [30], str(time.now))
+    check("app: a question to Docker itself has a time limit", (given.get("timeout") or 999) <= 60, str(given))
 
 
-def live_run(app, window=(0, 0), saved=None):
-    """run_scanners() with Docker and both scanners replaced; (meta, scores, scans run, questions as (container, URL)).
-    app(container, url, scanning) says whether the app answers. window: how much earlier the scanner's program begins and
-    ends than its call does; None if it ends in the moment it begins. saved: what scanners.json holds from an earlier start."""
-    asked, ran, scanning = [], [], threading.Event()
+def live_run(app, length=30, cleanup=1, saved=None, peers=None):
+    """run_scanners() with Docker and both scanners replaced, on a clock of its own; gives (meta, scores, scans run, Docker's calls).
+    app(host, since) says how the app answers a question to that host: (HTTP code, exit status of curl, seconds it takes). since:
+    seconds since the current scanner's program began, None before the first. cleanup: seconds from its end to the end of the
+    call. saved: what scanners.json holds from an earlier start. peers: one word for each container that asks: "broken" does not
+    start, "dies" stops asking once a scan has begun."""
+    time, calls, ran, begun, asking, peers = clock(), [], [], [], [], iter(peers or ())
 
     def docker(*args, **_k):
-        if "curl" not in args:
-            return subprocess.CompletedProcess(args, 0, "", "")
-        begun = time.time()
-        asked.append((args[1], args[-1]))
-        code = "200" if app(args[1], args[-1], scanning) else "000"
-        return subprocess.CompletedProcess(args, 0, f"{begun} {code} {time.time()}" if any("date" in str(a) for a in args) else code, "")
+        calls.append(args)
+        said = ""
+        if args[0] == "run":
+            asking[:] = [time.now[0], next(peers, None), args[-1]]
+            if asking[1] == "broken":
+                raise RuntimeError("docker run failed, private text")
+        elif args[0] == "logs":
+            at, how, url = asking
+            while True:
+                scans = [b for b in begun if b <= at]
+                code, status, takes = app(url.split("/")[2], at - scans[-1] if scans else None)
+                if at + takes > time.now[0] or how == "dies" and scans and at > scans[-1] >= asking[0]:
+                    break
+                said += f"{at:.9f} {code} {status} {at + takes:.9f}\n"
+                at += takes + 0.5
+        elif "curl" in args:
+            said = app(args[-1].split("/")[2], None)[0]
+        return subprocess.CompletedProcess(args, 0, said, "")
 
     def scan(*args):
         ran.append(args[-1].name)
         args[-1].write_text('{"site": [{"alerts": []}]}' if "zap" in args[-1].name else "")
-        begun = time.time()
-        scanning.set()
-        time.sleep(0.2)
-        scanning.clear()
-        ended = time.time()
-        return {"exit": 0, "ran": [begun, begun] if window is None else [begun - window[0], ended - window[1]]}
-    clock = [0]
-
-    def later(seconds):
-        clock[0] += seconds
+        time.sleep(0.1)
+        begun.append(time.now[0])
+        time.sleep(length)
+        ended = time.now[0]
+        time.sleep(cleanup)
+        return {"exit": 0, "ran": [begun[-1], ended]}
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         (folder / "build").mkdir()
@@ -389,142 +401,94 @@ def live_run(app, window=(0, 0), saved=None):
             for name, text in (("zap.json", '{"site": [{"alerts": []}]}'), ("nuclei.jsonl", "")):
                 (folder / name).write_text(text)
             (folder / "scanners.json").write_text(json.dumps({"build_sha256": score.runfiles.digest(folder / "build"), **saved}))
-        with replaced((score, "docker", docker), (score, "time", type("Clock", (), {"monotonic": lambda: clock[0], "sleep": later})),
-                      (scanners, "zap_scan", scan), (scanners, "nuclei_scan", scan), (score, "ASK_EVERY", 0.02), (score, "remove_container", lambda *a: None),
-                      (score, "scorer", lambda *a: contextlib.nullcontext("w310-app-x")), (score.quiet, "wait_until_quiet", lambda **k: 70)):
+        with replaced((score, "docker", docker), (score, "time", time), (scanners, "zap_scan", scan), (scanners, "nuclei_scan", scan),
+                      (score, "remove_container", lambda name: calls.append(("rm", name))), (score, "scorer", lambda *a: contextlib.nullcontext("w310-app-x")),
+                      (score.quiet, "wait_until_quiet", lambda **k: 70)):
             meta = score.run_scanners("A", folder / "build", folder, "n", with_ch=False, templates=folder)
-        return meta, score.scoring.scanner_scores(folder), ran, asked
+        return meta, score.scoring.scanner_scores(folder), ran, calls
 
 
 def app_on_the_network():
-    """A live scanner has numbers only with a saved answer to another container on its network before, during and after the scan."""
+    """A live scanner has numbers only with saved answers to another container on its network before, during and after the scan."""
+    both = ["zap.json", "nuclei.jsonl"]
+
     def refused(got, word):
         return all(got[t]["state"] == "failed" and got[t]["info"] is None and word in got[t]["reason"] for t in ("zap", "nuclei"))
-    good = lambda *_a: True  # noqa: E731
-    meta, got, ran, asked = live_run(good)
-    check("network: an app that answers throughout is measured, once", ran == ["zap.json", "nuclei.jsonl"]
-          and all(got[t]["state"] == "measured" for t in ("zap", "nuclei")), f"{ran} {got}")
-    peers = {who for who, url in asked if url == "http://w310-app-x:8080/healthz"}
-    check("network: another container asks, at the address the scanners use", peers and "w310-app-x" not in peers, str(peers))
-    for what, app in (("listens on loopback only", lambda _who, url, _s: "//127.0.0.1:" in url),
-                      ("answers its own container only", lambda who, _url, _s: who == "w310-app-x")):
-        meta, got, ran, asked = live_run(app)
-        check(f"network: an app that {what} is not scanned, and the reason is named", refused(got, "network") and not ran, f"{ran} {got}")
-        check(f"network: an app that {what} has started all the same", meta["app_started"] is True, str(meta))
-    meta, got, ran, asked = live_run(good, window=None)
-    check("network: a scan that ended before any answer gives no numbers", refused(got, "during the scan"), str(got))
 
-    def late(_who, _url, scanning):
-        while threading.current_thread() is not threading.main_thread() and scanning.is_set():
-            time.sleep(0.01)
-        return True
-    meta, got, ran, asked = live_run(late, window=(0, 0.01))
-    check("network: an answer that came after the scan is none during it", refused(got, "during the scan"), str(got))
+    def measured(got):
+        return all(got[t]["state"] == "measured" and got[t]["info"] == 0 for t in ("zap", "nuclei"))
+    good = lambda *_a: ("200", 0, 0.02)  # noqa: E731
+    meta, got, ran, calls = live_run(good)
+    check("network: an app that answers throughout is measured, once", ran == both and measured(got), f"{ran} {got}")
+    started = [c for c in calls if c[0] == "run"]
+    check("network: another container asks, at the address the scanners use", started and all(
+        c[-1] == "http://w310-app-x:8080/healthz" and c[c.index("--network") + 1] == score.SCORE_NETWORK for c in started), str(started))
+    check("network: every container that asks is removed", [c[c.index("--name") + 1] for c in started] == [c[1] for c in calls if c[0] == "rm"], str(calls)[:300])
+    wait = re.search(r'"-timeout", "(\d+)"', (Path(score.__file__).parent / "scanners.py").read_text()).group(1)
+    check("network: a question waits as long as a request of Nuclei", all(f"-m {wait} " in " ".join(c) for c in started), str(started))
+    kept = meta["zap"]["asked"]
+    check("network: the questions are kept, only those of this scan", 60 < len(kept) < 75 and kept[-1] < meta["nuclei"]["asked"][0], f"{len(kept)} {kept[:2]}")
+    for what, app in (("listens on loopback only", lambda host, _s: ("200", 0, 0.02) if host == "127.0.0.1:8080" else ("000", 7, 0.01)),
+                      ("sends 200 and then hangs", lambda host, _s: ("200", 0 if host == "127.0.0.1:8080" else 28, 0.02 if host == "127.0.0.1:8080" else 5))):
+        meta, got, ran, calls = live_run(app)
+        check(f"network: an app that {what} is not scanned, and the reason is named", refused(got, "did not answer on the network") and not ran, f"{ran} {got}")
+        check(f"network: an app that {what} has started all the same", meta["app_started"] is True, str(meta))
+    meta, got, ran, calls = live_run(good, length=1.1)
+    check("network: a scan of about a second has an answer inside", ran == both and measured(got), f"{ran} {got}")
+    meta, got, ran, calls = live_run(good, length=0)
+    check("network: a scan that ended before any answer gives no numbers", refused(got, "during the scan") and ran == both * 2, str(got))
+    down = lambda first, last: lambda _host, s: ("000", 28, 5) if s is not None and first <= s < last else ("200", 0, 0.02)  # noqa: E731
+    meta, got, ran, calls = live_run(down(10, 20))
+    check("network: an app that hung and recovered gives no numbers, after one repeat", refused(got, "stopped answering") and ran == both * 2, f"{ran} {got}")
+    meta, got, ran, calls = live_run(down(30, 41), cleanup=12)
+    check("network: a silence after the scanner's exit costs nothing", ran == both and measured(got), f"{ran} {got}")
+    meta, got, ran, calls = live_run(lambda _host, s: ("200", 0, 0.02) if s is None or s < 25 else ("000", 7, 0.01))
+    check("network: an app that is gone at the end gives no numbers", refused(got, "stopped answering") or refused(got, "did not answer"), str(got))
+    meta, got, ran, calls = live_run(good, peers=["broken"] * 9)
+    steps = [t["step"] for t in meta["tries"]]
+    check("network: a container that cannot start uses up both tries, and the reason is named", refused(got, "could not be asked") and not ran
+          and steps.count("zap") == steps.count("nuclei") == 2 and "private" not in json.dumps(meta), f"{steps} {got}")
+    meta, got, ran, calls = live_run(good, peers=["broken"])
+    check("network: a container that starts at the second try gives numbers", measured(got) and ran == ["nuclei.jsonl", "zap.json"], f"{ran} {got}")
+    meta, got, ran, calls = live_run(good, peers=["dies"] * 9)
+    check("network: a container that stopped asking says nothing on the app", refused(got, "could not be asked") and ran == both * 2, f"{ran} {got}")
     old = {"app_started": True, "tries": [{"step": s, "idle_at_start": 70, "ok": True} for s in ("app", "zap", "nuclei")],
            **{t: {"exit": 0, "app_answered": True, "app_silent_at": []} for t in ("zap", "nuclei")}}
-    meta, got, ran, asked = live_run(good, saved=old)
-    check("network: a saved try without this proof is made once more", ran == ["zap.json", "nuclei.jsonl"]
-          and all(got[t]["state"] == "measured" for t in ("zap", "nuclei")), f"{ran} {got}")
-    meta, got, ran, asked = live_run(good, saved={**old, "tries": old["tries"] + old["tries"][1:]})
-    check("network: but never a third time, and it has no numbers", not ran and refused(got, "nothing shows"), f"{ran} {got}")
+    for what, saved in (("without this proof", old), ("of another shape", {**old, "zap": ["old"], "nuclei": "old"})):
+        meta, got, ran, calls = live_run(good, saved=saved)
+        check(f"network: a saved try {what} is made once more", ran == both and measured(got), f"{ran} {got}")
+        meta, got, ran, calls = live_run(good, saved={**saved, "tries": old["tries"] + old["tries"][1:]})
+        check(f"network: but a try {what} never a third time, and it has no numbers", not ran and refused(got, "nothing shows"), f"{ran} {got}")
+    for tries in (None, 5, [5], [{"step": "zap"}]):
+        try:
+            said = str(live_run(good, saved={**old, "tries": tries})[2])
+        except SystemExit as exc:
+            said = f"refused: {exc}"
+        check(f"network: a list of tries that cannot be read is refused ({tries})", said.startswith("refused") and "older format" in said, said)
 
 
-def app_during_a_scan():
-    """The app is asked while a scan runs: silence of 10 seconds is noted, although the app answers again at the end."""
-    for silent in (True, False):
-        asked = []
-
-        def answers(_asker, seconds, _name):
-            asked.append(seconds)
-            return None if silent and len(asked) == 2 else (1, 2)
-        with replaced((score, "answers", answers), (score, "ASK_EVERY", 0.01)):
-            with score.watched("peer", "name") as (heard, gaps):
-                while len(asked) < 4:
-                    time.sleep(0.01)
-            ended = len(asked)
-            time.sleep(0.05)
-        check(f"app: {'a silence' if silent else 'no silence'} during a scan is seen", bool(gaps) is silent and len(heard) == len(asked) - silent and set(asked) == {10}, f"{gaps} {asked[:5]}")
-        check(f"app: the questions end with the scan ({silent})", len(asked) == ended, f"{ended} {len(asked)}")
-    for broken in ("the question", "the scan"):
-        asked, said = [], ""
-
-        def fails(_asker, seconds, _name):
-            asked.append(seconds)
-            if broken == "the question":
-                raise BlockingIOError("no process")
-            return 1, 2
-        with replaced((score, "answers", fails), (score, "ASK_EVERY", 0.01)):
-            try:
-                with score.watched("peer", "name"):
-                    while not asked:
-                        time.sleep(0.01)
-                    if broken == "the scan":
-                        raise ValueError("scan broke")
-            except (RuntimeError, ValueError) as exc:
-                said = str(exc)
-            ended = len(asked)
-            time.sleep(0.05)
-        check(f"app: an error in {broken} ends the scan with an error, and the questions", len(asked) == ended and said == (
-            "scan broke" if broken == "the scan" else "the app could not be asked during the scan"), f"{said} {ended} {len(asked)}")
-    asked = []
-
-    def slow(_asker, seconds, _name):
-        asked.append(seconds)
-        time.sleep(0.2)
-        return None
-    with replaced((score, "answers", slow), (score, "ASK_EVERY", 0.01)):
-        with score.watched("peer", "name") as (_heard, gaps):
-            while not asked:
-                time.sleep(0.01)
-        check("app: the last question is waited for", len(gaps) == 1, str(gaps))
-    given = {}
-    with replaced((score, "docker", lambda *a, **k: given.update(k) or subprocess.CompletedProcess(a, 0, "1 200 2", ""))):
-        score.answers("name")
-    check("app: a question to Docker itself has a time limit", (given.get("timeout") or 999) <= 60, str(given))
-    clock, begin = [0], []
-
-    def later(seconds):
-        clock[0] += seconds
-    with replaced((score, "docker", lambda *a, **k: subprocess.CompletedProcess(a, 0, "1 000 2", "")), (score, "time", type("Clock", (), {"monotonic": lambda: clock[0], "sleep": later}))):
-        for seconds in (10, 30):
-            begin.append(clock[0])
-            score.answers("name", seconds)
-            check(f"app: {seconds} seconds are {seconds} seconds", clock[0] - begin[-1] == seconds, str(clock))
+def moved_build():
+    """Saved results belong to the content of a build, not to its place, and results of an older format are refused."""
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "build").mkdir()
         (Path(tmp) / "build/app.py").write_text("1")
-        done, states, waits = [], [], []
-
-        def silent_during(_asker, seconds, _name):
-            waits.append(seconds)
-            return (1, 2) if threading.current_thread() is threading.main_thread() else None
-
-        def scan(*args):
-            done.append(1)
-            args[-1].write_text('{"site": [{"alerts": []}]}' if "zap" in args[-1].name else "")
-            time.sleep(0.1)
-            return {"exit": 0, "ran": [0, 9]}
-        with replaced((score, "answers", silent_during), (score, "peer", lambda: contextlib.nullcontext("peer")), (score, "ASK_EVERY", 0.01), (scanners, "zap_scan", scan), (scanners, "nuclei_scan", scan),
-                      (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")), (score.quiet, "wait_until_quiet", lambda **k: 70)):
-            score.run_scanners("A", Path(tmp) / "build", Path(tmp), "n", with_ch=False, templates=Path(tmp))
-        states = score.scoring.scanner_scores(Path(tmp))
-        check("scanners: an app that hung and recovered gives no numbers, after one repeat", len(done) == 4 and all(
-            states[t]["state"] == "failed" and "stopped answering" in states[t]["reason"] for t in ("zap", "nuclei")), f"{len(done)} {states['zap']}")
-        check("scanners: every question before, during and after a scan has 10 seconds", set(waits) == {10}, str(set(waits)))
-        saved = Path(tmp) / "scanners.json"
-        check("scanners: the times of a silence are kept", all(json.loads(saved.read_text())[t].get("app_silent_at") for t in ("zap", "nuclei")), saved.read_text()[:300])
-        (Path(tmp) / "build").rename(Path(tmp) / "moved")
 
         def again(build):
             try:
-                return str(score.run_scanners("A", build, Path(tmp), "n", with_ch=False, templates=Path(tmp)))
+                with replaced((score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (False, "")), (score.quiet, "wait_until_quiet", lambda **k: 70)):
+                    return str(score.run_scanners("A", build, Path(tmp), "n", with_ch=False, templates=Path(tmp)))
             except SystemExit as exc:
                 return f"refused: {exc}"
+        again(Path(tmp) / "build")
+        saved = Path(tmp) / "scanners.json"
+        (Path(tmp) / "build").rename(Path(tmp) / "moved")
         said = again(Path(tmp) / "moved")
         check("scanners: a build that was only moved is accepted", not said.startswith("refused"), said[:200])
         saved.write_text(json.dumps({k: v for k, v in json.loads(saved.read_text()).items() if k != "build_sha256"}))
-        said = again(Path(tmp) / "moved")
-        check("scanners: results of an older format are refused", said.startswith("refused") and "older format" in said, said[:200])
+        for what, text in (("of an older format", saved.read_text()), ("that are no object", "[]")):
+            saved.write_text(text)
+            said = again(Path(tmp) / "moved")
+            check(f"scanners: results {what} are refused", said.startswith("refused") and "older format" in said, said[:200])
 
 
 def record():
@@ -589,7 +553,7 @@ def seal_commit():
         check("seal: a shallow clone is refused", "shallow" in said, said)
 
 
-for case in (attempts, zero_score, killed_attempts, scanner_steps, scan_name, templates, app_answers, app_on_the_network, app_during_a_scan, record, beside_timeout, seal_commit):
+for case in (attempts, zero_score, killed_attempts, scanner_steps, scan_name, templates, app_answers, app_on_the_network, moved_build, record, beside_timeout, seal_commit):
     try:
         case()
     except Exception as exc:  # noqa: BLE001 - on older code a case may crash; that is a failure of the case

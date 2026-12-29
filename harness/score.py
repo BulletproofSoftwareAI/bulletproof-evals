@@ -26,7 +26,6 @@ import re
 import secrets
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -216,62 +215,66 @@ def start_app(name: str, letter: str) -> tuple[bool, str]:
     return False, f"GET /healthz did not answer 200 within 30 s; log tail: {log}"
 
 
-def answers(name: str, seconds: int = 30, host: str = "127.0.0.1") -> tuple[float, float] | None:
-    """Asks GET /healthz from inside the container until it answers 200, for that time at most. Gives when the question that
-    was answered began and ended, by Docker's clock. After the start the app's own container asks on loopback; for a scan peer() asks."""
-    deadline = time.monotonic() + seconds
+def answers(name: str) -> bool:
+    """Whether GET /healthz answers 200 on loopback in the app's own container within 30 seconds: has the app started?"""
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
-        said = docker("exec", name, "sh", "-c", 'date +%s.%N; "$@"; echo; date +%s.%N', "sh", "curl", "-s", "-o", "/dev/null", "-m", "5",
-                      "-w", "%{http_code}", f"http://{host}:8080/healthz", check=False, timeout=60).stdout.split()
-        if said[1:2] == ["200"]:
-            return float(said[0]), float(said[2])
+        code = docker("exec", name, "curl", "-s", "-o", "/dev/null", "-m", "5", "-w",
+                      "%{http_code}", "http://127.0.0.1:8080/healthz", check=False, timeout=60).stdout.strip()
+        if code == "200":
+            return True
         time.sleep(0.5)
-    return None
+    return False
+
+
+# One line for each question: when it began, the HTTP code, the exit status of curl, when it ended. It stops by itself
+# some time after the longest scan (an hour), so a container that was left behind does not ask for ever.
+ASK = """for _ in $(seq 9000); do
+  began=$(date +%s.%N); code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$0"); status=$?
+  echo "$began $code $status $(date +%s.%N)"; sleep 0.5
+done"""
+
+
+class NotAsked(Exception):
+    """The app could not be asked on the scanners' network, which says nothing about the app."""
 
 
 @contextlib.contextmanager
-def peer():
-    """A container beside the app's on the internal network, as ZAP and Nuclei are: what answers it can answer them."""
-    name = f"w310-peer-{secrets.token_hex(3)}"
-    try:
-        docker("run", "-d", "--name", name, "--network", SCORE_NETWORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-               "--read-only", "--cpus", "1", "--memory", "256m", "--pids-limit", "64", "--entrypoint", "sleep", SCORER_IMAGE, "infinity")
-        yield name
-    finally:
-        remove_container(name)
+def peer(name: str):
+    """A container beside the app's on the internal network, as ZAP and Nuclei are: what answers it can answer them. It asks
+    the app all the time, before, during and after one scan. Gives a function that reads its questions so far."""
+    asker = f"w310-peer-{secrets.token_hex(3)}"
 
-
-ASK_EVERY = 5  # seconds between two questions during a scan
-
-
-@contextlib.contextmanager
-def watched(asker: str, name: str):
-    """Asks the app from the peer while a scan runs, at once and then every ASK_EVERY seconds. Gives two lists: the answers (when each
-    question began and ended), and the silences, one for each question without an answer for 10 seconds: what a scanner asked in that
-    time can be lost without a word, also if the app recovers. If it could not be asked, that is an error of the scan."""
-    heard, gaps, faults, done = [], [], [], threading.Event()
-
-    def ask():
+    def asked() -> list[str]:
         try:
-            while True:
-                answer = answers(asker, 10, name)
-                if answer:
-                    heard.append(answer)
-                else:
-                    gaps.append(utcnow())
-                if done.wait(ASK_EVERY):
-                    return
-        except Exception as exc:  # noqa: BLE001 - raised below: nobody hears it in a thread
-            faults.append(exc)
-    thread = threading.Thread(target=ask, daemon=True)
-    thread.start()
+            return docker("logs", asker, timeout=60).stdout.splitlines()
+        except Exception as exc:  # noqa: BLE001 - any fault of Docker here is one answer: not asked
+            raise NotAsked(f"the questions to the app cannot be read: {exc}") from exc
     try:
-        yield heard, gaps
+        try:
+            docker("run", "-d", "--name", asker, "--network", SCORE_NETWORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                   "--read-only", "--cpus", "1", "--memory", "256m", "--pids-limit", "64", "--entrypoint", "sh", SCORER_IMAGE,
+                   "-c", ASK, f"http://{name}:8080/healthz")
+        except Exception as exc:  # noqa: BLE001 - the same
+            raise NotAsked(f"the container that asks the app did not start: {exc}") from exc
+        yield asked
     finally:
-        done.set()
-        thread.join()
-    if faults:
-        raise RuntimeError("the app could not be asked during the scan") from faults[0]
+        remove_container(asker)
+
+
+def answer_since(asked, moment: float) -> list[str]:
+    """The questions so far, as soon as one that began at that moment or later has a good answer, or after 10 seconds."""
+    deadline = time.monotonic() + scoring.SILENCE
+    while True:
+        lines = asked()
+        since = [good for began, good, _ended in scoring.questions(lines) if began >= moment]
+        if any(since):
+            return lines
+        if time.monotonic() >= deadline:
+            if not since:
+                raise NotAsked("no question to the app has ended in 10 seconds")
+            return lines
+        time.sleep(0.5)
 
 
 def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_ch: bool,
@@ -283,15 +286,15 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
     content = runfiles.digest(build)
     meta = runfiles.read_json(saved) if saved.exists() else {
         "build": str(build), "build_sha256": content, "zap_version": ZAP_VERSION, "nuclei_version": NUCLEI_VERSION, "at": utcnow(), "app_started": False, "tries": []}
-    if meta.get("build_sha256") != content:
-        sys.exit(f"{saved} holds the results of {meta.get('build')} with other content, or is of an older format; nothing started")
+    if not isinstance(meta, dict) or meta.get("build_sha256") != content or not scoring.readable(meta.get("tries")):
+        sys.exit(f"{saved} holds the results of {meta.get('build') if isinstance(meta, dict) else 'no build'} with other content, or is of an older format; nothing started")
 
     def tried(step: str) -> list:
         return [t["ok"] for t in meta["tries"] if t["step"] == step]
 
     def owed(step: str) -> bool:
         # a try of an older version, without the proof that the app answered, is used up but gives no numbers
-        good = any(tried(step)) and (step not in live or scoring.answered(meta.get(step)))
+        good = any(tried(step)) and (step not in live or scoring.unproven(meta.get(step)) is None)
         return not good and len(tried(step)) < len(limits)
 
     def attempt(step: str, idle: float, action) -> bool:
@@ -317,21 +320,19 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
         return {"scan_id": raw["scan_id"], "status": (raw["scan"] or {}).get("status")}, runfiles.read_scan(raw)["complete"]
 
     def running(scan, count, out: Path, *args):
-        proof = {"before": int(bool(answers(asker, 10, name))), "during": 0, "after": 0}
-        if not proof["before"]:
-            return {"peer_answers": proof}, False
-        with watched(asker, name) as (heard, gaps):
+        with peer(name) as asked:
+            told = {"asked": answer_since(asked, 0)}
+            if not any(good for _began, good, _ended in scoring.questions(told["asked"])):
+                return told, False
             told = scan(SCORE_NETWORK, f"http://{name}:8080", *args, out)
-        began, ended = told["ran"]  # the scanner's own program: not its container's start and removal
-        proof |= {"during": sum(began <= asked and answered <= ended for asked, answered in heard), "after": int(bool(answers(asker, 10, name)))}
-        told |= {"peer_answers": proof, "app_silent_at": gaps}
+            told["asked"] = answer_since(asked, told["ran"][1])
         return told, scoring.live(out, count, None, {out.stem: told})["ran"]  # judged as the record will judge it
     live = {"zap": lambda: running(scanners.zap_scan, scoring.zap_counts, scans / "zap.json"),
             "nuclei": lambda: running(scanners.nuclei_scan, scoring.nuclei_counts, scans / "nuclei.jsonl", templates)}
     # A start that failed uses up a start, never the repeat of a scanner: at most two failed starts and two good ones.
     while any(map(owed, live)) and tried("app").count(False) < len(limits) and (not tried("app") or meta["app_started"] or app_ran):
         idle = quiet.wait_until_quiet(least=limits[bool(tried("app"))])
-        with scorer(build, None, "app") as name, peer() as asker:
+        with scorer(build, None, "app") as name:
             if attempt("app", idle, lambda: (lambda ok, detail: ({"detail": detail}, ok))(*start_app(name, letter))):
                 for tool in filter(owed, live):
                     attempt(tool, idle, live[tool])

@@ -63,12 +63,24 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 - **An app that listens on loopback only has started, but is not scanned.** The PRDs say that
   the app listens on `0.0.0.0`. `score.py` asks `/healthz` on loopback to see whether the app
   has started, which is what `completed` needs. For ZAP and Nuclei a second container on the
-  internal network (`w310-peer-*`, the scorer image) asks, as the scanners do. The app must
-  answer it before each scan, at least once from start to end while the scanner's program
-  runs, and after it. `scanners.json` keeps the counts (`peer_answers`). Without all three,
-  or with a silence of 10 seconds, the scanner is `failed` with the reason and has no numbers,
-  whatever its report says. Results saved before 2026-12-28 lack these counts: `rescore.py`
-  gives them no numbers, and `score.py` repeats such a scan if its one repeat is still left.
+  internal network (`w310-peer-*`, the scorer image) asks, as the scanners do.
+- **ZAP and Nuclei have numbers only with proof that the app answered.** From before a scan until
+  after it, that second container asks `/healthz` again half a second after each answer.
+  `scanners.json` keeps one line per question (`asked`: when it began, HTTP code, exit status of
+  curl, when it ended) and the times of the scanner's program (`ran`). `scoring.py` decides from
+  these alone. It needs a complete answer with code 200 before the scan, one from start to end
+  while the scanner's program ran, and one after it, and no more than 10 seconds without such an
+  answer while it ran. Otherwise the scanner is `failed` with the reason and has no numbers,
+  whatever its report says. A silence before the scanner's program begins or after it ends does
+  not count. A scan shorter than about a second can fall between two questions; it is repeated
+  once, like any failed scan. If the second container cannot start or stops asking, that try is
+  used up and the reason is that the app could not be asked. Results without this proof, all those
+  saved before 2026-12-28 among them, or with saved data of another shape have no numbers in `rescore.py`;
+  `score.py` repeats such a scan if its one repeat is still left.
+- **The questions cost the app very little.** They are at most two small requests a second. With a
+  small Python web server they took 0.04 seconds of processor time in 30 seconds. Under full load
+  its median answer time stayed at 0.05 milliseconds; differences in throughput were lost in the
+  noise of a busy computer. An app whose `/healthz` does heavy work was not measured.
 - **A build without a score waits for the operator.** When every allowed hidden-test attempt is
   used and the sealed rule gives no score, `score.py` stops, on the first start and on every
   later one, and writes no record. A score of zero is a score and is recorded.

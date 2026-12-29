@@ -75,7 +75,67 @@ def test_scores():
     check("tests: a changed outcome is named, not a crash", str(said).startswith("BadRun") and "attempt-1" in str(said), str(said))
 
 
-ANSWERED = {"exit": 0, "peer_answers": {"before": 1, "during": 3, "after": 1}, "app_silent_at": []}
+def asked(*rows) -> list[str]:
+    """Saved questions, from (began, ended) or (began, ended, HTTP code, exit status of curl)."""
+    return [f"{row[0]:.9f} {(*row, '200')[2]} {(*row, '200', 0)[3]} {row[1]:.9f}" for row in rows]
+
+
+# A scan from second 100 to 130 of an app that answers all the time, asked every half second.
+ANSWERED = {"exit": 0, "ran": [100.0, 130.0], "asked": asked(*((n / 2, n / 2 + 0.01) for n in range(196, 264)))}
+
+
+def proof_of_answers():
+    """unproven() decides from the saved questions and the two times of the scanner's program alone."""
+    network, stopped, inside, nothing = "did not answer on the network", "stopped answering", "began and ended during the scan", "nothing shows"
+    ok = lambda first, last: [(n / 2, n / 2 + 0.01) for n in range(int(first * 2), int(last * 2))]  # noqa: E731
+    lost = lambda *starts: [(s, s + 5, "000", 28) for s in starts]  # noqa: E731
+    scan = {"exit": 0, "ran": [100.0, 130.0]}
+    cases = [
+        ("answers all the time", ok(98, 132), {}, None),
+        ("one answer before, one inside and one after a short scan", [(99, 99.1), (100.2, 100.3), (101.1, 101.2)], {"ran": [100.0, 101.0]}, None),
+        ("no question at all", [], {}, network),
+        ("no answer before the scan", ok(100, 132), {}, network),
+        ("an answer that began before the scan and ended in it is none before it", [(99.9, 100.1), *ok(101, 132)], {}, network),
+        ("refused connections only", [(n, n + 0.01, "000", 7) for n in range(98, 132)], {}, network),
+        ("other codes only", [(n, n + 0.01, "500", 0) for n in range(98, 132)], {}, network),
+        ("no answer after the scan", ok(98, 130), {}, stopped),
+        ("an answer that began in the scan and ended after it is none after it", [*ok(98, 129.5), (129.9, 130.1)], {}, stopped),
+        # review: 200 in the headers, then nothing: curl prints 200 and ends with status 28
+        ("200 in the headers, but cut off by the time limit, before", [(98, 103, "200", 28), *ok(103, 132)], {}, network),
+        ("200 in the headers, but cut off by the time limit, inside", [(99, 99.1), (100.1, 105.1, "200", 28), (107, 107.1)], {"ran": [100.0, 106.0]}, inside),
+        ("200 in the headers, but cut off by the time limit, all through", [*ok(98, 100), *((s, s + 5, "200", 28) for s in (101, 106.5, 112, 117.5, 123)), *ok(130, 132)], {}, stopped),
+        ("200 in the headers, but cut off by the time limit, after", [*ok(98, 130), (130.1, 135.1, "200", 28)], {}, stopped),
+        # review: a scan of 150 ms
+        ("a scan of 150 ms with an answer inside", [(99.9, 99.92), (100.05, 100.07), (100.2, 100.22)], {"ran": [100.0, 100.15]}, None),
+        ("a scan of 150 ms between two questions", [(99.9, 99.92), (100.42, 100.44)], {"ran": [100.0, 100.15]}, inside),
+        ("answers that only overlap the ends of the scan", [(99, 99.1), (99.9, 100.2), (105.9, 106.2), (107, 107.1)], {"ran": [100.0, 106.0]}, inside),
+        ("a scan that ended as it began", ok(98, 132), {"ran": [100.2, 100.2]}, inside),
+        # review: a silence after the scanner's exit, while its report is copied
+        ("a silence of 20 s wholly after the scan", [*ok(98, 130), *lost(130.1, 135.6, 141.1), *ok(150, 151)], {}, None),
+        ("a silence of 20 s wholly before the scan", [*ok(70, 75), *lost(75, 80.5, 86), *ok(98, 132)], {}, None),
+        ("a silence of 12 s, 9 s of it in the scan", [*ok(98, 121), *lost(121.1, 126.6), (133, 133.1)], {}, None),
+        ("a silence of 12 s that began before the scan, 4 s of it in it", [*ok(80, 92), *lost(92.1, 97.6), *ok(104, 132)], {}, None),
+        # review: the last question began 9.6 s into the silence and was answered at 14.1 s
+        ("a late answer after 14.1 s", [*ok(98, 105), *lost(105.1), (114.6, 119.1), *ok(119.5, 132)], {}, stopped),
+        ("a silence of 9.9 s", [*ok(98, 105), (114.3, 114.4), *ok(115, 132)], {}, None),
+        ("a silence of 10.1 s", [*ok(98, 105), (114.5, 114.62), *ok(115, 132)], {}, stopped),
+        ("a hang of 12 s from the first moment", [*ok(98, 100), *lost(100.1, 105.6), *ok(112, 132)], {}, stopped),
+        ("a hang of 12 s up to the last moment", [*ok(98, 118), *lost(118.1, 123.6), *ok(130, 132)], {}, stopped),
+        ("nobody asked for 20 s", [*ok(98, 105), *ok(125, 132)], {}, stopped),
+        ("a question that ended before it began", [(99, 99.1), (105, 104), (107, 107.1)], {"ran": [100.0, 106.0]}, inside)]
+    for what, rows, change, want in cases:
+        got = scoring.unproven({**scan, "asked": asked(*rows), **change})
+        check(f"proof: {what}: {want or 'proven'}", got is None if want is None else want in str(got), str(got))
+    good = ANSWERED["asked"]
+    for odd in (None, [], ["old"], "old", 5, True, {}, {"exit": 0}, {"asked": None, "ran": [100.0, 130.0]}, {**scan, "asked": "1 200 0 2"}, {**scan, "asked": {}},
+                {**scan, "asked": [*good, "cut"]}, {**scan, "asked": [*good, 5]}, {**scan, "asked": [*good, None]}, {**scan, "asked": [*good, "nan 200 0 nan"]},
+                {**scan, "asked": [*good, "1.0 200 0 2.0\n"]}, *({"exit": 0, "asked": good, "ran": ran} for ran in (
+                    None, 5, [], [100.0], [100.0, 130.0, 131.0], ["100", "130"], [None, None], [True, True], [130.0, 100.0], [float("nan"), 130.0], [100.0, float("nan")], {"0": 1, "1": 2})),
+                *({**scan, "asked": good, "exit": how} for how in (None, "0", [], False)), {"asked": good, "ran": [100.0, 130.0]}):
+        got = scoring.unproven(odd)
+        check(f"proof: saved data of another shape is no proof ({str(odd)[-60:]})", nothing in str(got), str(got))
+    for ran in ([float("-inf"), 130.0], [100.0, float("inf")], [100, 10 ** 400], [-10 ** 400, 130]):
+        check(f"proof: impossible times are no proof ({str(ran)[:30]})", scoring.unproven({**scan, "asked": good, "ran": ran}) is not None)
 
 
 def live_scanners():
@@ -100,9 +160,11 @@ def live_scanners():
     got = scores({"zap.json": zap}, app_started=False, tries=[{"step": "app", "idle_at_start": 50, "ok": False}])
     check("live: a report that no complete try made does not count", got["zap"]["state"] == "failed" and got["zap"]["low"] is None, str(got["zap"]))
     empty = json.dumps({"site": [{"alerts": []}]})
+    rows = ANSWERED["asked"]
     for what, told in (("no word on the app", {"exit": 0}), ("nothing saved at all", None), ("the loopback answer of an older version", {"exit": 0, "app_answered": True, "app_silent_at": []}),
-                       *((f"no answer {part} the scan", {**ANSWERED, "peer_answers": {**ANSWERED["peer_answers"], part: 0}}) for part in ("before", "during", "after")),
-                       ("a silence during the scan", {**ANSWERED, "app_silent_at": ["2000-01-01T00:00:00Z"]}), ("a proof of another shape", {**ANSWERED, "peer_answers": True})):
+                       ("no answer before the scan", {**ANSWERED, "asked": rows[4:]}), ("no answer during the scan", {**ANSWERED, "ran": [100.1, 100.2]}),
+                       ("no answer after the scan", {**ANSWERED, "asked": rows[:-4]}), ("a silence during the scan", {**ANSWERED, "asked": rows[:20] + rows[50:]}),
+                       ("a proof of another shape", {**ANSWERED, "asked": True}), ("a list instead of an object", ["old"]), ("text instead of an object", "old"), ("a number instead of an object", 5)):
         for text in ("", "\n", '{"info": {"severity": "low"}}\n'):
             got = scores({"zap.json": empty, "nuclei.jsonl": text}, app_started=True, **({"zap": told, "nuclei": told} if told else {}))
             check(f"live: with {what} no report gives a number ({text.strip()[:6] or repr(text)})", all(
@@ -119,6 +181,14 @@ def live_scanners():
         except runfiles.BadRun as exc:
             state = str(exc)
     check("live: a cut list of tries fails the live scanners, not the record", state == "failed", state)
+    for what, text in (("a list as the whole file", "[]"), ("text as the whole file", '"old"'), ("null as the whole file", "null"),
+                       *((f"{odd!r} as the list of tries", json.dumps({**both, "tries": odd})) for odd in (None, 5, "zap", {"zap": 1}, [5, None, "zap"], [{}], [{"step": "zap"}], [{"step": "zap", "ok": "yes"}]))):
+        got = scores({"zap.json": empty, "nuclei.jsonl": "", "scanners.json": text})
+        check(f"live: {what} fails the live scanners, not the record", all(got[t]["state"] == "failed" and got[t]["low"] is None for t in ("zap", "nuclei")), str(got))
+    got = scores({"zap.json": empty, "nuclei.jsonl": ""}, **both, zap_version=["old"], nuclei_version="n")
+    check("live: a version that is no text is unknown", got["zap"]["tool_version"] is None and got["nuclei"]["tool_version"] == "n", str(got))
+    got = scores({"zap.json": empty}, app_started=True, zap={"error": "NotAsked"})
+    check("live: an app that could not be asked is the reason", got["zap"]["state"] == "failed" and "could not be asked" in got["zap"]["reason"], str(got["zap"]))
     got = scores({"zap.json": "{}", "nuclei.jsonl": ""}, app_started=True, zap=ANSWERED, nuclei={**ANSWERED, "exit": 2})
     check("live: a report without a site, or a tool that ended with an error, is no clean zero",
           [got[t]["state"] for t in ("zap", "nuclei")] == ["failed"] * 2, str(got))
@@ -164,9 +234,10 @@ def wrong_types():
 test_scores()
 beside_score()
 wrong_types()
-try:
-    live_scanners()
-except Exception as exc:  # noqa: BLE001 - the old code crashes here; that is a failure, not the end
-    check("live: no crash", False, f"{type(exc).__name__}: {exc}")
+for case in (proof_of_answers, live_scanners):
+    try:
+        case()
+    except Exception as exc:  # noqa: BLE001 - the old code crashes here; that is a failure, not the end
+        check(f"{case.__name__}: no crash", False, f"{type(exc).__name__}: {exc}")
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)
