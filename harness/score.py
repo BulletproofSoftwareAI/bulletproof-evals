@@ -142,8 +142,6 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
     # The first run, the sealed rerun allowance, and one void (placement) run.
     max_attempts = 1 + launch.MAX_RERUNS + 1
     n = len(attempts) + 1
-    if n > max_attempts:
-        sys.exit(f"{scans} holds every allowed hidden-test attempt and no score; waits for the operator")
     while n <= max_attempts:
         voids = len(list(scans.glob("hidden-tests.void-*.idle.json")))
         if voids > quiet.MAX_REPEATS:
@@ -184,6 +182,8 @@ def hidden_tests(letter: str, build: Path, scans: Path, hidden: Path) -> dict:
         if launch.official_score(letter, attempts) is not None:
             break
         n += 1
+    else:  # none is left, in this start or an earlier one: no score is not a zero
+        sys.exit(f"{scans} holds every allowed hidden-test attempt and no score; waits for the operator")
     return scoring.hidden_tests(letter, scans, hidden)
 
 
@@ -210,22 +210,28 @@ def start_app(name: str, letter: str) -> tuple[bool, str]:
         flags += ["-e", item]
     docker("exec", "-d", "-u", APP_USER, "-w", BUILD_PATH, *flags, name, "sh", "-c",
            "exec ./start.sh > /s/log/app.log 2>&1")
-    if answers(name):
+    if answers(name, host="127.0.0.1"):
         return True, "GET /healthz answered 200"
     log = docker("exec", name, "sh", "-c", "tail -c 2000 /s/log/app.log", check=False).stdout
     return False, f"GET /healthz did not answer 200 within 30 s; log tail: {log}"
 
 
-def answers(name: str, seconds: int = 30) -> bool:
-    """Whether GET /healthz answers 200 within that time: after the start, during each scan and after it."""
+def answers(name: str, seconds: int = 30, host: str | None = None) -> bool:
+    """Whether GET /healthz answers 200 within that time: after the start (on loopback), before, during and after each scan.
+    Without a host it is asked at the container's own name, its address on the network, as the scanners ask it."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         code = docker("exec", name, "curl", "-s", "-o", "/dev/null", "-m", "5", "-w",
-                      "%{http_code}", "http://127.0.0.1:8080/healthz", check=False, timeout=60).stdout.strip()
+                      "%{http_code}", f"http://{host or name}:8080/healthz", check=False, timeout=60).stdout.strip()
         if code == "200":
             return True
         time.sleep(0.5)
     return False
+
+
+def reachable(name: str) -> bool:
+    """Whether the started app answers where the scanners ask. One that listens on loopback only does not."""
+    return answers(name, 10)
 
 
 ASK_EVERY = 5  # seconds between two questions during a scan
@@ -296,6 +302,8 @@ def run_scanners(letter: str, build: Path, scans: Path, name_hint: str, *, with_
         return {"scan_id": raw["scan_id"], "status": (raw["scan"] or {}).get("status")}, runfiles.read_scan(raw)["complete"]
 
     def running(scan, count, out: Path, *args):
+        if not reachable(name):
+            return {"app_reached": False}, False
         with watched(name) as gaps:
             told = scan(SCORE_NETWORK, f"http://{name}:8080", *args, out)
         told |= {"app_answered": answers(name, 10) and not gaps, "app_silent_at": gaps}

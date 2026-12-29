@@ -2,6 +2,17 @@
 
 This repository has no releases. Changes are listed by date, newest first.
 
+## 2026-12-28
+
+- `score.py` no longer records zero passed tests when every allowed hidden-test attempt is used and none
+  gave a score. It stops and waits for the operator, as a second start already did. A real score of zero
+  is still recorded.
+- ZAP and Nuclei count only if the app answers at its network address, where they ask it. An app that
+  listens on loopback only is reported as not answering there, without numbers, instead of as zero
+  Nuclei findings.
+- An empty Nuclei report without a saved sign that the app answered is no longer zero findings. This also
+  applies to `rescore.py`: a record made from such files now shows a difference.
+
 ## 2026-12-26
 
 - `compare.py` names Code Hardener, with the reason, when neither run has an answer of it that can be

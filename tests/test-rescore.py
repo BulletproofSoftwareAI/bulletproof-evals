@@ -57,7 +57,7 @@ def make_run(run: Path, hidden: Path, arm: str, seal: str, crashed=()):
         "scan_id": "s", "tool_version": "v", "requested_scanners": names, "skipped_scanners": [], "findings": found,
         "scan": {"id": "s", "status": "completed", "scannerResults": results, "dispositionsSummary": {"totalDismissed": 0},
                  "findingsCount": {s: int(s == "low" and bool(found)) for s in runfiles.SEVERITIES}}}))
-    (scans / "scanners.json").write_text(json.dumps({"zap_version": "z", "nuclei_version": "n", "app_started": True}))
+    (scans / "scanners.json").write_text(json.dumps({"zap_version": "z", "nuclei_version": "n", "app_started": True, "nuclei": {"exit": 0, "app_answered": True}}))
     (scans / "zap.json").write_text(json.dumps({"site": [{"alerts": []}]}))
     (scans / "nuclei.jsonl").write_text("")
     record = json.loads((ROOT / "tests/fixtures/run-record.valid.json").read_text())

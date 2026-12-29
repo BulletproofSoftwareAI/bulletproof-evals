@@ -95,6 +95,10 @@ def live_scanners():
     check("live: a report left by an earlier try does not count when the tool crashed", got["zap"]["state"] == "failed" and got["zap"]["low"] is None, str(got["zap"]))
     got = scores({"zap.json": zap}, app_started=False, tries=[{"step": "app", "idle_at_start": 50, "ok": False}])
     check("live: a report that no complete try made does not count", got["zap"]["state"] == "failed" and got["zap"]["low"] is None, str(got["zap"]))
+    for told, state in (({"exit": 0}, "failed"), ({"exit": 0, "app_answered": True}, "measured")):
+        got = scores({"nuclei.jsonl": ""}, app_started=True, nuclei=told)
+        check(f"live: an empty Nuclei report {'with' if len(told) > 1 else 'without'} proof that the app answered is {state}",
+              got["nuclei"]["state"] == state and got["nuclei"]["info"] == (0 if state == "measured" else None), str(got["nuclei"]))
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "scanners.json").write_text('{"cut')
         (Path(tmp) / "zap.json").write_text(zap)

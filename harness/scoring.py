@@ -149,12 +149,16 @@ def live(raw: Path, count, version, meta: dict) -> dict:
     """The entry of a scanner that needs the running app: measured, or failed with the reason."""
     counts, state, told = dict.fromkeys(SEVERITIES), "failed", meta.get(raw.stem) or {}
     made = "tries" not in meta or any(t["ok"] for t in meta["tries"] if t["step"] == raw.stem)
-    if told.get("exit") or told.get("error"):
+    if not told.get("app_reached", True):
+        reason = "the app did not answer on the network that the scanners use"
+    elif told.get("exit") or told.get("error"):
         reason = "it ended with an error"
     elif not told.get("app_answered", True):  # Nuclei says nothing and exits 0 when the app is gone
         reason = "the app stopped answering during the scan"
     elif not raw.exists() or not made:
         reason = "it left no report that counts" if meta.get("app_started", True) else "the app did not start"
+    elif raw.suffix == ".jsonl" and not raw.stat().st_size and not told.get("app_answered"):
+        reason = "it found nothing, and nothing shows that the app answered"
     else:
         try:
             counts, state, reason = count(raw), "measured", "it scanned the running app"

@@ -60,11 +60,15 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 - **The images are the record, not the Dockerfiles.** apt packages are not pinned, so
   a rebuild months later may differ. The `image_id` in `arms/*.json` is what the runs
   used, and `build-images.sh` reports any drift.
-- **The app is asked over loopback, the scanners use the network.** `score.py` asks
-  `/healthz` at 127.0.0.1 inside the app's container. The PRDs say that the app listens on
-  `0.0.0.0`; one that listens on loopback only still counts as answering, although ZAP and
-  Nuclei cannot reach it. If a Nuclei run found nothing and the ZAP run beside it failed,
-  read the saved logs before you use the zero.
+- **An app that listens on loopback only has started, but is not scanned.** The PRDs say that
+  the app listens on `0.0.0.0`. `score.py` asks `/healthz` on loopback to see whether the app
+  has started, which is what `completed` needs. For ZAP and Nuclei it asks at the container's
+  network address, before, during and after each scan. Without an answer there, the scanner is
+  `failed` with that reason and has no numbers. An empty Nuclei report counts as zero findings
+  only if the saved answers show that the app answered.
+- **A build without a score waits for the operator.** When every allowed hidden-test attempt is
+  used and the sealed rule gives no score, `score.py` stops, on the first start and on every
+  later one, and writes no record. A score of zero is a score and is recorded.
 
 ## Controls and their saved output
 

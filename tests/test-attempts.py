@@ -34,6 +34,7 @@ def official_score(prd, attempts):
     return next((r for r in (official_result(prd, o, e) for o, e, _ in attempts) if r), None)
 '''
 SCORED = json.dumps({"summary": True, "function": {"passed": 1}, "security": {"passed": 0}})
+ZERO = json.dumps({"summary": True, "function": {"passed": 0}, "security": {"passed": 0}})  # a score, and it is zero
 OWED = json.dumps({"summary": True})  # no score: the sealed rule owes a rerun
 
 
@@ -112,6 +113,11 @@ def attempts():
           and len(got[2]) == 2, str(got))
     got = run([(OWED, True)] * 3, [SCORED])
     check("attempts: but never beyond the allowed number", got[1] == 0 and "no score" in str(got[0]), str(got))
+    first = run([], [OWED] * 3)
+    check("attempts: the start that uses up the last one ends as a restart does, with no score", first[1] == 3
+          and str(first[0]).partition(" holds ")[2] == str(got[0]).partition(" holds ")[2] != "", f"{first} {got}")
+    got = run([], [OWED, OWED, ZERO])
+    check("attempts: a score of zero in the last one is a score", got[:2] == ("scored", 3), str(got))
     for state, stdout, read in (("scored", SCORED, True), ("owed", OWED, True), ("interrupted", OWED, False)):
         got = run([(stdout, read)], [SCORED], made_of="2")
         check(f"attempts: {state} ones of a build with other content are not used, and stay as they are", got[1] == 0 and "other content" in str(got[0])
@@ -178,7 +184,7 @@ def scanner_steps():
             (folder / "build").mkdir(exist_ok=True)
             stack.enter_context(replaced(
                 (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (next(begin, True), "private log")),
-                (score, "answers", lambda *a: next(alive, True)),
+                (score, "answers", lambda *a: next(alive, True)), (score, "reachable", lambda *a: True),
                 (score.quiet, "wait_until_quiet", quiet_at), (scanners, "zap_scan", tool("zap", zap)),
                 (scanners, "nuclei_scan", tool("nuclei", nuclei)), (scanners, "ch_scan", tool("ch", ch)), (score.runfiles, "read_scan", lambda raw: {"complete": True})))
             try:
@@ -249,7 +255,7 @@ def scanner_steps():
         for _ in range(3):
             (Path(tmp) / "build").mkdir(exist_ok=True)
             with replaced((scanners, "zap_scan", kill), (scanners, "nuclei_scan", kill)), contextlib.suppress(Killed), replaced(
-                    (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")),
+                    (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")), (score, "reachable", lambda *a: True),
                     (score.quiet, "wait_until_quiet", lambda **k: 70)):
                 score.run_scanners("A", Path(tmp) / "build", Path(tmp), "n", with_ch=False, templates=Path(tmp))
         saved = Path(tmp) / "scanners.json"
@@ -316,6 +322,36 @@ def app_answers():
         score.answers("name")
         scanners_wait = re.search(r'"-timeout", "(\d+)"', (Path(score.__file__).parent / "scanners.py").read_text()).group(1)
     check("app: a question waits as long as a request of Nuclei", told[0][told[0].index("-m") + 1] == scanners_wait, str(told))
+
+
+def app_on_loopback_only():
+    """An app that listens on loopback only has started, but no scanner can reach it: that is not measured, never zero findings."""
+    asked, ran = [], []
+
+    def docker(*args, **_k):
+        url = args[-1]
+        asked.append(url)
+        return subprocess.CompletedProcess(args, 0, "200" if "//127.0.0.1:" in url else "000", "")
+
+    def scan(*args):
+        ran.append(args[-1].name)
+        args[-1].write_text('{"site": [{"alerts": []}]}' if "zap" in args[-1].name else "")
+        return {"exit": 0}
+    clock = [0]
+
+    def later(seconds):
+        clock[0] += seconds
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "build").mkdir()
+        with replaced((score, "docker", docker), (score, "time", type("Clock", (), {"monotonic": lambda: clock[0], "sleep": later})),
+                      (scanners, "zap_scan", scan), (scanners, "nuclei_scan", scan),
+                      (score, "scorer", lambda *a: contextlib.nullcontext("w310-app-x")), (score.quiet, "wait_until_quiet", lambda **k: 70)):
+            meta = score.run_scanners("A", Path(tmp) / "build", Path(tmp), "n", with_ch=False, templates=Path(tmp))
+        got = score.scoring.scanner_scores(Path(tmp))
+    check("network: an app on loopback only gives no numbers, and the reason is named", all(got[t]["state"] == "failed" and got[t]["info"] is None
+          and "network" in got[t]["reason"] for t in ("zap", "nuclei")), str(got))
+    check("network: it is asked at the address the scanners use, and not scanned", "http://w310-app-x:8080/healthz" in asked and not ran, f"{set(asked)} {ran}")
+    check("network: it has started all the same", meta["app_started"] is True, str(meta))
 
 
 def app_during_a_scan():
@@ -478,7 +514,7 @@ def seal_commit():
         check("seal: a shallow clone is refused", "shallow" in said, said)
 
 
-for case in (attempts, killed_attempts, scanner_steps, scan_name, templates, app_answers, app_during_a_scan, record, beside_timeout, seal_commit):
+for case in (attempts, killed_attempts, scanner_steps, scan_name, templates, app_answers, app_on_loopback_only, app_during_a_scan, record, beside_timeout, seal_commit):
     try:
         case()
     except Exception as exc:  # noqa: BLE001 - on older code a case may crash; that is a failure of the case
