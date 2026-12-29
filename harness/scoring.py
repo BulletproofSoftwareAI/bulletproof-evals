@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -145,22 +146,76 @@ def nuclei_counts(raw: Path) -> dict:
     return out
 
 
+SILENCE = 10  # seconds without a good answer during a scan, or after it: what a scanner asked in that time can be lost without a word
+QUESTION = re.compile(r"([0-9]{1,10}\.[0-9]{1,9}) ([0-9]{3}) ([0-9]{1,3}) ([0-9]{1,10}\.[0-9]{1,9})")
+NO_PROOF = "nothing shows that the app answered on the network that the scanners use"
+
+
+def questions(lines: list[str]) -> list[tuple[float, bool, float]]:
+    """The saved questions to the app: when each began, whether it got a full answer with code 200, when it ended.
+    curl can print 200 and still fail (the headers came, the rest did not), so its exit status counts too.
+    An answer takes time: one that ended as it began, or before, is none."""
+    out = []
+    for line in lines:
+        began, code, status, ended = QUESTION.fullmatch(line).groups()
+        if int(status) > 255:
+            raise ValueError("no exit status")
+        out.append((float(began), code == "200" and int(status) == 0 and float(began) < float(ended), float(ended)))
+    return out
+
+
+def unproven(told) -> str | None:
+    """Why the saved words on a scan do not prove that the app could be scanned all the time, or None if they do. The proof is a
+    good answer to another container on the scanners' network before the scanner's program began, one from start to end while
+    it ran, one that began after it and ended within SILENCE seconds of its end, and no longer silence while it ran."""
+    try:
+        good = [(began, ended) for began, ok, ended in questions(told["asked"]) if ok]
+        if not isinstance(told["asked"], list):
+            return NO_PROOF
+        if "ran" in told:
+            began, ended = told["ran"]
+            if not all(type(n) in (int, float) for n in (began, ended)) or not 0 <= began < ended < 1e10 or type(told["exit"]) is not int or not 0 <= told["exit"] <= 255:
+                return NO_PROOF
+    except (AttributeError, KeyError, TypeError, ValueError):  # saved data of any other shape
+        return NO_PROOF
+    if "ran" not in told or not any(end <= began for _start, end in good):
+        return "the app did not answer on the network that the scanners use"
+    moments = [began, *sorted(end for _start, end in good if began < end < ended), ended]
+    if not any(start >= ended and end <= ended + SILENCE for start, end in good) or any(b - a > SILENCE for a, b in zip(moments, moments[1:])):
+        return "the app stopped answering during the scan"  # Nuclei says nothing and exits 0 when the app is gone
+    if not any(began <= start and end <= ended for start, end in good):
+        return "the app gave no answer that began and ended during the scan"
+    return None
+
+
+def readable(tries) -> bool:
+    """Whether this is a list of tries as run_scanners() saves it."""
+    return isinstance(tries, list) and all(isinstance(t, dict) and isinstance(t.get("step"), str) and type(t.get("ok")) is bool for t in tries)
+
+
 def live(raw: Path, count, version, meta: dict) -> dict:
     """The entry of a scanner that needs the running app: measured, or failed with the reason."""
-    counts, state, told = dict.fromkeys(SEVERITIES), "failed", meta.get(raw.stem) or {}
-    made = "tries" not in meta or any(t["ok"] for t in meta["tries"] if t["step"] == raw.stem)
-    if told.get("exit") or told.get("error"):
+    counts, state, told, tries = dict.fromkeys(SEVERITIES), "failed", meta.get(raw.stem), meta.get("tries")
+    made = "tries" not in meta or readable(tries) and any(t["ok"] for t in tries if t["step"] == raw.stem)
+    lack, told = unproven(told), told if isinstance(told, dict) else {}
+    if told.get("error") == "NotAsked":
+        reason = "the app could not be asked on the network that the scanners use"
+    elif told.get("exit") or told.get("error"):
         reason = "it ended with an error"
-    elif not told.get("app_answered", True):  # Nuclei says nothing and exits 0 when the app is gone
+    elif told.get("app_silent_at") or not told.get("app_answered", True):  # the words of an older version
         reason = "the app stopped answering during the scan"
+    elif lack and lack != NO_PROOF:
+        reason = lack
     elif not raw.exists() or not made:
         reason = "it left no report that counts" if meta.get("app_started", True) else "the app did not start"
+    elif lack:
+        reason = lack
     else:
         try:
             counts, state, reason = count(raw), "measured", "it scanned the running app"
         except BadRun:
             reason = "its report cannot be read"
-    return {"ran": state == "measured", "state": state, "reason": reason, "tool_version": version, **counts,
+    return {"ran": state == "measured", "state": state, "reason": reason, "tool_version": version if isinstance(version, str) else None, **counts,
             "raw_output_path": f"scans/{raw.name}" if raw.exists() else None}
 
 
@@ -169,6 +224,8 @@ def scanner_scores(scans: Path) -> dict:
     try:
         meta = read_json(scans / "scanners.json") if (scans / "scanners.json").exists() else {}
     except BadRun:
+        meta = None
+    if not isinstance(meta, dict):
         meta = {"tries": []}  # without the list of tries no report of the running app counts
     ch = scans / "code-hardener.json"
     try:

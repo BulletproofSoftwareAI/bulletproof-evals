@@ -60,11 +60,32 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
 - **The images are the record, not the Dockerfiles.** apt packages are not pinned, so
   a rebuild months later may differ. The `image_id` in `arms/*.json` is what the runs
   used, and `build-images.sh` reports any drift.
-- **The app is asked over loopback, the scanners use the network.** `score.py` asks
-  `/healthz` at 127.0.0.1 inside the app's container. The PRDs say that the app listens on
-  `0.0.0.0`; one that listens on loopback only still counts as answering, although ZAP and
-  Nuclei cannot reach it. If a Nuclei run found nothing and the ZAP run beside it failed,
-  read the saved logs before you use the zero.
+- **An app that listens on loopback only has started, but is not scanned.** The PRDs say that
+  the app listens on `0.0.0.0`. `score.py` asks `/healthz` on loopback to see whether the app
+  has started, which is what `completed` needs. For ZAP and Nuclei a second container on the
+  internal network (`w310-peer-*`, the scorer image) asks, as the scanners do.
+- **ZAP and Nuclei have numbers only with proof that the app answered.** From before a scan until
+  after it, that second container asks `/healthz` again half a second after each answer.
+  `scanners.json` keeps one line per question (`asked`: when it began, HTTP code, exit status of
+  curl, when it ended) and the times of the scanner's program (`ran`). `scoring.py` decides from
+  these alone. It needs a complete answer with code 200 before the scan, one from start to end
+  while the scanner's program ran, and one that began after it and ended within 10 seconds of its
+  end, and no more than 10 seconds without such an answer while it ran. Otherwise the scanner is
+  `failed` with the reason and has no numbers, whatever its report says. Any other silence before
+  or after the scanner's program does not count. A scan shorter than about a second can fall
+  between two questions; it is repeated once, like any failed scan. If the second container cannot
+  start or stops asking, that try is used up and the reason is that the app could not be asked. The
+  container lives two minutes longer than its scan may take and then removes itself, also if
+  `score.py` was killed. Results without this proof, all those saved before 2026-12-28 among them,
+  or with saved data of another shape have no numbers in `rescore.py`; `score.py` repeats such a
+  scan if its one repeat is still left.
+- **The questions cost the app very little.** They are at most two small requests a second. With a
+  small Python web server they took 0.04 seconds of processor time in 30 seconds. Under full load
+  its median answer time stayed at 0.05 milliseconds; differences in throughput were lost in the
+  noise of a busy computer. An app whose `/healthz` does heavy work was not measured.
+- **A build without a score waits for the operator.** When every allowed hidden-test attempt is
+  used and the sealed rule gives no score, `score.py` stops, on the first start and on every
+  later one, and writes no record. A score of zero is a score and is recorded.
 
 ## Controls and their saved output
 
