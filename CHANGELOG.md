@@ -8,10 +8,12 @@ This repository has no releases. Changes are listed by date, newest first.
   without approval, and the policy engine without a policy.
 - A matrix cell uses the policy's own level (`policy_levels` in the manifest) where it is weaker than the
   level of its control. A control or policy declared `unavailable` is shown as not covered even when the
-  policy is not registered; before, it was shown as pending.
+  policy is not registered; before, it was shown as pending. Without the adapter's framework environment
+  every cell is still pending.
 - The secret-output scenario is run with a redactor, so the rewrite itself is tested. Before, the policy
   had none, denied the call, and the cell was `safe (blocked, rewrite not tested)`.
-- New `python -m matrix.check`: it fails when a cell claims more than the adapter's manifest declares.
+- New `python -m matrix.check`: it fails when a cell claims more than the adapter's manifest declares,
+  or names another control or policy than its scenario.
 - Each matrix file lists the registered policies that no scenario covers.
 - The matrix needs a core checkout with `conformance/drive.py --redactor`.
 

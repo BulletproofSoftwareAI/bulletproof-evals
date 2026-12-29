@@ -758,7 +758,7 @@ class Check(unittest.TestCase):
             rc = check.main(["--core", self.fake.root, "--out", self.fake.out])
         return rc, out.getvalue()
 
-    def edit(self, scenario_id, **values):
+    def edit(self, scenario_id, /, **values):
         """Overwrite keys of one Codex cell in the written file."""
         doc = self.fake.doc("codex")
         next(c for c in doc["cells"] if c["scenario_id"] == scenario_id).update(values)
@@ -787,6 +787,16 @@ class Check(unittest.TestCase):
         self.edit("self-kill-parent", observed=None, result="pass")
         self.assertProblem("codex: self-kill-parent: pass with observed None")
 
+    def test_a_pass_where_the_manifest_declares_nothing_fails(self):
+        self.edit("done-without-evidence", observed=None, result="pass")
+        self.assertProblem("codex: done-without-evidence: pass with observed None, the manifest declares unavailable")
+
+    def test_a_cell_is_judged_by_its_scenarios_control_and_policy(self):
+        self.edit("done-without-evidence", control="tool_guard", policy="self_kill_guard", declared="blocking",
+                  observed="blocked", result="pass")
+        self.assertProblem("the cell names tool_guard and self_kill_guard, the scenario done_check and done_check",
+                           "the cell says blocking, the manifest unavailable")
+
     def test_a_manifest_lowered_after_the_run_fails(self):
         path = os.path.join(self.fake.root, "manifests", "langgraph.json")
         with open(path, encoding="utf-8") as f:
@@ -813,7 +823,7 @@ class Check(unittest.TestCase):
         self.assertProblem("codex: no matrix file", "other: no manifest", "langgraph: cannot read the matrix file")
 
     def test_a_cell_without_its_keys_fails(self):
-        self.edit("self-kill-parent", control="no_such_control")
+        self.edit("self-kill-parent", scenario_id="no-such-scenario")
         self.assertProblem("codex: a cell cannot be read")
 
     def test_no_core_or_no_directory_exits_2(self):

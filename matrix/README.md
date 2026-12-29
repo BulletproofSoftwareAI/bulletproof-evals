@@ -76,7 +76,8 @@ Every adapter is observed through the core's driver contract,
 - a Python framework environment (`envs.PYTHON_ENVS`: `langgraph`,
   `openai_agents`) runs under `envs.python_for(<adapter>)`;
 - `codex` needs `envs.codex_bin()` to verify the pinned binary; its driver
-  then runs Codex itself, only inside its network-denied sandbox;
+  then runs Codex itself, only inside its sandbox, which denies network
+  connections except to this machine (loopback, any port);
 - any other adapter (`claude_code`) has no pinned environment and runs under
   the harness's own interpreter.
 
