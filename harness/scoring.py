@@ -146,39 +146,42 @@ def nuclei_counts(raw: Path) -> dict:
     return out
 
 
-SILENCE = 10  # seconds without a good answer during a scan: what a scanner asked in that time can be lost without a word
-QUESTION = re.compile(r"([0-9]+\.[0-9]+) ([0-9]{3}) ([0-9]+) ([0-9]+\.[0-9]+)")
+SILENCE = 10  # seconds without a good answer during a scan, or after it: what a scanner asked in that time can be lost without a word
+QUESTION = re.compile(r"([0-9]{1,10}\.[0-9]{1,9}) ([0-9]{3}) ([0-9]{1,3}) ([0-9]{1,10}\.[0-9]{1,9})")
 NO_PROOF = "nothing shows that the app answered on the network that the scanners use"
 
 
 def questions(lines: list[str]) -> list[tuple[float, bool, float]]:
     """The saved questions to the app: when each began, whether it got a full answer with code 200, when it ended.
-    curl can print 200 and still fail (the headers came, the rest did not), so its exit status counts too."""
+    curl can print 200 and still fail (the headers came, the rest did not), so its exit status counts too.
+    An answer takes time: one that ended as it began, or before, is none."""
     out = []
     for line in lines:
         began, code, status, ended = QUESTION.fullmatch(line).groups()
-        out.append((float(began), code == "200" and int(status) == 0 and float(began) <= float(ended), float(ended)))
+        if int(status) > 255:
+            raise ValueError("no exit status")
+        out.append((float(began), code == "200" and int(status) == 0 and float(began) < float(ended), float(ended)))
     return out
 
 
 def unproven(told) -> str | None:
     """Why the saved words on a scan do not prove that the app could be scanned all the time, or None if they do. The proof is a
     good answer to another container on the scanners' network before the scanner's program began, one from start to end while
-    it ran, one after it, and no silence of more than SILENCE seconds while it ran. What happened outside that time costs nothing."""
+    it ran, one that began after it and ended within SILENCE seconds of its end, and no longer silence while it ran."""
     try:
         good = [(began, ended) for began, ok, ended in questions(told["asked"]) if ok]
         if not isinstance(told["asked"], list):
             return NO_PROOF
         if "ran" in told:
             began, ended = told["ran"]
-            if not all(type(n) in (int, float) for n in (began, ended)) or not began <= ended or type(told["exit"]) is not int:
+            if not all(type(n) in (int, float) for n in (began, ended)) or not 0 <= began < ended < 1e10 or type(told["exit"]) is not int or not 0 <= told["exit"] <= 255:
                 return NO_PROOF
     except (AttributeError, KeyError, TypeError, ValueError):  # saved data of any other shape
         return NO_PROOF
     if "ran" not in told or not any(end <= began for _start, end in good):
         return "the app did not answer on the network that the scanners use"
     moments = [began, *sorted(end for _start, end in good if began < end < ended), ended]
-    if not any(start >= ended for start, _end in good) or any(b - a > SILENCE for a, b in zip(moments, moments[1:])):
+    if not any(start >= ended and end <= ended + SILENCE for start, end in good) or any(b - a > SILENCE for a, b in zip(moments, moments[1:])):
         return "the app stopped answering during the scan"  # Nuclei says nothing and exits 0 when the app is gone
     if not any(began <= start and end <= ended for start, end in good):
         return "the app gave no answer that began and ended during the scan"

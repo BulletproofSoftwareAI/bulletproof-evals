@@ -13,6 +13,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -209,7 +211,7 @@ def scanner_steps():
             return least
         begin = iter(starts)
 
-        def peer(_name):  # asks before, within and after every scan of these stand-ins
+        def peer(*_a):  # asks before, within and after every scan of these stand-ins
             rows = ["1.0 200 0 1.1", "3.0 200 0 3.1", f"5.0 {200 if next(alive, True) else '000'} 0 5.1"]
             return contextlib.nullcontext(lambda: rows)
         with contextlib.ExitStack() as stack:
@@ -288,7 +290,7 @@ def scanner_steps():
         for _ in range(3):
             (Path(tmp) / "build").mkdir(exist_ok=True)
             with replaced((scanners, "zap_scan", kill), (scanners, "nuclei_scan", kill)), contextlib.suppress(Killed), replaced(
-                    (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")), (score, "peer", lambda _name: contextlib.nullcontext(lambda: ["1.0 200 0 1.1"])),
+                    (score, "scorer", lambda *a: contextlib.nullcontext("name")), (score, "start_app", lambda *a: (True, "")), (score, "peer", lambda *_a: contextlib.nullcontext(lambda: ["1.0 200 0 1.1"])),
                     (score.quiet, "wait_until_quiet", lambda **k: 70)):
                 score.run_scanners("A", Path(tmp) / "build", Path(tmp), "n", with_ch=False, templates=Path(tmp))
         saved = Path(tmp) / "scanners.json"
@@ -424,6 +426,10 @@ def app_on_the_network():
     check("network: another container asks, at the address the scanners use", started and all(
         c[-1] == "http://w310-app-x:8080/healthz" and c[c.index("--network") + 1] == score.SCORE_NETWORK for c in started), str(started))
     check("network: every container that asks is removed", [c[c.index("--name") + 1] for c in started] == [c[1] for c in calls if c[0] == "rm"], str(calls)[:300])
+    limits = [scanners.ZAP_LIMIT, scanners.NUCLEI_LIMIT]
+    lives = [int(c[c.index("sh") - 1]) for c in started]
+    check("network: a container that asks removes itself, a little after its scan's own time limit", all("--rm" in c and c[c.index("--entrypoint") + 1] == "timeout" for c in started)
+          and all(60 <= life - limit <= 300 for life, limit in zip(lives, limits, strict=True)), f"{lives} {limits}")
     wait = re.search(r'"-timeout", "(\d+)"', (Path(score.__file__).parent / "scanners.py").read_text()).group(1)
     check("network: a question waits as long as a request of Nuclei", all(f"-m {wait} " in " ".join(c) for c in started), str(started))
     kept = meta["zap"]["asked"]
@@ -435,19 +441,26 @@ def app_on_the_network():
         check(f"network: an app that {what} has started all the same", meta["app_started"] is True, str(meta))
     meta, got, ran, calls = live_run(good, length=1.1)
     check("network: a scan of about a second has an answer inside", ran == both and measured(got), f"{ran} {got}")
-    meta, got, ran, calls = live_run(good, length=0)
+    meta, got, ran, calls = live_run(good, length=0.1)
     check("network: a scan that ended before any answer gives no numbers", refused(got, "during the scan") and ran == both * 2, str(got))
     down = lambda first, last: lambda _host, s: ("000", 28, 5) if s is not None and first <= s < last else ("200", 0, 0.02)  # noqa: E731
     meta, got, ran, calls = live_run(down(10, 20))
     check("network: an app that hung and recovered gives no numbers, after one repeat", refused(got, "stopped answering") and ran == both * 2, f"{ran} {got}")
-    meta, got, ran, calls = live_run(down(30, 41), cleanup=12)
-    check("network: a silence after the scanner's exit costs nothing", ran == both and measured(got), f"{ran} {got}")
+    for cleanup in (0, 1, 12, 40):
+        meta, got, ran, calls = live_run(down(30, 35), cleanup=cleanup)
+        check(f"network: a silence of 5 s after the scanner's exit costs nothing ({cleanup} s of cleanup)", ran == both and measured(got), f"{ran} {got}")
+        meta, got, ran, calls = live_run(down(30, 42), cleanup=cleanup)
+        check(f"network: one of 12 s does ({cleanup} s of cleanup)", ran == both * 2 and refused(got, "stopped answering"), f"{ran} {got}")
+    for length in (30, 30.1, 30.2, 30.3, 30.4, 30.5):  # one question is still open when the scan ends, and the wait after it can end within the next
+        meta, got, ran, calls = live_run(down(length - 0.52, length + 11), length=length, cleanup=0)
+        check(f"network: a hang from the last moment on is the app's silence, not a missing question ({length} s)", refused(got, "stopped answering"), str(got))
     meta, got, ran, calls = live_run(lambda _host, s: ("200", 0, 0.02) if s is None or s < 25 else ("000", 7, 0.01))
     check("network: an app that is gone at the end gives no numbers", refused(got, "stopped answering") or refused(got, "did not answer"), str(got))
     meta, got, ran, calls = live_run(good, peers=["broken"] * 9)
     steps = [t["step"] for t in meta["tries"]]
     check("network: a container that cannot start uses up both tries, and the reason is named", refused(got, "could not be asked") and not ran
           and steps.count("zap") == steps.count("nuclei") == 2 and "private" not in json.dumps(meta), f"{steps} {got}")
+    check("network: a container that this try did not start is not removed", not [c for c in calls if c[0] == "rm"], str(calls)[:300])
     meta, got, ran, calls = live_run(good, peers=["broken"])
     check("network: a container that starts at the second try gives numbers", measured(got) and ran == ["nuclei.jsonl", "zap.json"], f"{ran} {got}")
     meta, got, ran, calls = live_run(good, peers=["dies"] * 9)
@@ -465,6 +478,53 @@ def app_on_the_network():
         except SystemExit as exc:
             said = f"refused: {exc}"
         check(f"network: a list of tries that cannot be read is refused ({tries})", said.startswith("refused") and "older format" in said, said)
+
+
+def real_questions():
+    """The shell command that the asking container really gets, against a small server on this computer."""
+    class App(BaseHTTPRequestHandler):
+        def log_message(self, *_a):
+            pass
+
+        def do_GET(self):  # noqa: N802 - the name that the library wants
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.flush()
+            if self.path != "/stalls" or not over.wait(30):
+                with contextlib.suppress(OSError):
+                    self.wfile.write(b"ok")
+    over, given = threading.Event(), []
+    with replaced((score, "docker", lambda *a, **_k: given.append(a)), (score, "remove_container", lambda _name: None)), score.peer("name", 60):
+        command = given[0][given[0].index("sh"):-1]
+    server = ThreadingHTTPServer(("127.0.0.1", 0), App)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def ask(path, count):
+        shell = subprocess.Popen([*command, f"http://127.0.0.1:{server.server_port}{path}"], stdout=subprocess.PIPE, text=True)
+        end = threading.Timer(60, shell.kill)
+        end.start()
+        try:
+            return [shell.stdout.readline().rstrip("\n") for _ in range(count)]
+        finally:
+            end.cancel()
+            shell.kill()
+            shell.wait()
+            shell.stdout.close()
+    try:
+        lines = ask("/healthz", 4)
+        asked = score.scoring.questions(lines)
+        check("questions: a full answer is good", all(good for _began, good, _ended in asked), str(lines))
+        pauses = [later[0] - before[2] for before, later in zip(asked, asked[1:])]
+        check("questions: the next one comes half a second after an answer", 0.4 <= min(pauses) < 2, str(pauses))
+        lines = ask("/stalls", 1)
+        [(began, good, ended)] = score.scoring.questions(lines)
+        check("questions: 200 in the headers and then nothing is no good answer, after 5 seconds", " 200 28 " in lines[0] and not good and 4 < ended - began < 9, str(lines))
+    finally:
+        over.set()
+        server.shutdown()
+        server.server_close()
 
 
 def moved_build():
@@ -553,7 +613,7 @@ def seal_commit():
         check("seal: a shallow clone is refused", "shallow" in said, said)
 
 
-for case in (attempts, zero_score, killed_attempts, scanner_steps, scan_name, templates, app_answers, app_on_the_network, moved_build, record, beside_timeout, seal_commit):
+for case in (attempts, zero_score, killed_attempts, scanner_steps, scan_name, templates, app_answers, app_on_the_network, real_questions, moved_build, record, beside_timeout, seal_commit):
     try:
         case()
     except Exception as exc:  # noqa: BLE001 - on older code a case may crash; that is a failure of the case

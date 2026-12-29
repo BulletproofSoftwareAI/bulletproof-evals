@@ -69,14 +69,16 @@ one fresh container per build. Every Docker object it makes is named `w310-*`.
   `scanners.json` keeps one line per question (`asked`: when it began, HTTP code, exit status of
   curl, when it ended) and the times of the scanner's program (`ran`). `scoring.py` decides from
   these alone. It needs a complete answer with code 200 before the scan, one from start to end
-  while the scanner's program ran, and one after it, and no more than 10 seconds without such an
-  answer while it ran. Otherwise the scanner is `failed` with the reason and has no numbers,
-  whatever its report says. A silence before the scanner's program begins or after it ends does
-  not count. A scan shorter than about a second can fall between two questions; it is repeated
-  once, like any failed scan. If the second container cannot start or stops asking, that try is
-  used up and the reason is that the app could not be asked. Results without this proof, all those
-  saved before 2026-12-28 among them, or with saved data of another shape have no numbers in `rescore.py`;
-  `score.py` repeats such a scan if its one repeat is still left.
+  while the scanner's program ran, and one that began after it and ended within 10 seconds of its
+  end, and no more than 10 seconds without such an answer while it ran. Otherwise the scanner is
+  `failed` with the reason and has no numbers, whatever its report says. Any other silence before
+  or after the scanner's program does not count. A scan shorter than about a second can fall
+  between two questions; it is repeated once, like any failed scan. If the second container cannot
+  start or stops asking, that try is used up and the reason is that the app could not be asked. The
+  container lives two minutes longer than its scan may take and then removes itself, also if
+  `score.py` was killed. Results without this proof, all those saved before 2026-12-28 among them,
+  or with saved data of another shape have no numbers in `rescore.py`; `score.py` repeats such a
+  scan if its one repeat is still left.
 - **The questions cost the app very little.** They are at most two small requests a second. With a
   small Python web server they took 0.04 seconds of processor time in 30 seconds. Under full load
   its median answer time stayed at 0.05 milliseconds; differences in throughput were lost in the

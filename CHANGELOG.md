@@ -14,8 +14,9 @@ This repository has no releases. Changes are listed by date, newest first.
   scan could end before the first question, and a report without any proof counted. An app that listens on
   loopback only is reported as not answering on the network, without numbers.
 - An answer that was cut off after its code 200 is no answer, a late answer does not end a silence in
-  time, and a silence after the scanner's end costs nothing.
+  time, and an answer after the scan counts if it ended within 10 seconds of the scanner's end.
 - If the container that asks cannot start or stops asking, that try of the scanner is used up and the reason is named.
+  It removes itself if `score.py` is killed.
 - Malformed entries in `scanners.json` give no numbers and no longer end `rescore.py` with an error.
 - This also applies to results saved earlier, which have no such proof: `rescore.py` shows a difference
   for their records, and `score.py` repeats such a scan once if its repeat is still left.

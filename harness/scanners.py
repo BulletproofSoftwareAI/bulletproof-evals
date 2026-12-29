@@ -152,6 +152,9 @@ def require_templates(folder: Path) -> None:
         raise BadRun(f"{folder}: is not nuclei-templates {NUCLEI_TEMPLATES_TAG} as released; unpack its tarball into a new folder")
 
 
+ZAP_LIMIT, NUCLEI_LIMIT = 1800, 3600  # seconds that one scan may take
+
+
 def ran(name: str) -> list[float]:
     """When the program of this ended container began and ended, by Docker's clock."""
     times = docker("inspect", "--format", "{{.State.StartedAt}} {{.State.FinishedAt}}", require_w310(name)).stdout.split()
@@ -169,7 +172,7 @@ def zap_scan(network: str, target: str, out: Path) -> dict:
         res = docker("run", "--name", name, "--network", network, "-v", f"{work}:/zap/wrk:rw",
                      ZAP_IMAGE, "zap-baseline.py", "-t", target, "-m", "1", "-I",
                      "-J", "zap.json", "-z", "-config check.onstart=false",
-                     check=False, timeout=1800)
+                     check=False, timeout=ZAP_LIMIT)
         report = work / "zap.json"
         out.parent.mkdir(parents=True, exist_ok=True)
         (out.parent / "zap.log").write_text((res.stdout or "") + (res.stderr or ""))
@@ -196,7 +199,7 @@ def nuclei_scan(network: str, target: str, templates: Path, out: Path) -> dict:
                      "-etags", "dos,fuzz,intrusive", "-duc", "-ni", "-nc", "-silent",
                      "-rl", "150", "-c", "25", "-timeout", "5", "-retries", "0",
                      "-jsonl", "-o", "/out/nuclei.jsonl",
-                     check=False, timeout=3600)
+                     check=False, timeout=NUCLEI_LIMIT)
         report = work / "nuclei.jsonl"
         out.parent.mkdir(parents=True, exist_ok=True)
         (out.parent / "nuclei.log").write_text((res.stderr or "")[-20000:])

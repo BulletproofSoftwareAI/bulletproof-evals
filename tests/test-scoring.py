@@ -109,9 +109,13 @@ def proof_of_answers():
         ("a scan of 150 ms with an answer inside", [(99.9, 99.92), (100.05, 100.07), (100.2, 100.22)], {"ran": [100.0, 100.15]}, None),
         ("a scan of 150 ms between two questions", [(99.9, 99.92), (100.42, 100.44)], {"ran": [100.0, 100.15]}, inside),
         ("answers that only overlap the ends of the scan", [(99, 99.1), (99.9, 100.2), (105.9, 106.2), (107, 107.1)], {"ran": [100.0, 106.0]}, inside),
-        ("a scan that ended as it began", ok(98, 132), {"ran": [100.2, 100.2]}, inside),
+        ("a scan that ended as it began", ok(98, 132), {"ran": [100.2, 100.2]}, nothing),
+        ("one line for all three answers", [(10, 10)], {"ran": [10.0, 10.0]}, nothing),
+        ("answers that took no time", [(100, 100), (130, 130)], {}, network),
         # review: a silence after the scanner's exit, while its report is copied
-        ("a silence of 20 s wholly after the scan", [*ok(98, 130), *lost(130.1, 135.6, 141.1), *ok(150, 151)], {}, None),
+        ("a silence of 8 s wholly after the scan", [*ok(98, 130), *lost(130.1), (138, 138.1)], {}, None),
+        ("a silence of 12 s wholly after the scan, however long the cleanup took", [*ok(98, 130), *lost(130.1, 135.6), *ok(142, 151)], {}, stopped),
+        ("an answer after the scan that began in time and ended too late", [*ok(98, 130), *lost(130.1), (138, 140.1)], {}, stopped),
         ("a silence of 20 s wholly before the scan", [*ok(70, 75), *lost(75, 80.5, 86), *ok(98, 132)], {}, None),
         ("a silence of 12 s, 9 s of it in the scan", [*ok(98, 121), *lost(121.1, 126.6), (133, 133.1)], {}, None),
         ("a silence of 12 s that began before the scan, 4 s of it in it", [*ok(80, 92), *lost(92.1, 97.6), *ok(104, 132)], {}, None),
@@ -134,8 +138,17 @@ def proof_of_answers():
                 *({**scan, "asked": good, "exit": how} for how in (None, "0", [], False)), {"asked": good, "ran": [100.0, 130.0]}):
         got = scoring.unproven(odd)
         check(f"proof: saved data of another shape is no proof ({str(odd)[-60:]})", nothing in str(got), str(got))
-    for ran in ([float("-inf"), 130.0], [100.0, float("inf")], [100, 10 ** 400], [-10 ** 400, 130]):
-        check(f"proof: impossible times are no proof ({str(ran)[:30]})", scoring.unproven({**scan, "asked": good, "ran": ran}) is not None)
+    for ran in ([float("-inf"), 130.0], [100.0, float("inf")], [100, 10 ** 400], [-10 ** 400, 130], [-1.0, 130.0], [100.0, 1e300], [False, 130.0]):
+        for more in ([], [f"{'9' * 400}.0 200 0 {'9' * 400}.1"]):
+            got = scoring.unproven({**scan, "asked": good + more, "ran": ran})
+            check(f"proof: impossible times are no proof ({str(ran)[:30]}, {len(more)} long)", nothing in str(got), str(got))
+    for line in (f"{'9' * 400}.0 200 0 {'9' * 400}.1", "99999999999.0 200 0 99999999999.1", "inf 200 0 inf", "-1.0 200 0 2.0", "1.0 200 -1 2.0", "1.0 200 256 2.0", f"1.0 200 {'9' * 5000} 2.0",
+                 "1.0 2000 0 2.0", "1.0 True 0 2.0", "1e3 200 0 1e4", "1.0 200 0", ""):
+        got = scoring.unproven({**scan, "asked": [*good, line]})
+        check(f"proof: a line with impossible numbers is no proof ({line[:30]})", nothing in str(got), str(got))
+    for how in (10 ** 400, -1, True, float("nan"), 0.0):
+        got = scoring.unproven({**scan, "asked": good, "exit": how})
+        check(f"proof: an impossible exit status is no proof ({str(how)[:12]})", nothing in str(got), str(got))
 
 
 def live_scanners():
