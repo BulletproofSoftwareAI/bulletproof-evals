@@ -229,7 +229,7 @@ def answers(name: str) -> bool:
 
 # One line for each question: when it began, the HTTP code, the exit status of curl, when it ended.
 ASK = """while :; do
-  began=$(date +%s.%N); code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$0"); status=$?
+  began=$(date +%s.%N); code=$(curl -s --noproxy '*' -o /dev/null -m 5 -w '%{http_code}' "$0"); status=$?
   echo "$began $code $status $(date +%s.%N)"; sleep 0.5
 done"""
 

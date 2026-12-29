@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -501,8 +502,8 @@ def real_questions():
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def ask(path, count):
-        shell = subprocess.Popen([*command, f"http://127.0.0.1:{server.server_port}{path}"], stdout=subprocess.PIPE, text=True)
+    def ask(path, count, **more):
+        shell = subprocess.Popen([*command, f"http://127.0.0.1:{server.server_port}{path}"], stdout=subprocess.PIPE, text=True, env={**os.environ, **more})
         end = threading.Timer(60, shell.kill)
         end.start()
         try:
@@ -518,6 +519,9 @@ def real_questions():
         check("questions: a full answer is good", all(good for _began, good, _ended in asked), str(lines))
         pauses = [later[0] - before[2] for before, later in zip(asked, asked[1:])]
         check("questions: the next one comes half a second after an answer", 0.4 <= min(pauses) < 2, str(pauses))
+        # Docker hands the proxy settings of its client to every container; nothing listens on port 9 here
+        lines = ask("/healthz", 1, http_proxy="http://127.0.0.1:9", all_proxy="http://127.0.0.1:9", no_proxy="", NO_PROXY="")
+        check("questions: a proxy in the environment is not used", score.scoring.questions(lines)[0][1], str(lines))
         lines = ask("/stalls", 1)
         [(began, good, ended)] = score.scoring.questions(lines)
         check("questions: 200 in the headers and then nothing is no good answer, after 5 seconds", " 200 28 " in lines[0] and not good and 4 < ended - began < 9, str(lines))
