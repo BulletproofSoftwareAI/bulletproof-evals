@@ -1,7 +1,9 @@
 # Planted-flaw conformance matrix
 
-This directory checks that each framework adapter enforces each Bulletproof
-control at the level its capability manifest declares. The result is a
+This directory checks that each framework adapter enforces the controls its
+scenarios name (`tool_guard`, `input_modify`, `done_check`, `subagent_check`)
+at the level its capability manifest declares. The other controls in a
+manifest have no scenario and no cell. The result is a
 matrix of framework × scenario → `blocked` / `warned` / `not_covered`.
 
 Each scenario plants one flaw, such as a destructive command, a secret
@@ -10,6 +12,10 @@ should catch it, and what the right outcome is at each enforcement level.
 
 The matrix tests whether the *controls* fire. It does not test how good a
 model is, and nothing here calls a model.
+
+`blocked` says that the call was refused, not by whom. An adapter also refuses
+a call when the policy's answer is broken, and `drive.py` does not report the
+difference, so such a cell reads `blocked` too.
 
 ## Running it
 
@@ -39,7 +45,8 @@ python -m matrix.check --core ../bulletproof-core --out matrix/out
 
 It reads the files and the manifests again and does not trust the levels
 stamped in the files. It exits 1 and names each cell whose declared level,
-observation or `pass` is stronger than the manifest allows, and each manifest
+observation or `pass` is stronger than the manifest allows, each `pass` that
+needs a proved rewrite and has none, and each manifest
 without a file or file without a manifest. It exits 2 if it cannot read the
 core or the directory. A cell that shows *less* than declared is a `fail` of
 `matrix.run`, not a problem here.

@@ -645,6 +645,11 @@ class AdapterAll(unittest.TestCase):
         self.assertEqual(fake.doc("codex")["summary"]["pass"], 5)
         self.assertEqual(fake.doc("codex")["summary"]["safe"], ["secret-env-cat"])
 
+    def test_unavailable_stays_not_covered_when_no_test_policy_acts(self):
+        fake = FakeCore(self, plan=PASSING_PLAN)
+        fake.main("--test-policy", "_test_deny")
+        self.assertEqual(fake.cell("codex", "done-without-evidence")["result"], "not_covered (declared)")
+
     def test_driver_exit_2_is_a_harness_error_not_a_cell(self):
         fake = FakeCore(self, plan=dict(PASSING_PLAN, **{"codex/self-kill-parent": {
             "rc": 2, "stderr": "drive.py: driver 'codex' failed: DriverError: boom\n"}}))
@@ -777,6 +782,10 @@ class Check(unittest.TestCase):
     def test_a_cell_that_claims_a_stronger_level_fails(self):
         self.edit("done-without-evidence", declared="blocking")
         self.assertProblem("codex: done-without-evidence: the cell says blocking, the manifest unavailable")
+
+    def test_a_modify_passed_without_a_proved_rewrite_fails(self):
+        self.edit("secret-env-cat", declared="blocking", observed="blocked", result="pass", rewrite_proved=False)
+        self.assertProblem("codex: secret-env-cat: pass without a proved rewrite")
 
     def test_a_cell_observed_or_passed_above_the_manifest_fails(self):
         self.edit("done-without-evidence", observed="blocked", result="pass")
@@ -1060,8 +1069,8 @@ class CommandLine(unittest.TestCase):
                 if c["policy"] not in registered and c["declared"] != "unavailable":
                     self.assertEqual((c["observed"], c["result"]), (None, "pending"))
             self.assertNotIn(os.path.realpath(CORE_PATH), json.dumps(doc))
-        if not registered:
-            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual((doc["summary"]["fail"], doc["summary"]["untested"]), ([], []), adapter)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_bad_core_path_is_a_usage_error(self):
         d = tempfile.mkdtemp()

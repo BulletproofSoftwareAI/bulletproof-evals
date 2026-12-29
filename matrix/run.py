@@ -792,7 +792,7 @@ def run_scenarios(
             test_policy = None
             if test_policies:
                 test_policy = next((n for n in test_policies if kind in kinds[n]), None)
-                if test_policy is None:
+                if test_policy is None and declared.value != "unavailable":
                     cells.append(cell(pending=True,
                                       note="not driven: no given test policy acts on %s events" % kind))
                     continue

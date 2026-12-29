@@ -60,6 +60,8 @@ def cell_problems(manifest: Any, cell: Any, scenarios: Any) -> List[str]:
         problems.append("%s: observed %s, the manifest declares %s" % (where, observed, level))
     if result == "pass" and (level not in _EXPECTED or observed != _EXPECTED[level]):
         problems.append("%s: pass with observed %s, the manifest declares %s" % (where, observed, level))
+    if result == "pass" and scenario.expect[level] == "modify" and cell.get("rewrite_proved") is not True:
+        problems.append("%s: pass without a proved rewrite" % where)
     return problems
 
 
