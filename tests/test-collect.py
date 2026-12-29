@@ -205,7 +205,7 @@ def token_phases():
     """The phases come from the descriptions of subagents, in time order."""
     at = lambda minute: {"timestamp": f"2000-01-01T00:{minute:02}:00.000Z"}  # noqa: E731
     with tempfile.TemporaryDirectory() as tmp:
-        run = Path(tmp)
+        run = Path(tmp) / "subagents"  # a folder above the transcripts says nothing about them
         sub = run / "transcripts/s1/subagents"
         sub.mkdir(parents=True)
         (run / "transcripts/s1.jsonl").write_text(entry("m0", 1, **at(1)) + entry("m1", 10, **at(12)) + entry("m2", 100, **at(22)) + entry("m3", 1000))

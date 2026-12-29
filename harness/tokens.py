@@ -47,10 +47,10 @@ FIELDS = {
 UNMARKED = "unmarked"
 
 
-def agent_of(path: Path) -> tuple[str, str | None]:
+def agent_of(path: Path, transcripts: Path) -> tuple[str, str | None]:
     """The kind of agent a transcript belongs to, and the phase its description names, if any.
     Only a plain name and a number are taken over, never a session's own words."""
-    if "subagents" not in path.parts:
+    if "subagents" not in path.relative_to(transcripts).parts:
         return "main", None
     meta = path.with_name(path.name.removesuffix(".jsonl") + ".meta.json")
     told = read_json(meta) if meta.exists() else None
@@ -75,7 +75,7 @@ def count(transcripts: Path) -> dict:
     replies: dict[str, tuple[dict, str, Path, float | None]] = {}
     began: dict[Path, float] = {}
     files = tree_files(transcripts, ".jsonl")
-    kinds = {path: agent_of(path) for path in files}
+    kinds = {path: agent_of(path, transcripts) for path in files}
     for path in files:
         for entry in json_lines(path):
             when = moment(entry)
@@ -97,7 +97,7 @@ def count(transcripts: Path) -> dict:
 
     def phase_of(path: Path, when: float | None) -> str:
         named = kinds[path][1]
-        at = began.get(path) if "subagents" in path.parts else when  # by the file: a subagent can be called "main"
+        at = began.get(path) if "subagents" in path.relative_to(transcripts).parts else when  # by the file: a subagent can be called "main"
         return named or next((phase for start, phase in reversed(starts) if at is not None and start <= at), UNMARKED)
 
     totals, by_model, by_phase = dict(zero), {}, {}
