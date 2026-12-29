@@ -258,7 +258,12 @@ def default_manifest(core_path: str, adapter: str) -> Any:
 
 
 def manifest_names(core_path: str) -> List[str]:
-    """The adapter names of every ``<core_path>/manifests/*.json``, sorted."""
+    """The adapters with a manifest in ``<core_path>/manifests/``, sorted.
+
+    A manifest that names another adapter than its file (``cursor.json``: ``mcp_proxy``) describes a
+    tool that is reached through that adapter. ``drive.py`` cannot run it, so it is left out and
+    named on stderr.
+    """
     directory = os.path.join(core_path, "manifests")
     try:
         names = sorted(n[: -len(".json")] for n in os.listdir(directory) if n.endswith(".json"))
@@ -267,9 +272,20 @@ def manifest_names(core_path: str) -> List[str]:
     bad = [n for n in names if not _ADAPTER_NAME.match(n)]
     if bad:
         raise HarnessError("manifest names that are not adapter names: %s" % ", ".join(bad))
-    if not names:
+    own = []
+    for name in names:
+        try:
+            with open(os.path.join(directory, name + ".json"), encoding="utf-8") as f:
+                adapter = json.load(f)["adapter"]
+        except (OSError, ValueError, KeyError, TypeError):
+            adapter = name  # default_manifest says what is wrong with it
+        if adapter == name:
+            own.append(name)
+        else:
+            sys.stderr.write("matrix: %s has no column: its manifest names the adapter %r\n" % (name, adapter))
+    if not own:
         raise HarnessError("the core has no manifests")
-    return names
+    return own
 
 
 # --- the canary sandbox for a modify ------------------------------------------------

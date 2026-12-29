@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "harness"))
 import build  # noqa: E402
 import runfiles  # noqa: E402
 import scanners  # noqa: E402
+import scoring  # noqa: E402
 import tokens  # noqa: E402
 
 failures = []
@@ -164,13 +165,16 @@ def token_count():
               == {"main": (1, 7), "team:critic": (2, 4), "unknown": (2, 4)}, str(agents))
         check("tokens: the agents add up to the total", sum(v["total"] for v in agents.values()) == got["total"], str(agents))
         check("tokens: no free text of a session", "private" not in json.dumps(got))
+        check("tokens: a build without phases is all unmarked", {k: (v["replies"], v["total"]) for k, v in got.get("by_phase", {}).items()}
+              == {"unmarked": (got["replies"], got["total"])}, str(got.get("by_phase")))
         (sub / "agent-4.meta.json").write_text(json.dumps({"agentType": "sk-" + "ant-oat01-" + "x" * 30}))
         check("tokens: a login as the name of an agent is not taken over", "x" * 30 not in json.dumps(tokens.count(Path(tmp))))
         (sub / "agent-4.meta.json").write_text("[]")
         usage = lambda u, mid="c": json.dumps({"type": "assistant", "message": {"id": mid, "usage": u}}) + "\n"  # noqa: E731
         for name, line, fine in (("a message that is text", '{"type": "user", "message": "hi"}\n', True), ("text as a count", usage({"output_tokens": "many"}), False),
                                  ("a negative count", usage({"output_tokens": -5}), False), ("a list as message id", usage({"output_tokens": 1}, [1]), False),
-                                 ("usage without an id", usage({"output_tokens": 1}, None), False)):
+                                 ("usage without an id", usage({"output_tokens": 1}, None), False), ("null as a count", usage({"output_tokens": None}), True),
+                                 *((f"{wrong!r} as a count", usage({"output_tokens": wrong}), False) for wrong in ("", False, [], {}, 0.0))):
             (sub / "agent-1.jsonl").write_text(entry("b1", 2) + line)
             try:
                 how = "passed over" if tokens.count(Path(tmp))["output"] == got["output"] else "another total"
@@ -198,7 +202,45 @@ def token_count():
         check("tokens: a cut transcript is refused by name and line, not counted short", "agent-1.jsonl" in said and "line 2" in said, said)
 
 
-for case in (scans, control, scan_names, live_scans, token_count):
+def token_phases():
+    """The phases come from the descriptions of subagents, in time order."""
+    at = lambda minute: {"timestamp": f"2000-01-01T00:{minute:02}:00.000Z"}  # noqa: E731
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "subagents"  # a folder above the transcripts says nothing about them
+        sub = run / "transcripts/s1/subagents"
+        sub.mkdir(parents=True)
+        (run / "transcripts/s1.jsonl").write_text(entry("m0", 1, **at(1)) + entry("m1", 10, **at(12)) + entry("m2", 100, **at(22)) + entry("m3", 1000))
+        for n, minute, what in ((1, 10, "Phase 1 threat model, private words"), (2, 20, "phase 2.5: design"), (3, 21, "no number"),
+                                (4, 30, "Phase 1 second look"), (5, 5, "Phase 1234")):
+            (sub / f"agent-{n}.jsonl").write_text(entry(f"b{n}", 2, **at(minute)) + entry(f"c{n}", 3, **at(50)))
+            (sub / f"agent-{n}.meta.json").write_text(json.dumps({"agentType": "team:critic", "description": what}))
+        got = tokens.count(run / "transcripts")
+        phases = got.get("by_phase", {})
+        check("tokens: per phase", {k: v["output"] for k, v in phases.items()} == {"unmarked": 1006, "1": 20, "2.5": 110}, str(phases))
+        check("tokens: the phases add up to the total", all(sum(v[k] for v in phases.values()) == got[k] for k in ("total", "output", "replies")), str(phases))
+        check("tokens: no free text in the phases", "private" not in json.dumps(got))
+        older = {k: v for k, v in got.items() if k not in ("by_agent", "by_phase")}
+        block = scoring.token_block({"tokens": older}, run / "transcripts")
+        check("tokens: an older build gets both splits from its transcripts",
+              (block.get("by_agent"), block.get("by_phase")) == (got["by_agent"], phases) and block["total"] == got["total"], str(block))
+        block = scoring.token_block({"tokens": {**older, "total": older["total"] + 1}}, run / "transcripts")
+        check("tokens: no split when the transcripts give another total", "by_phase" not in block and block["total"] == older["total"] + 1, str(block))
+        (sub / "agent-3.meta.json").write_text(json.dumps({"agentType": "main", "description": "no number"}))
+        named = tokens.count(run / "transcripts")["by_phase"]
+        check("tokens: a subagent called main counts for the phase in which it started", named == phases, str(named))
+        kept = {**older, "by_agent": got["by_agent"]}
+        (sub / "agent-3.meta.json").write_text(json.dumps({"agentType": "team:critic", "description": "no number"}))
+        block = scoring.token_block({"tokens": kept}, run / "transcripts")
+        check("tokens: a build with a split by agent gets the one by phase", block.get("by_phase") == phases and block["by_agent"] == got["by_agent"], str(block))
+        (sub / "agent-3.meta.json").unlink()
+        block = scoring.token_block({"tokens": kept}, run / "transcripts")
+        check("tokens: a lost description does not replace the recorded split by agent",
+              block["by_agent"] == got["by_agent"] and "by_phase" not in block, str(block))
+        (sub / "agent-1.jsonl").write_text('{"cut')
+        check("tokens: no split, and no crash, from a cut transcript", "by_phase" not in scoring.token_block({"tokens": older}, run / "transcripts"))
+
+
+for case in (scans, control, scan_names, live_scans, token_count, token_phases):
     case()
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

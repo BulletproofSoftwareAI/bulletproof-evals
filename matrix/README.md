@@ -23,7 +23,9 @@ python -m matrix.run --adapter all --core ../bulletproof-core --out matrix/out
 python -m matrix.run --adapter codex --core ../bulletproof-core --out matrix/out/codex.json
 ```
 
-`--adapter all` runs every manifest in `<core>/manifests/` and writes
+`--adapter all` runs every manifest in `<core>/manifests/` that names its own
+adapter (`cursor.json` names `mcp_proxy`, which nothing here can drive, so it
+has no column and the run says so) and writes
 `<out>/<adapter>.json` for each; with one adapter, `--out` is the file. It
 prints one line per cell, then the per-adapter results table (below).
 `matrix/out/` is gitignored. The core checkout must have `drive.py --redactor`

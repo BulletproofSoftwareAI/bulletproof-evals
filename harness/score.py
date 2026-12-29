@@ -402,7 +402,7 @@ def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) ->
         },
         "timing": {"started_at": build["started_at"], "finished_at": build["finished_at"],
                    "wall_clock_seconds": build["wall_clock_seconds"]},
-        "tokens": scoring.token_block(build),
+        "tokens": scoring.token_block(build, run_dir / "transcripts"),
         "completion": {"completed": completed, "reason": reason},
         "human_interventions": build["interventions"] + json.loads(a.interventions or "[]"),
         "scores": scores,
@@ -459,11 +459,11 @@ def main() -> int:
     a.hidden = a.hidden.resolve()
     sealed_text = verify_seal(a.hidden)
     print(sealed_text)
+    if (run_dir / "record.json").exists():
+        sys.exit(f"{run_dir / 'record.json'} exists already; a record is never overwritten")
     (scans).mkdir(parents=True, exist_ok=True)
     (scans / "verify-seal.txt").write_text(sealed_text + "\n")
     build = (run_dir / "workspace").resolve()
-    if (run_dir / "record.json").exists():
-        sys.exit(f"{run_dir / 'record.json'} exists already; a record is never overwritten")
     ran = hidden_tests(letter, build, scans, a.hidden)["passed"] if letter else True
     meta = run_scanners(letter or "A", build, scans, f"{a.prd}-{a.arm}-run-{a.run}", with_ch=True,
                         templates=a.templates.resolve(), app_ran=bool(ran))

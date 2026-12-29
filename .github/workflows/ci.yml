@@ -99,6 +99,18 @@ jobs:
       - name: Harness, without the cases that need the hidden tests
         if: needs.changes.outputs.code != 'false'
         run: python3 tests/test-harness.py --without-hidden-tests
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: needs.changes.outputs.code != 'false'
+        with:
+          repository: BulletproofSoftwareAI/bulletproof-core
+          ref: 5816e8c97133887b28565311d9c8c700cbf50f86 # v0.1.0
+          path: .core
+          persist-credentials: false
+      - name: Conformance matrix, against bulletproof-core 0.1.0
+        if: needs.changes.outputs.code != 'false'
+        env:
+          BULLETPROOF_CORE_PATH: ${{ github.workspace }}/.core
+        run: python3 -m unittest discover -s matrix/tests -t .
 
   secrets-scan:
     name: Secrets scan (gitleaks)

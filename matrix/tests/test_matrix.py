@@ -1047,8 +1047,8 @@ class CommandLine(unittest.TestCase):
             cwd=REPO_ROOT, capture_output=True, text=True, timeout=600,
         )
         registered = run.core().registered_policies()
-        manifests = sorted(n[:-5] for n in os.listdir(os.path.join(CORE_PATH, "manifests"))
-                           if n.endswith(".json"))
+        manifests = ["claude_code", "codex", "langgraph", "openai_agents"]
+        self.assertIn("cursor has no column", proc.stderr)
         self.assertEqual(sorted(os.listdir(out_dir)), [m + ".json" for m in manifests])
         for adapter in manifests:
             with open(os.path.join(out_dir, adapter + ".json"), encoding="utf-8") as f:

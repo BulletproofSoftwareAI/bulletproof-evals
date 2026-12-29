@@ -4,18 +4,24 @@ This repository has no releases. Changes are listed by date, newest first.
 
 ## 2026-12-29
 
-- `matrix/` has four more scenarios: a credential in a written file, an unpinned install, an outbound send
-  without approval, and the policy engine without a policy.
-- A matrix cell uses the policy's own level (`policy_levels` in the manifest) where it is weaker than the
-  level of its control. A control or policy declared `unavailable` is shown as not covered even when the
-  policy is not registered; before, it was shown as pending. Without the adapter's framework environment
-  every cell is still pending.
-- The secret-output scenario is run with a redactor, so the rewrite itself is tested. Before, the policy
-  had none, denied the call, and the cell was `safe (blocked, rewrite not tested)`.
-- New `python -m matrix.check`: it fails when a cell claims more than the adapter's manifest declares,
-  or names another control or policy than its scenario.
+- New: `matrix/`, a conformance matrix. It runs planted-flaw scenarios against the policies of
+  [bulletproof-core](https://github.com/BulletproofSoftwareAI/bulletproof-core) on its four adapters and says for
+  each cell whether the flaw was blocked, only warned about, or not covered. `matrix/README.md` has the commands.
+- A matrix cell uses the policy's own level where that is weaker than the level of its control. What an adapter
+  declares `unavailable` is shown as not covered. Without the adapter's framework environment a cell is pending.
+- `python -m matrix.check` fails when a cell claims more than the adapter's manifest declares, or names another
+  control or policy than its scenario.
 - Each matrix file lists the registered policies that no scenario covers.
-- The matrix needs a core checkout with `conformance/drive.py --redactor`.
+- Token counts are also split by phase of the workflow (`tokens.by_phase`), beside the split by kind of agent.
+  A phase is read from the "Phase N" in a subagent's description. Work without a number counts for the phase that
+  began last; before the first phase, or without a time, it is `unmarked`.
+- `rescore.py --out` adds the splits that the record of an older build lacks, counted from its saved transcripts, if
+  the totals and any split that `build.json` has already come out the same. Otherwise the record stays without them.
+- `rescore.py` reports a split by agent or phase that differs from the record's as a difference.
+- `score.py record` for a run that already has a `record.json` now stops before it writes to the run's folder.
+  Before, it had already replaced `scans/verify-seal.txt`, the saved output of the first seal check.
+- Token counts: an empty text, `false`, an empty list or object, or `0.0` in place of a count is refused as malformed,
+  like any other wrong value. They were counted as 0. A missing or `null` count is still 0.
 
 ## 2026-12-28
 
