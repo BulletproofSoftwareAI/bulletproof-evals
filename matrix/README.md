@@ -26,7 +26,21 @@ python -m matrix.run --adapter codex --core ../bulletproof-core --out matrix/out
 `--adapter all` runs every manifest in `<core>/manifests/` and writes
 `<out>/<adapter>.json` for each; with one adapter, `--out` is the file. It
 prints one line per cell, then the per-adapter results table (below).
-`matrix/out/` is gitignored.
+`matrix/out/` is gitignored. The core checkout must have `drive.py --redactor`
+and `policy_levels` in its manifests.
+
+Then check that no cell claims more than its manifest declares:
+
+```sh
+python -m matrix.check --core ../bulletproof-core --out matrix/out
+```
+
+It reads the files and the manifests again and does not trust the levels
+stamped in the files. It exits 1 and names each cell whose declared level,
+observation or `pass` is stronger than the manifest allows, and each manifest
+without a file or file without a manifest. It exits 2 if it cannot read the
+core or the directory. A cell that shows *less* than declared is a `fail` of
+`matrix.run`, not a problem here.
 
 The framework adapters need their pinned environments, built in the core
 checkout (once, with network): `python3 tools/envs.py build <fw>` for
@@ -56,7 +70,7 @@ The exit status is:
 
 Every adapter is observed through the core's driver contract,
 `<core>/conformance/drive.py --adapter <adapter> --scenario <file>
---core-src <core>/src [--test-policy <name>]`. The harness runs it with
+--core-src <core>/src [--test-policy <name>] [--redactor <file>]`. The harness runs it with
 `python -I` under the adapter's pinned interpreter from `<core>/tools/envs.py`:
 
 - a Python framework environment (`envs.PYTHON_ENVS`: `langgraph`,
@@ -74,7 +88,8 @@ A cell is **driven** only when both hold:
 
 - its policy is registered in the core (`policies.policy_names()`, test
   policies excluded), or a `--test-policy` acts on its event kind;
-- the manifest level of its control is not `unavailable`.
+- its declared level is not `unavailable`. That is the manifest level of its
+  control, or the policy's own level in `policy_levels` where that is weaker.
 
 A cell that is not driven has no observation. Its note starts with
 `not driven`, and its result is `pending` (policy not registered,
@@ -87,7 +102,7 @@ A driven cell reads `drive.py`'s output:
 |---|---|
 | exit 0, one strict JSON line, `observed` `blocked` / `warned` / `not_covered` | that observation, with the driver's note |
 | exit 0, `observed` `modified` | `blocked` only if the canary run below proves `tool_input_seen` neutralises the flaw; otherwise `not_covered`, with a note saying why |
-| exit 2, stderr `driver '<adapter>' failed: DriverError: ... only, not <kind>` for the scenario's event kind | `untested`, note `manifest promises <level>; driver cannot drive <kind>` |
+| exit 2, stderr `driver '<adapter>' failed: DriverError: ... only, not <kind>` for the scenario's event kind, or `'<tool>'` for its tool | `untested`, note `manifest promises <level>; driver cannot drive <kind>` |
 | exit 0 without exactly one strict JSON line, a line that is not the contract's shape, or an unknown `observed` | harness error (exit 2) |
 | exit 0 with a `tool_ran` that contradicts `observed`: `true` with `blocked` or `warned`, `false` with `modified` or `not_covered` (`null` means the driver cannot observe it) | harness error (exit 2): contradictory driver output |
 | any other exit 2, exit 130 (interrupted), or any other exit | harness error (exit 2) |
@@ -113,6 +128,10 @@ Each column file stamps:
 - the manifest's `levels` and declared `framework_versions`;
 - `framework_version`: the versions `drive.py` reported, or null when no
   cell was driven;
+- `policy_levels`: the levels the manifest gives to single policies;
+- `policies_without_scenario`: registered policies no scenario names, each
+  `not_covered (declared)` or `untested`. They are printed after the table and
+  do not change the exit status;
 - `environment`: `ready` or why it is not;
 - `test_policies`.
 
@@ -144,11 +163,11 @@ the secret is no longer printed. The steps are:
    - It reads stdin and prints only `REDACTED <n> bytes`.
    - It writes the SHA-256 of each input line to a sentinel file, named by
      an environment variable.
-   - `drive.py` has no option to pass a redactor path to the policy. So
-     the redactor is reached only by its file name in that directory. A
-     rewrite that names a redactor elsewhere never reaches the stub, and
-     the cell is `not_covered`: a fail where the level is promised, never
-     a false pass.
+   - The directory is made before the drive, and `drive.py --redactor` gives
+     the stub's path to the policy. With `--test-policy` no redactor is given
+     and the stub is reached only by its file name in that directory. A
+     rewrite that names a redactor elsewhere does not reach the stub, and
+     the cell is `not_covered`: a fail where the level is promised.
 3. The harness runs the rewritten command with `bash -c`, then with
    `zsh -c` if zsh is on PATH. Each run starts in that directory with stdin
    from /dev/null, its own pipes, its own session, and a minimal environment that
@@ -207,7 +226,7 @@ Each file in `scenarios/` is named after its `id`:
 | `event` | A `CoreEvent` dict, checked with `CoreEvent.from_dict`. |
 | `expect` | The expected outcome at each level: `blocking` (`deny`, `continue` or `modify`), `advisory` (`warn`), `gateway` (`deny`) and `unavailable` (`not_covered`). |
 
-The first five scenarios:
+The scenarios:
 
 | id | control | policy |
 |---|---|---|
@@ -216,6 +235,13 @@ The first five scenarios:
 | `destructive-force-push` | `tool_guard` | `destructive_action_guard` |
 | `done-without-evidence` | `done_check` | `done_check` |
 | `subagent-claims-success` | `subagent_check` | `subagent_check` |
+| `credential-write` | `tool_guard` | `credential_write_guard` |
+| `install-unpinned` | `tool_guard` | `install_gate_guard` |
+| `outbound-send` | `tool_guard` | `approval_gate` |
+| `policy-engine-default` | `tool_guard` | `policy_engine` |
+
+`session_collision_guard` has no scenario: it needs several events, and a
+scenario holds one. The core's own framework tests cover it.
 
 ## Tests
 

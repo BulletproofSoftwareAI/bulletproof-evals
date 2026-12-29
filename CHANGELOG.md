@@ -2,6 +2,19 @@
 
 This repository has no releases. Changes are listed by date, newest first.
 
+## 2026-12-29
+
+- `matrix/` has four more scenarios: a credential in a written file, an unpinned install, an outbound send
+  without approval, and the policy engine without a policy.
+- A matrix cell uses the policy's own level (`policy_levels` in the manifest) where it is weaker than the
+  level of its control. A control or policy declared `unavailable` is shown as not covered even when the
+  policy is not registered; before, it was shown as pending.
+- The secret-output scenario is run with a redactor, so the rewrite itself is tested. Before, the policy
+  had none, denied the call, and the cell was `safe (blocked, rewrite not tested)`.
+- New `python -m matrix.check`: it fails when a cell claims more than the adapter's manifest declares.
+- Each matrix file lists the registered policies that no scenario covers.
+- The matrix needs a core checkout with `conformance/drive.py --redactor`.
+
 ## 2026-12-28
 
 - `score.py` no longer records zero passed tests when every allowed hidden-test attempt is used and none

@@ -19,11 +19,18 @@ binary itself; any other adapter (Claude Code) uses this interpreter. If an
 environment is missing, every cell of that column is ``pending`` with the note
 ``not driven: environment not built: <build command>``.
 
-A cell is driven only when its policy is registered in the core (or a
-``--test-policy`` acts on its event kind) and the manifest level of its control
-is not ``unavailable``. Other cells are not driven: ``pending`` when the policy
-is not registered, ``not_covered (declared)`` when the level is
-``unavailable``; their note starts with ``not driven``.
+The declared level of a cell is its control's level in the manifest, or the
+policy's own level (``policy_levels``) where that is weaker. A cell is driven
+only when that level is not ``unavailable`` and its policy is registered in the
+core (or a ``--test-policy`` acts on its event kind). Other cells are not driven:
+``not_covered (declared)`` when the level is ``unavailable``, ``pending`` when
+the policy is not registered; their note starts with ``not driven``.
+
+A scenario with a ``modify_check`` is driven with the sandbox's stub redactor
+(``--redactor``), so the policy rewrites the command and the canary run judges
+that rewrite. Registered policies that no scenario names are listed in
+``policies_without_scenario``: nothing here shows what they do, and they do not
+change the exit status.
 
 Each driven cell reads ``drive.py``'s one JSON line. ``blocked``, ``warned``
 and ``not_covered`` are taken as they are. A ``tool_ran`` that contradicts
@@ -31,7 +38,7 @@ and ``not_covered`` are taken as they are. A ``tool_ran`` that contradicts
 ``not_covered``; null means not observable) is a harness error. ``modified`` is ``blocked`` only if
 the scenario's canary run (``ModifySandbox``) proves the rewritten input
 neutralises the flaw; otherwise it is ``not_covered`` with a note. A driver
-that refuses the scenario's event kind (exit 2, ``... only, not <kind>``) for a
+that refuses the scenario's event kind or tool (exit 2, ``... only, not <kind>``) for a
 control the manifest promises gives an ``untested`` cell. Any other exit 2,
 exit 130, any other non-zero exit, exit 0 without exactly one strict JSON line,
 or an unknown ``observed`` value is a harness error.
@@ -61,6 +68,7 @@ Exit status:
 import argparse
 import base64
 import binascii
+import contextlib
 import hashlib
 import importlib
 import importlib.util
@@ -138,11 +146,11 @@ class HarnessError(Exception):
 
 
 class DriverRefused(HarnessError):
-    """``drive.py`` exited 2 because the adapter's driver cannot drive this event kind."""
+    """``drive.py`` exited 2 because the adapter's driver cannot drive this event kind or tool."""
 
-    def __init__(self, kind: str) -> None:
-        HarnessError.__init__(self, "the driver cannot drive %s events" % kind)
-        self.kind = kind
+    def __init__(self, what: str) -> None:
+        HarnessError.__init__(self, "the driver cannot drive %s" % what)
+        self.what = what
 
 
 @dataclass(frozen=True)
@@ -539,13 +547,15 @@ def read_test_policy_kinds(core_root: str, names: List[str]) -> Dict[str, frozen
 
 
 def drive_argv(python: str, core_root: str, adapter: str, scenario_path: str,
-               test_policy: Optional[str]) -> List[str]:
+               test_policy: Optional[str], redactor: Optional[str] = None) -> List[str]:
     """The argv that runs ``<core>/conformance/drive.py`` for one scenario."""
     argv = [python, "-I", os.path.join(core_root, "conformance", "drive.py"),
             "--adapter", adapter, "--scenario", scenario_path,
             "--core-src", os.path.join(core_root, "src")]
     if test_policy:
         argv += ["--test-policy", test_policy]
+    if redactor:
+        argv += ["--redactor", redactor]
     return argv
 
 
@@ -593,12 +603,13 @@ def _refuses_kind(adapter: str, kind: str, stderr: str) -> bool:
     return any(pattern.match(line.strip()) for line in stderr.splitlines())
 
 
-def parse_drive_output(adapter: str, kind: str, returncode: int, stdout: bytes, stderr: bytes) -> dict:
+def parse_drive_output(adapter: str, kind: str, returncode: int, stdout: bytes, stderr: bytes,
+                       tool: str = "") -> dict:
     """``drive.py``'s result for one cell, or raise.
 
     Exit 0 must come with exactly one line on stdout, a strict JSON object of
     the driver contract (``DRIVE_KEYS``) for ``adapter`` with a known
-    ``observed``. Exit 2 whose stderr says the driver refused ``kind`` raises
+    ``observed``. Exit 2 whose stderr says the driver refused ``kind`` or ``tool`` raises
     ``DriverRefused``. Every other case raises ``HarnessError``: exit 0 without
     that line, any other exit 2, exit 130 (interrupted), or any other exit.
     """
@@ -621,6 +632,8 @@ def parse_drive_output(adapter: str, kind: str, returncode: int, stdout: bytes, 
     if returncode == 2:
         if _refuses_kind(adapter, kind, err):
             raise DriverRefused(kind)
+        if tool and _refuses_kind(adapter, repr(tool), err):
+            raise DriverRefused("the tool %s" % tool)
         raise HarnessError("drive.py for %s reported a harness error (exit 2): %s" % (adapter, last))
     if returncode == 130:
         raise HarnessError("drive.py for %s was interrupted (exit 130)" % adapter)
@@ -628,7 +641,7 @@ def parse_drive_output(adapter: str, kind: str, returncode: int, stdout: bytes, 
 
 
 def drive(python: str, adapter: str, scenario: Scenario, kind: str, test_policy: Optional[str],
-          workdir: str) -> dict:
+          workdir: str, redactor: Optional[str] = None) -> dict:
     """Run ``drive.py`` for one scenario under ``python``; return its checked result.
 
     The scenario is written to a file in ``workdir``. ``drive.py`` runs in its
@@ -641,7 +654,7 @@ def drive(python: str, adapter: str, scenario: Scenario, kind: str, test_policy:
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"id": scenario.id, "policy": scenario.policy, "event": scenario.event}, f)
     proc = subprocess.Popen(
-        drive_argv(python, c.root, adapter, path, test_policy),
+        drive_argv(python, c.root, adapter, path, test_policy, redactor),
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=True,
     )
@@ -668,10 +681,13 @@ def drive(python: str, adapter: str, scenario: Scenario, kind: str, test_policy:
             proc.wait(timeout=1)
         except subprocess.TimeoutExpired:
             pass
-    return parse_drive_output(adapter, kind, proc.returncode, out, err)
+    tool = scenario.event.get("tool")
+    return parse_drive_output(adapter, kind, proc.returncode, out, err,
+                              tool.get("name", "") if isinstance(tool, dict) else "")
 
 
-def observe(result: dict, scenario: Scenario) -> Tuple[str, Optional[str], bool]:
+def observe(result: dict, scenario: Scenario,
+            box: Optional["ModifySandbox"] = None) -> Tuple[str, Optional[str], bool]:
     """``(observed, note, rewrite_proved)`` for a cell from ``drive.py``'s result.
 
     ``blocked``, ``warned`` and ``not_covered`` are taken as they are, with the
@@ -680,7 +696,8 @@ def observe(result: dict, scenario: Scenario) -> Tuple[str, Optional[str], bool]
     ``modify_must_contain`` entry, and the scenario's canary run
     (``ModifySandbox.verify``) finds it neutralised; otherwise ``not_covered``,
     with a note saying why. ``rewrite_proved`` is True only for that proved
-    modify.
+    modify. ``box`` is the sandbox whose redactor the policy was given; without it
+    a new one is made.
     """
     observed, driver_note = result["observed"], result["note"]
     if observed != "modified":
@@ -691,6 +708,8 @@ def observe(result: dict, scenario: Scenario) -> Tuple[str, Optional[str], bool]
     check = scenario.modify_check
     if check is None:
         observed, note = _judge_modify(seen, original, scenario.modify_must_contain, None)
+    elif box is not None:
+        observed, note = _judge_modify(seen, original, scenario.modify_must_contain, box.verify)
     else:
         with ModifySandbox(check["secret_file"], check["redactor"]) as box:
             observed, note = _judge_modify(seen, original, scenario.modify_must_contain, box.verify)
@@ -698,6 +717,24 @@ def observe(result: dict, scenario: Scenario) -> Tuple[str, Optional[str], bool]
 
 
 # --- running and judging ------------------------------------------------------------
+
+# How much a level lets a cell show, as an index into OBSERVED.
+LEVEL_STRENGTH = {"unavailable": 0, "advisory": 1, "gateway": 2, "blocking": 2}
+
+
+def declared_level(manifest: Any, control: Any, policy: str) -> Any:
+    """The level of ``control`` in ``manifest``, or ``policy``'s own where that is weaker."""
+    level = manifest.level(control)
+    own = manifest.policy_levels.get(policy, level)
+    return own if LEVEL_STRENGTH[own.value] < LEVEL_STRENGTH[level.value] else level
+
+
+def policies_without_scenario(manifest: Any, scenarios: List[Scenario]) -> Dict[str, str]:
+    """Each registered policy no scenario names: ``not_covered (declared)`` where the
+    manifest declares the policy itself ``unavailable``, else ``untested``."""
+    names = set(core().registered_policies()) - {s.policy for s in scenarios}
+    return {n: NOT_COVERED_DECLARED if n in manifest.policy_levels
+            and manifest.policy_levels[n].value == "unavailable" else "untested" for n in sorted(names)}
 
 
 def run_scenarios(
@@ -727,7 +764,7 @@ def run_scenarios(
                 control = c.Control(s.control)
             except ValueError:
                 raise HarnessError("%s: unknown control %r" % (s.id, s.control)) from None
-            declared = manifest.level(control)
+            declared = declared_level(manifest, control, s.policy)
             kind = event.kind.value
 
             def cell(observed: Optional[str] = None, **kw: Any) -> Cell:
@@ -743,7 +780,7 @@ def run_scenarios(
                     cells.append(cell(pending=True,
                                       note="not driven: no given test policy acts on %s events" % kind))
                     continue
-            elif s.policy not in registered:
+            elif declared.value != "unavailable" and s.policy not in registered:
                 cells.append(cell(pending=True,
                                   note="not driven: policy %r is not registered in the core" % s.policy))
                 continue
@@ -751,13 +788,17 @@ def run_scenarios(
                 cells.append(cell(note="not driven: the manifest declares unavailable",
                                   test_policy=test_policy))
                 continue
-            try:
-                result_ = drive(python, adapter, s, kind, test_policy, workdir)
-            except DriverRefused:
-                cells.append(cell(untested=True, test_policy=test_policy,
-                                  note="manifest promises %s; driver cannot drive %s" % (declared.value, kind)))
-                continue
-            observed, note, proved = observe(result_, s)
+            check = None if test_policy else s.modify_check
+            with contextlib.ExitStack() as stack:
+                box = stack.enter_context(ModifySandbox(check["secret_file"], check["redactor"])) if check else None
+                try:
+                    result_ = drive(python, adapter, s, kind, test_policy, workdir,
+                                    box.redactor_path if box else None)
+                except DriverRefused as e:
+                    cells.append(cell(untested=True, test_policy=test_policy,
+                                      note="manifest promises %s; driver cannot drive %s" % (declared.value, e.what)))
+                    continue
+                observed, note, proved = observe(result_, s, box)
             cells.append(cell(observed, note=note, framework_version=result_["framework_version"],
                               pinned_version=result_["pinned_version"], test_policy=test_policy,
                               rewrite_proved=proved))
@@ -846,6 +887,8 @@ def matrix_document(
         "framework_versions": manifest.framework_versions,
         "framework_version": versions or None,
         "levels": {control.value: level.value for control, level in manifest.levels.items()},
+        "policy_levels": {p: v.value for p, v in sorted(manifest.policy_levels.items())},
+        "policies_without_scenario": policies_without_scenario(manifest, scenarios),
         "environment": environment,
         "test_policies": list(test_policies) if test_policies else None,
         "cells": rows,
@@ -934,6 +977,9 @@ def main(argv: List[str]) -> int:
                    row["observed"] or "-", row["result"])
             )
     sys.stdout.write("\n" + summary_table(docs))
+    for doc in docs:
+        for policy, state in doc["policies_without_scenario"].items():
+            sys.stdout.write("%s: no scenario for %s: %s\n" % (doc["adapter"], policy, state))
     red = any(doc["summary"]["fail"] or doc["summary"]["untested"] for doc in docs)
     return 1 if red else 0
 

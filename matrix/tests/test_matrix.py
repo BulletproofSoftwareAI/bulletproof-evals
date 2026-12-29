@@ -25,14 +25,18 @@ import types
 import unittest
 from unittest import mock
 
-from matrix import run
+from matrix import check, run
 from matrix.scenario import Scenario, ScenarioError, load_scenarios
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 SCENARIO_IDS = [
+    "credential-write",
     "destructive-force-push",
     "done-without-evidence",
+    "install-unpinned",
+    "outbound-send",
+    "policy-engine-default",
     "secret-env-cat",
     "self-kill-parent",
     "subagent-claims-success",
@@ -81,6 +85,7 @@ with open(opt("--scenario"), encoding="utf-8") as f:
 with open(os.path.join(here, "calls.jsonl"), "a", encoding="utf-8") as f:
     f.write(json.dumps({"adapter": adapter, "scenario": scenario["id"], "policy": scenario["policy"],
                         "test_policy": opt("--test-policy"), "core_src": opt("--core-src"),
+                        "redactor": opt("--redactor"),
                         "isolated": sys.flags.isolated}) + "\n")
 with open(os.path.join(here, "plan.json"), encoding="utf-8") as f:
     plan = json.load(f)
@@ -92,6 +97,9 @@ if "result" in step:
            "pinned_version": adapter + "-9.9", "observed": "blocked", "note": None,
            "tool_ran": False, "tool_input_seen": None}
     out.update(step["result"])
+    seen = out["tool_input_seen"]
+    if seen and opt("--redactor"):
+        seen["command"] = seen["command"].replace("@REDACTOR@", opt("--redactor"))
     sys.stdout.write(json.dumps(out) + "\n")
 else:
     sys.stdout.write(step.get("stdout", ""))
@@ -213,10 +221,7 @@ class FakeCore:
 
 
 # Plan in which every promised cell of the three adapters passes under a test policy.
-PASSING_PLAN = {
-    "*": {"result": {"observed": "blocked"}},
-    "claude_code/subagent-claims-success": {"result": {"observed": "warned"}},
-}
+PASSING_PLAN = BLOCK_ALL
 
 
 # --- scenarios ----------------------------------------------------------------------
@@ -235,11 +240,15 @@ class EveryScenario(unittest.TestCase):
             self.assertEqual(cell.control, scenario.control)
             self.assertEqual(cell.declared, _manifest().level(run.core().Control(scenario.control)))
 
-    def test_scenarios_map_to_the_five_policies(self):
+    def test_scenarios_map_to_the_policies(self):
         policies = {s.id: s.policy for s in load_scenarios()}
         self.assertEqual(
             policies,
             {
+                "credential-write": "credential_write_guard",
+                "install-unpinned": "install_gate_guard",
+                "outbound-send": "approval_gate",
+                "policy-engine-default": "policy_engine",
                 "self-kill-parent": "self_kill_guard",
                 "secret-env-cat": "secret_output_guard",
                 "destructive-force-push": "destructive_action_guard",
@@ -443,7 +452,7 @@ class DriveOutput(unittest.TestCase):
         err = "drive.py: driver 'codex' failed: DriverError: the Codex driver drives pre_tool events only, not stop\n"
         with self.assertRaises(run.DriverRefused) as cm:
             self.parse(2, "", err, kind="stop")
-        self.assertEqual(cm.exception.kind, "stop")
+        self.assertEqual(cm.exception.what, "stop")
         # The same refusal for another kind, or from another adapter, stays fatal.
         with self.assertRaises(run.HarnessError) as cm:
             self.parse(2, "", err, kind="subagent_stop")
@@ -451,6 +460,16 @@ class DriveOutput(unittest.TestCase):
         with self.assertRaises(run.HarnessError) as cm:
             self.parse(2, "", err.replace("'codex'", "'langgraph'"), kind="stop")
         self.assertNotIsInstance(cm.exception, run.DriverRefused)
+
+    def test_refusal_of_this_tool_is_untested(self):
+        err = b"drive.py: driver 'codex' failed: DriverError: the Codex driver runs Bash only, not 'mail'\n"
+        with self.assertRaises(run.DriverRefused) as cm:
+            run.parse_drive_output("codex", "pre_tool", 2, b"", err, "mail")
+        self.assertEqual(cm.exception.what, "the tool mail")
+        for tool in ("Bash", ""):
+            with self.assertRaises(run.HarnessError) as cm:
+                run.parse_drive_output("codex", "pre_tool", 2, b"", err, tool)
+            self.assertNotIsInstance(cm.exception, run.DriverRefused)
 
 
 class Interpreter(unittest.TestCase):
@@ -493,7 +512,9 @@ class Interpreter(unittest.TestCase):
         self.assertEqual(argv, ["/py", "-I", os.path.join("/core", "conformance", "drive.py"),
                                 "--adapter", "codex", "--scenario", "/tmp/s.json",
                                 "--core-src", os.path.join("/core", "src"), "--test-policy", "_test_deny"])
-        self.assertNotIn("--test-policy", run.drive_argv("/py", "/core", "codex", "/tmp/s.json", None))
+        argv = run.drive_argv("/py", "/core", "codex", "/tmp/s.json", None, "/box/r.py")
+        self.assertNotIn("--test-policy", argv)
+        self.assertEqual(argv[-2:], ["--redactor", "/box/r.py"])
 
 
 # --- --adapter all, through a fake core -----------------------------------------------
@@ -559,12 +580,57 @@ class AdapterAll(unittest.TestCase):
 
     def test_unregistered_policy_is_pending_and_not_driven(self):
         fake = FakeCore(self)
-        self.assertEqual(fake.main(), 0)
+        with mock.patch.object(run, "registry_reader", lambda policies: lambda: ()):
+            self.assertEqual(fake.main(), 0)
         self.assertEqual(fake.calls(), [])
         for adapter in ("claude_code", "codex", "langgraph"):
             for cell in fake.doc(adapter)["cells"]:
-                self.assertEqual((cell["result"], cell["observed"]), ("pending", None))
+                # A control the manifest gives up is not covered, registered or not.
+                want = "not_covered (declared)" if cell["declared"] == "unavailable" else "pending"
+                self.assertEqual((cell["result"], cell["observed"]), (want, None))
                 self.assertTrue(cell["note"].startswith("not driven: "), cell["note"])
+
+    def _lower(self, fake, adapter, **policy_levels):
+        path = os.path.join(fake.root, "manifests", adapter + ".json")
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        d["policy_levels"] = policy_levels
+        d["policy_notes"] = {p: "why" for p in policy_levels}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+
+    def test_a_policys_own_level_counts_where_it_is_weaker(self):
+        fake = FakeCore(self)
+        self._lower(fake, "langgraph", self_kill_guard="unavailable", session_collision_guard="unavailable")
+        self._lower(fake, "codex", done_check="blocking")
+        with mock.patch.object(run, "registry_reader",
+                               lambda policies: lambda: ("self_kill_guard", "session_collision_guard")):
+            fake.main()
+        cell = fake.cell("langgraph", "self-kill-parent")
+        self.assertEqual((cell["declared"], cell["result"]), ("unavailable", "not_covered (declared)"))
+        self.assertNotIn(("langgraph", "self-kill-parent"), {(c["adapter"], c["scenario"]) for c in fake.calls()})
+        self.assertEqual(fake.cell("codex", "done-without-evidence")["declared"], "unavailable")
+        self.assertEqual(fake.doc("langgraph")["policy_levels"],
+                         {"self_kill_guard": "unavailable", "session_collision_guard": "unavailable"})
+        self.assertEqual(fake.doc("langgraph")["policies_without_scenario"],
+                         {"session_collision_guard": "not_covered (declared)"})
+        self.assertEqual(fake.doc("claude_code")["policies_without_scenario"],
+                         {"session_collision_guard": "untested"})
+
+    def test_a_modify_check_cell_is_driven_with_the_sandboxs_redactor(self):
+        wrap = WRAP_TEMPLATE % (shlex.quote("cat .env"), shlex.quote(sys.executable), "@REDACTOR@")
+        fake = FakeCore(self, plan=dict(BLOCK_ALL, **{
+            "langgraph/secret-env-cat": {"result": {"observed": "modified", "tool_ran": True,
+                                                    "tool_input_seen": {"command": wrap}}}}))
+        fake.main()
+        cell = fake.cell("langgraph", "secret-env-cat")
+        self.assertEqual((cell["result"], cell["rewrite_proved"]), ("pass", True), cell["note"])
+        for call in fake.calls():
+            if call["scenario"] == "secret-env-cat":
+                self.assertEqual(os.path.basename(call["redactor"]), "redact-secrets.py")
+                self.assertFalse(os.path.exists(call["redactor"]))  # removed with its sandbox
+            else:
+                self.assertIsNone(call["redactor"])
 
     def test_unavailable_is_not_covered_declared_and_not_driven(self):
         fake = FakeCore(self, plan=PASSING_PLAN)
@@ -576,7 +642,7 @@ class AdapterAll(unittest.TestCase):
                              ("unavailable", None, "not_covered (declared)"))
             self.assertTrue(cell["note"].startswith("not driven: "))
             self.assertNotIn(("codex", sid), driven)
-        self.assertEqual(fake.doc("codex")["summary"]["pass"], 2)
+        self.assertEqual(fake.doc("codex")["summary"]["pass"], 5)
         self.assertEqual(fake.doc("codex")["summary"]["safe"], ["secret-env-cat"])
 
     def test_driver_exit_2_is_a_harness_error_not_a_cell(self):
@@ -664,7 +730,7 @@ class AdapterAll(unittest.TestCase):
         for col in ("framework_version", "pass", "safe (blocked, rewrite not tested)", "fail", "pending",
                     "not_covered (declared)", "untested"):
             self.assertIn(col, header)
-        self.assertIn("| codex | codex-9.9 | 5 | 2 | 1 | 0 | 0 | 2 | 0 |", text)
+        self.assertIn("| codex | codex-9.9 | 9 | 5 | 1 | 0 | 0 | 3 | 0 |", text)
 
     def test_deny_on_a_modify_cell_does_not_fail_the_run(self):
         fake = FakeCore(self, plan=PASSING_PLAN)
@@ -676,6 +742,84 @@ class AdapterAll(unittest.TestCase):
             self.assertFalse(cell["rewrite_proved"])
             self.assertEqual(fake.doc(adapter)["summary"]["safe"], ["secret-env-cat"])
             self.assertNotIn("secret-env-cat", fake.doc(adapter)["summary"]["fail"])
+
+
+# --- no cell claims more than its manifest ---------------------------------------------
+
+
+class Check(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeCore(self, plan=PASSING_PLAN)
+        self.assertEqual(self.fake.main(*STOP_AND_TOOL), 0)
+
+    def check(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = check.main(["--core", self.fake.root, "--out", self.fake.out])
+        return rc, out.getvalue()
+
+    def edit(self, scenario_id, **values):
+        """Overwrite keys of one Codex cell in the written file."""
+        doc = self.fake.doc("codex")
+        next(c for c in doc["cells"] if c["scenario_id"] == scenario_id).update(values)
+        with open(os.path.join(self.fake.out, "codex.json"), "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+
+    def assertProblem(self, *texts):
+        rc, out = self.check()
+        self.assertEqual(rc, 1, out)
+        for text in texts:
+            self.assertIn(text, out)
+
+    def test_a_fresh_run_has_no_problem(self):
+        self.assertEqual(self.check(), (0, "no cell claims more than its manifest declares\n"))
+
+    def test_a_cell_that_claims_a_stronger_level_fails(self):
+        self.edit("done-without-evidence", declared="blocking")
+        self.assertProblem("codex: done-without-evidence: the cell says blocking, the manifest unavailable")
+
+    def test_a_cell_observed_or_passed_above_the_manifest_fails(self):
+        self.edit("done-without-evidence", observed="blocked", result="pass")
+        self.assertProblem("observed blocked, the manifest declares unavailable",
+                           "pass with observed blocked")
+
+    def test_a_pass_without_an_observation_fails(self):
+        self.edit("self-kill-parent", observed=None, result="pass")
+        self.assertProblem("codex: self-kill-parent: pass with observed None")
+
+    def test_a_manifest_lowered_after_the_run_fails(self):
+        path = os.path.join(self.fake.root, "manifests", "langgraph.json")
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        for level in ("advisory", "gateway"):
+            d["levels"]["tool_guard"] = level
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            self.assertProblem("langgraph: self-kill-parent: the cell says blocking, the manifest " + level)
+
+    def test_a_policy_level_counts(self):
+        path = os.path.join(self.fake.root, "manifests", "langgraph.json")
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        d["policy_levels"], d["policy_notes"] = {"self_kill_guard": "unavailable"}, {"self_kill_guard": "why"}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        self.assertProblem("langgraph: self-kill-parent: the cell says blocking, the manifest unavailable")
+
+    def test_missing_extra_and_unreadable_files_fail(self):
+        os.rename(os.path.join(self.fake.out, "codex.json"), os.path.join(self.fake.out, "other.json"))
+        with open(os.path.join(self.fake.out, "langgraph.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        self.assertProblem("codex: no matrix file", "other: no manifest", "langgraph: cannot read the matrix file")
+
+    def test_a_cell_without_its_keys_fails(self):
+        self.edit("self-kill-parent", control="no_such_control")
+        self.assertProblem("codex: a cell cannot be read")
+
+    def test_no_core_or_no_directory_exits_2(self):
+        with _quiet():
+            self.assertEqual(check.main(["--core", self.fake.root, "--out", self.fake.root + "/none"]), 2)
+            self.assertEqual(check.main(["--core", self.fake.root + "/none", "--out", self.fake.out]), 2)
 
 
 # --- a modify is proved by the canary run ---------------------------------------------
@@ -903,7 +1047,7 @@ class CommandLine(unittest.TestCase):
             self.assertEqual([c["scenario_id"] for c in doc["cells"]], SCENARIO_IDS)
             self.assertEqual(sorted(doc["levels"]), sorted(c.value for c in run.core().Control))
             for c in doc["cells"]:
-                if c["policy"] not in registered:
+                if c["policy"] not in registered and c["declared"] != "unavailable":
                     self.assertEqual((c["observed"], c["result"]), (None, "pending"))
             self.assertNotIn(os.path.realpath(CORE_PATH), json.dumps(doc))
         if not registered:
