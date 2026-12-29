@@ -138,7 +138,7 @@ def zero_score():
         (hidden / "launch.py").write_text(LAUNCH)
         (hidden / "criteria-map.json").write_text(json.dumps({"PRD-A": cmap}))
         (run / "build.json").write_text(json.dumps({
-            "stopped_by_harness": False, "claude_exit_code": 0, "stream_result": {"subtype": "success"}, "started_at": "2000-01-01T00:00:00Z",
+            "image_id": score.load_arm("plain")["image_id"], "stopped_by_harness": False, "claude_exit_code": 0, "stream_result": {"subtype": "success"}, "started_at": "2000-01-01T00:00:00Z",
             "finished_at": "2000-01-01T00:01:00Z", "wall_clock_seconds": 60, "interventions": [], "tokens": None, "problems": []}))
         a = types.SimpleNamespace(prd="prd-a", arm="plain", run=1, claims_done="yes", claims_quote="", interventions="[]", hidden=hidden)
         with replaced((score, "docker", lambda *args, **_k: subprocess.CompletedProcess(args, 0, next(answers) if "/opt/w310/official.py" in args else "ok", "")),
@@ -589,7 +589,7 @@ def moved_build():
 def record():
     """write_record on an invented run: what it says of tries, checksums, the start of the app, and no private text."""
     import types
-    build = {"stopped_by_harness": False, "claude_exit_code": 0, "stream_result": {"subtype": "success"}, "started_at": "2000-01-01T00:00:00Z",
+    build = {"image_id": score.load_arm("plain")["image_id"], "stopped_by_harness": False, "claude_exit_code": 0, "stream_result": {"subtype": "success"}, "started_at": "2000-01-01T00:00:00Z",
              "finished_at": "2000-01-01T00:01:00Z", "wall_clock_seconds": 60, "interventions": [], "tokens": None, "problems": ["no token count"]}
     a = types.SimpleNamespace(prd="fixture-prd", arm="plain", run=1, claims_done="yes", claims_quote="", interventions="[]", hidden=None)
     log = "password=hunter2 " + "sk-" + "ant-oat01-" + "x" * 30

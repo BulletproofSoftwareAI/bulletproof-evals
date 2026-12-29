@@ -368,6 +368,7 @@ def require_arm_image(build: dict, arm: dict) -> None:
 def write_record(a, run_dir: Path, scans: Path, sealed_text: str, meta: dict) -> Path:
     build = runfiles.read_json(run_dir / "build.json")
     arm = load_arm(a.arm)
+    require_arm_image(build, arm)  # again: the arm file may have changed during the hours of scoring
     letter = PRD_LETTER.get(a.prd)
     if letter:
         scores = scoring.all_scores(letter, scans, a.hidden)
