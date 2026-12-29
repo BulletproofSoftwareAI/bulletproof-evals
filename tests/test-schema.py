@@ -34,6 +34,9 @@ def idle(**change):
 
 
 CASES = [
+    ("positive: tokens split by phase",
+     broken(lambda r: r["tokens"].update(by_phase={"1": {"replies": 1, "total": 4}, "unmarked": {"replies": 0, "total": 0}})), True),
+    ("negative: a phase with a count below 0", broken(lambda r: r["tokens"].update(by_phase={"1": {"total": -1}})), False),
     ("positive: fixture record validates", VALID, True),
     ("positive: idle percentages of the scoring",
      broken(lambda r: r["environment"].update(scoring_idle_percent=idle())), True),

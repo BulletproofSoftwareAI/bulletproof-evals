@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from runfiles import SEVERITIES, BadRun, json_lines, read_json, read_scan
-from tokens import FIELDS
+from tokens import FIELDS, count
 
 
 # ---------------------------------------------------------------- hidden tests
@@ -256,12 +256,20 @@ def beside_score(scans: Path) -> dict | None:
     return {"passed": outcomes.count("pass"), "total": len(outcomes) if ended else None}
 
 
-def token_block(build: dict) -> dict:
-    """The record's token counts from build.json, or nulls with the reason."""
+def token_block(build: dict, transcripts: Path | None = None) -> dict:
+    """The record's token counts from build.json, or nulls with the reason. A build.json of an older version has no
+    split by agent and phase: it is then counted from the saved transcripts, and taken only if the totals are the same."""
     toks, fields = build.get("tokens"), [*FIELDS, "total"]
+    if toks and not {"by_agent", "by_phase"} <= set(toks) and transcripts and transcripts.is_dir():
+        try:
+            again = count(transcripts)
+        except BadRun:
+            again = {}
+        if all(again.get(k) == toks.get(k) for k in (*fields, "replies")):
+            toks = {**toks, "by_agent": again["by_agent"], "by_phase": again["by_phase"]}
     if not toks:
         return {**dict.fromkeys(fields), "source": "; ".join(build.get("problems") or ["no token count was saved"])}
-    return {**{k: toks[k] for k in fields}, **{k: toks[k] for k in ("by_agent",) if k in toks},
+    return {**{k: toks[k] for k in fields}, **{k: toks[k] for k in ("by_agent", "by_phase") if k in toks},
             "source": f"harness/tokens.py over every session transcript (main + {toks['subagent_files']} subagent files), "
                       f"{toks['replies']} replies deduplicated by message id"}
 

@@ -2,6 +2,13 @@
 
 This repository has no releases. Changes are listed by date, newest first.
 
+## 2026-12-29
+
+- Token counts are also split by phase of the workflow (`tokens.by_phase`), beside the split by kind of agent.
+  A phase is read from the "Phase N" in a subagent's description; work without one is `unmarked`.
+- `rescore.py --out` gives the record of an older build both splits, counted from its saved transcripts, if the
+  totals are the same as in `build.json`.
+
 ## 2026-12-28
 
 - `score.py` no longer records zero passed tests when every allowed hidden-test attempt is used and none
