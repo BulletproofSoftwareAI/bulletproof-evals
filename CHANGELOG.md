@@ -7,6 +7,8 @@ This repository has no releases. Changes are listed by date, newest first.
 - The Conductor arm now pins conductor-kernel 0.7.1 and conductor-dev 1.13.0 for its second series, runs 3 and 4 per PRD.
   `docs/PLAN.md` has the rules, written before the first of these runs. An arm file can name extra start options
   (`claude_args`); the Conductor arm uses `--autocompact 150k`, as its own documentation says.
+- In that second series a Conductor run may start up to and including 75% of the weekly allowance, not 60%.
+  `docs/PLAN.md` says so, written before the first of these runs.
 - New: `matrix/`, a conformance matrix. It runs planted-flaw scenarios against the policies of
   [bulletproof-core](https://github.com/BulletproofSoftwareAI/bulletproof-core) on its four adapters and says for
   each cell whether the flaw was blocked, only warned about, or not covered. `matrix/README.md` has the commands.

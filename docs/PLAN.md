@@ -451,6 +451,9 @@ its own task, not part of this plan.
   2026-12-29. So PRD A and PRD C have no before-and-after comparison of Conductor.
 - **Known limit.** The plain runs were made earlier, so a change in the model service since then would show as
   a difference between the arms. The report gives the date of each run.
+- **Usage meter.** In this series a Conductor run may start up to and including 75% of the weekly allowance,
+  not 60%. The owner decided this on 2026-12-29, before any run of the series started. At 80% or above, still
+  nothing starts. The other meter rules, and the rule for void runs, are unchanged.
 - **No selection.** Every run that starts is reported, including one that fails, stops or scores lower.
 
 ## Open decisions
