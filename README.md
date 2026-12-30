@@ -12,7 +12,8 @@ Claude Code, scored only by checks Conductor does not control.
 
 - Hidden acceptance tests, written by a sceptic and **sealed before any
   run**: their sha256 manifest is committed first, and every scoring pass
-  verifies it.
+  verifies it. The current seal is of 2026-12-22; the two builds made before
+  it are void.
 - A Code Hardener scan of the source, used as an external tool.
 - A ZAP and Nuclei pass on the running app.
 - Requirement coverage against the acceptance criteria. No LLM judge.

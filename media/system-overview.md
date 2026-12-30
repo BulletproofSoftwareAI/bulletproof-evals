@@ -25,7 +25,7 @@ They were written new for this benchmark and are in `prds/`.
 
 ## How a build is scored
 
-- **Hidden tests** against the acceptance criteria. They were written by a sceptic and are kept outside the repository. Their SHA-256 values are public. Every scoring checks them first and stops if a file differs.
+- **Hidden tests** against the acceptance criteria. They were written by a sceptic and are kept outside the repository. Their SHA-256 values are public. The current seal is of 2026-12-22, after two builds that are now void. Every scoring checks them first and stops if a file differs.
 - **Code Hardener** scans the source code.
 - **ZAP and Nuclei** test the running app. Their numbers count only with a saved proof that the app could be reached during the scan.
 - **Effort:** time, tokens, whether the run completed, and every human intervention.
@@ -34,7 +34,7 @@ No AI model decides a score. The saved output of a run can be scored again and c
 
 ## What makes it fair
 
-Model, effort, prompt, computer resources, network and time limit are the same for both ways. The rules for each series are written in `docs/PLAN.md` before its first run. The report lists every valid run, also failed ones and those that Conductor loses.
+Model, effort, computer resources, network and time limit are the same for both ways. Both get the same requirements document, but each has its own start command: plain Claude Code is told to build the PRD, Conductor is started with `/conductor-dev:conduct`. The rules are public in `docs/PLAN.md`. Some were added or changed after builds had been made; the plan says when. The report lists every valid run, also failed ones and those that Conductor loses.
 
 ## The matrix
 
