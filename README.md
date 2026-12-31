@@ -6,12 +6,14 @@ Claude Code, scored only by checks Conductor does not control.
 ![bulletproof-evals — overview](docs/media/infographic.png)
 
 > 📺 **Media:** a generated slide deck, explainer video, and briefing document live in
-> [`media/`](media/). They were made on 2026-12-17, before the hidden tests were sealed,
-> and still say "unsealed": the [Status](#status) section below is current.
+> [`media/`](media/). The picture above, the deck and the briefing show the state of 2026-12-29.
+> The video was made on 2026-12-17, before the hidden tests were sealed, and still says
+> "unsealed": the [Status](#status) section below is current.
 
 - Hidden acceptance tests, written by a sceptic and **sealed before any
   run**: their sha256 manifest is committed first, and every scoring pass
-  verifies it.
+  verifies it. The current seal is of 2026-12-22; the two builds made before
+  it are void.
 - A Code Hardener scan of the source, used as an external tool.
 - A ZAP and Nuclei pass on the running app.
 - Requirement coverage against the acceptance criteria. No LLM judge.

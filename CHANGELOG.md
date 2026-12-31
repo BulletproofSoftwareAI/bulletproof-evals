@@ -2,6 +2,11 @@
 
 This repository has no releases. Changes are listed by date, newest first.
 
+## 2026-12-30
+
+- New overview picture, briefing and slide deck. They show the state of 2026-12-29: hidden tests sealed, runs made, no
+  results published. The video is still the one of 2026-12-17.
+
 ## 2026-12-29
 
 - The Conductor arm now pins conductor-kernel 0.7.1 and conductor-dev 1.13.0 for its second series, runs 3 and 4 per PRD.
