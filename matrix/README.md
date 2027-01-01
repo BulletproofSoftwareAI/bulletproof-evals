@@ -252,6 +252,8 @@ The scenarios:
 
 `session_collision_guard` has no scenario: it needs several events, and a
 scenario holds one. The core's own framework tests cover it.
+`team_approval_gate` has none either: only its refusal without a sign-in works
+without a team server.
 
 ## Tests
 
@@ -263,4 +265,4 @@ The tests need only the standard library, on Python 3.9 or later. No
 framework needs to be installed: the tests that drive adapters build a fake
 core whose `src` is the real one and whose `drive.py`, `envs.py` and
 `test_policies.py` are scripted. If `BULLETPROOF_CORE_PATH` isn't set, they
-are skipped with a message that says so.
+are skipped with a message that says so; where `CI` is set, the run fails instead.

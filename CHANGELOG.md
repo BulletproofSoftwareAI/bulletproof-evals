@@ -2,6 +2,11 @@
 
 This repository has no releases. Changes are listed by date, newest first.
 
+## 2027-01-01
+
+- The matrix tests fail where `CI` is set and no bulletproof-core checkout is given. Before, they were skipped there too.
+- `matrix/README.md` says that `team_approval_gate` has no scenario.
+
 ## 2026-12-30
 
 - New overview picture, briefing and slide deck. They show the state of 2026-12-29: hidden tests sealed, runs made, no

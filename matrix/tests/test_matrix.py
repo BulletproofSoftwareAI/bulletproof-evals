@@ -1,9 +1,10 @@
 """Tests for the planted-flaw conformance matrix.
 
 They need a bulletproof-core checkout. Point ``BULLETPROOF_CORE_PATH`` at it;
-without it every test here is skipped. No framework needs to be installed:
-the tests that drive adapters use a fake core whose ``src`` is the real one
-and whose ``conformance/drive.py`` and ``tools/envs.py`` are scripted fakes.
+without it every test here is skipped, or the run fails where ``CI`` is set.
+No framework needs to be installed: the tests that drive adapters use a fake
+core whose ``src`` is the real one and whose ``conformance/drive.py`` and
+``tools/envs.py`` are scripted fakes.
 
 Run from the repository root::
 
@@ -47,6 +48,8 @@ CORE_PATH = os.environ.get("BULLETPROOF_CORE_PATH", "")
 
 def setUpModule():
     if not CORE_PATH:
+        if os.environ.get("CI"):
+            raise RuntimeError("BULLETPROOF_CORE_PATH is not set: in CI the matrix tests must run, not skip")
         raise unittest.SkipTest(
             "BULLETPROOF_CORE_PATH is not set: point it at a bulletproof-core checkout "
             "to run the matrix tests"
@@ -1047,6 +1050,17 @@ class Sandbox(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
+    def test_without_a_core_the_tests_skip_but_fail_in_ci(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("BULLETPROOF_CORE_PATH", "CI")}
+        for ci, fails, said in (({}, False, "skipped=1"), ({"CI": "true"}, True, "must run, not skip")):
+            with self.subTest(ci=ci):
+                proc = subprocess.run(
+                    [sys.executable, "-m", "unittest", "matrix.tests.test_matrix"],
+                    cwd=REPO_ROOT, env=dict(env, **ci), capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(proc.returncode != 0, fails, proc.stderr)  # 1 or 5, by Python version
+                self.assertIn(said, proc.stderr)
+
     def test_all_against_the_core_writes_a_column_per_manifest(self):
         out_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, out_dir)
