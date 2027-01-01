@@ -252,7 +252,8 @@ The scenarios:
 
 `session_collision_guard` has no scenario: it needs several events, and a
 scenario holds one. The core's own framework tests cover it.
-`team_approval_gate` has none either: it needs a team server.
+`team_approval_gate` has none either: only its refusal without a sign-in works
+without a team server.
 
 ## Tests
 
